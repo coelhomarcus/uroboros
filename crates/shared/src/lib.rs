@@ -884,6 +884,12 @@ pub struct StorePrice {
     pub current_formatted: String,
 }
 
+/// Games of the catalogue to fold into another one: the same game, added twice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MergeGames {
+    pub from: Vec<i64>,
+}
+
 /// A game just removed from the catalogue, with what hung on it, for the user to take the removal
 /// back. Ids are kept, so that what pointed to it points to it again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

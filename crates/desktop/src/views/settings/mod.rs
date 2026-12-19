@@ -11,6 +11,7 @@ mod appearance;
 mod backups;
 mod cache;
 mod catalogue;
+mod duplicates;
 mod general;
 mod hidden;
 mod integrations;
@@ -147,7 +148,10 @@ impl Render for SettingsView {
                 self.covers(cx).into_any_element(),
                 self.image_cache(window, cx).into_any_element(),
             ],
-            SettingsTab::Catalogue => vec![catalogue::catalogue(window, cx).into_any_element()],
+            SettingsTab::Catalogue => vec![
+                catalogue::catalogue(window, cx).into_any_element(),
+                duplicates::duplicates(cx).into_any_element(),
+            ],
             SettingsTab::Appearance => {
                 vec![appearance(&self.themes, cx).into_any_element()]
             }

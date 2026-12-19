@@ -19,9 +19,9 @@ use uroboros_shared::{
     ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, BoxArt, Collection,
     CollectionInput, FinishedEntry, FinishedInput, FriendOwner, GalleryImage, GalleryInput,
     GalleryNote, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
-    LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame,
-    PlayStationOffer, PricePoint, Provider, RemovedGame, SearchResult, Showcase, StorePrice,
-    SyncReport, Translation, TranslationRequest,
+    LinkPlatformGame, LogoPlace, MatchReport, MergeGames, NewsItem, PageArt, Platform,
+    PlatformGame, PlayStationOffer, PricePoint, Provider, RemovedGame, SearchResult, Showcase,
+    StorePrice, SyncReport, Translation, TranslationRequest,
 };
 
 use crate::{
@@ -90,6 +90,7 @@ pub fn router(state: AppState) -> Router {
         .route("/games", post(create_game))
         .route("/games/{id}", put(update_game).delete(delete_game))
         .route("/games/restore", post(restore_game))
+        .route("/games/{id}/merge", post(merge_games))
         .route("/games/notes", delete(clear_notes))
         .route("/games/{id}/match", post(match_game))
         .route("/games/{id}/time-to-beat", post(find_time_to_beat))
@@ -177,6 +178,18 @@ async fn update_game(
 async fn delete_game(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
     state.db.delete_game(id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Folds other games of the catalogue into this one.
+async fn merge_games(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(request): Json<MergeGames>,
+) -> Result<Json<Game>> {
+    if request.from.is_empty() {
+        return Err(Error::Invalid("nothing to merge".into()));
+    }
+    Ok(Json(state.db.merge_games(id, &request.from).await?))
 }
 
 /// Takes back the removal of a game, with what hung on it.

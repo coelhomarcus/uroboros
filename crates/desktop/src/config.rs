@@ -59,6 +59,8 @@ pub struct Config {
     pub plain_game_pages: bool,
     /// Download the optional index and show physical editions on game pages.
     pub show_3d_boxes: bool,
+    /// Games the user said are not the same, though they look it, each group by its sorted ids.
+    pub distinct_games: Vec<Vec<i64>>,
     /// Who uses the app. One for now: see [`crate::profile`].
     pub profiles: Vec<crate::profile::Profile>,
 }

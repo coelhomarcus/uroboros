@@ -1256,6 +1256,48 @@ impl Db {
 
     /// Replaces everything with `backup`, ids included, in one transaction: a failure leaves
     /// the catalogue as it was. The caller checks that the links of the backup hold.
+    /// Folds `others` into `keep`, the same game added more than once: their playthroughs, the
+    /// account games that stood for them, their collections, their place in the queue and their
+    /// images go to it, what it lacks is taken from them, and they leave the catalogue. Asked for
+    /// by the user, as any other change to playthroughs.
+    pub async fn merge_games(&self, keep: i64, others: &[i64]) -> Result<Game> {
+        let others: Vec<i64> = others.iter().copied().filter(|id| *id != keep).collect();
+        let kept = self.game(keep).await?;
+        let mut merged = Vec::new();
+        for id in &others {
+            merged.push(self.game(*id).await?.data);
+        }
+        let input = merge_input(&kept.data, &merged);
+        let mut transaction = self.write().await?;
+        for id in &others {
+            for query in [
+                "UPDATE finished_entries SET game_id = $1 WHERE game_id = $2",
+                "UPDATE platform_games SET game_id = $1 WHERE game_id = $2",
+                "INSERT OR IGNORE INTO collection_games (collection_id, game_id, position)
+                 SELECT collection_id, $1, position FROM collection_games WHERE game_id = $2",
+                // The queue keeps the first place either of them had.
+                "UPDATE up_next SET position = MIN(position,
+                     (SELECT position FROM up_next WHERE game_id = $2))
+                 WHERE game_id = $1 AND EXISTS (SELECT 1 FROM up_next WHERE game_id = $2)",
+                "INSERT OR IGNORE INTO up_next (game_id, position)
+                 SELECT $1, position FROM up_next WHERE game_id = $2",
+                "UPDATE gallery_images SET game_id = $1,
+                     position = position + COALESCE(
+                         (SELECT MAX(position) FROM gallery_images WHERE game_id = $1), 0)
+                 WHERE game_id = $2",
+                "DELETE FROM games WHERE id = $2",
+            ] {
+                sqlx::query(query)
+                    .bind(keep)
+                    .bind(id)
+                    .execute(&mut *transaction)
+                    .await?;
+            }
+        }
+        transaction.commit().await?;
+        self.update_game(keep, &input).await
+    }
+
     /// Puts back a game the user has just removed, and what hung on it, as it was: the undo of a
     /// removal, an explicit action of the user like any other that writes playthroughs. Account
     /// games a sync has linked to something else since stay as they are, and so do games of a
@@ -1440,6 +1482,47 @@ impl Db {
         Ok(())
     }
 }
+/// What a game kept in a merge becomes: its own fields, and those it lacks from the others, in
+/// their order. Notes are put together, as the user wrote each of them.
+fn merge_input(keep: &GameInput, others: &[GameInput]) -> GameInput {
+    fn take<T: Clone>(mine: &mut Option<T>, theirs: &Option<T>) {
+        if mine.is_none() {
+            mine.clone_from(theirs);
+        }
+    }
+    let mut merged = keep.clone();
+    for other in others {
+        if merged.cover_url.is_none() && other.cover_url.is_some() {
+            merged.cover_url.clone_from(&other.cover_url);
+            merged.cover_explicit = other.cover_explicit;
+        }
+        take(&mut merged.status, &other.status);
+        take(&mut merged.platform, &other.platform);
+        take(&mut merged.started_on, &other.started_on);
+        take(&mut merged.hero_url, &other.hero_url);
+        take(&mut merged.logo_url, &other.logo_url);
+        take(&mut merged.logo_place, &other.logo_place);
+        take(&mut merged.summary, &other.summary);
+        take(&mut merged.release_date, &other.release_date);
+        take(&mut merged.developer, &other.developer);
+        take(&mut merged.igdb_id, &other.igdb_id);
+        take(&mut merged.vndb_id, &other.vndb_id);
+        take(&mut merged.steam_app_id, &other.steam_app_id);
+        take(&mut merged.box_art, &other.box_art);
+        if merged.genres.is_empty() {
+            merged.genres.clone_from(&other.genres);
+        }
+        let notes = other.notes.trim();
+        if !notes.is_empty() && !merged.notes.contains(notes) {
+            merged.notes = match merged.notes.trim() {
+                "" => notes.to_owned(),
+                mine => format!("{mine}\n\n{notes}"),
+            };
+        }
+    }
+    merged
+}
+
 fn found(rows: u64, what: &'static str) -> Result<()> {
     if rows == 0 {
         Err(Error::NotFound(what))

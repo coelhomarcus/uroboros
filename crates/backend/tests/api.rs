@@ -1810,6 +1810,96 @@ async fn steam_sync_asks_for_free_licences_and_unvetted_apps() {
     assert!(names.contains(&"Katawa Shoujo".to_owned()));
 }
 
+/// Two copies of a game become one: the playthroughs, the account game, the collection, the queue
+/// and the images of the other go to the one kept, which takes what it lacked.
+#[tokio::test]
+async fn merging_folds_a_duplicate_into_the_game_kept() {
+    let app = TestApp::new().await;
+    app.mock_psn().await;
+    let sync = "/api/platform-games/sync/playstation";
+    let _: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
+    let keep: Game = app
+        .ok(
+            Method::POST,
+            "/api/games",
+            json!({ "title": "Hollow Knight", "platform": "PC" }),
+        )
+        .await;
+    let copy: Game = app
+        .ok(
+            Method::POST,
+            "/api/games",
+            json!({ "title": "Hollow Knight", "platform": "NS", "developer": "Team Cherry",
+                    "cover_url": "https://cdn/hk.png", "genres": ["Metroidvania"],
+                    "notes": "Na viagem" }),
+        )
+        .await;
+    let finished: FinishedEntry = app
+        .ok(
+            Method::POST,
+            "/api/finished",
+            json!({ "game_id": copy.id, "finished_on": "2026-05-01", "rating": 9 }),
+        )
+        .await;
+    let astro = app.library().await.platform_games[0].external_id.clone();
+    let _: PlatformGame = app
+        .ok(
+            Method::PUT,
+            "/api/platform-games/link",
+            json!({ "platform": "playstation", "external_id": astro, "game_id": copy.id }),
+        )
+        .await;
+    let shelf: Collection = app
+        .ok(Method::POST, "/api/collections", json!({ "name": "Shelf" }))
+        .await;
+    let uri = format!("/api/collections/{}/games/{}", shelf.id, copy.id);
+    let _: Collection = app.ok(Method::PUT, &uri, Value::Null).await;
+    let _: Vec<i64> = app.ok(Method::PUT, "/api/up-next", json!([copy.id])).await;
+    let uri = format!("/api/games/{}/gallery", copy.id);
+    let _: GalleryImage = app
+        .ok(
+            Method::POST,
+            &uri,
+            json!({ "hash": "b".repeat(64), "format": "png" }),
+        )
+        .await;
+
+    let uri = format!("/api/games/{}/merge", keep.id);
+    let kept: Game = app
+        .ok(Method::POST, &uri, json!({ "from": [copy.id] }))
+        .await;
+    // Its own platform stays; what it lacked comes from the copy.
+    assert_eq!(kept.data.platform.as_deref(), Some("PC"));
+    assert_eq!(kept.data.developer.as_deref(), Some("Team Cherry"));
+    assert_eq!(kept.data.cover_url.as_deref(), Some("https://cdn/hk.png"));
+    assert_eq!(kept.data.genres, ["Metroidvania"]);
+    assert_eq!(kept.data.notes, "Na viagem");
+
+    let library = app.library().await;
+    assert!(library.games.iter().all(|game| game.id != copy.id));
+    let moved = library
+        .finished
+        .iter()
+        .find(|e| e.id == finished.id)
+        .unwrap();
+    assert_eq!(moved.data.game_id, keep.id);
+    let linked = library
+        .platform_games
+        .iter()
+        .find(|g| g.external_id == astro)
+        .unwrap();
+    assert_eq!(linked.game_id, Some(keep.id));
+    assert_eq!(library.collections[0].game_ids, [keep.id]);
+    assert_eq!(library.up_next, [keep.id]);
+    assert_eq!(library.gallery.len(), 1);
+    assert_eq!(library.gallery[0].game_id, keep.id);
+
+    let (status, _) = app
+        .send(Method::POST, &uri, json!({ "from": [] }).to_string().into())
+        .await;
+    assert!(status.is_client_error());
+}
+
 /// A game removed and put back is as it was: its playthroughs, the account game that stood for it,
 /// its place in a collection and in the queue, and its images, all with their ids.
 #[tokio::test]

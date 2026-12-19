@@ -17,9 +17,9 @@ use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, BoxArt, Collection, CollectionInput, ErrorBody, FinishedEntry,
     FinishedInput, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput,
-    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport, NewsItem, PageArt,
-    Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, RemovedGame, SearchResult,
-    Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
+    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport, MergeGames,
+    NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, RemovedGame,
+    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -122,6 +122,16 @@ impl Api {
 
     pub async fn delete_game(&self, id: i64) -> ApiResult<()> {
         self.delete(&format!("games/{id}")).await
+    }
+
+    /// Folds `from` into the game `id`, the same game added more than once.
+    pub async fn merge_games(self, id: i64, from: Vec<i64>) -> ApiResult<Game> {
+        self.with_body(
+            Method::POST,
+            &format!("games/{id}/merge"),
+            &MergeGames { from },
+        )
+        .await
     }
 
     /// Takes back the removal of a game, with what hung on it.
