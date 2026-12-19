@@ -19,7 +19,7 @@ use super::game_form::text_input;
 use crate::{
     api::{ApiError, ApiResult},
     images::{Cache, ImageSize},
-    state::{AppState, change, flatten},
+    state::{AppState, change_game, flatten},
     theme::{self, TypeScale as _, color},
     widgets::{Glassy as _, choice, choices, dialog_body_height, dialog_title, empty_state, whole},
 };
@@ -258,9 +258,7 @@ impl ArtworkPicker {
                 game.cover_explicit = artwork.explicit;
             }
         }
-        change(window, cx, CHANGED, move |api| async move {
-            api.update_game(id, game).await
-        });
+        change_game(id, game, CHANGED, window, cx);
     }
 
     fn options(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

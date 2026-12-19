@@ -19,7 +19,7 @@ use uroboros_shared::{
     AccountArtwork, AccountList, ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork,
     Collection, FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game, GameInput,
     GameStatus, HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace,
-    PageArt, Platform, PlatformGame, PricePoint, Release, StorePrice, TimeToBeat,
+    PageArt, Platform, PlatformGame, PricePoint, Release, RemovedGame, StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -1256,6 +1256,77 @@ impl Db {
 
     /// Replaces everything with `backup`, ids included, in one transaction: a failure leaves
     /// the catalogue as it was. The caller checks that the links of the backup hold.
+    /// Puts back a game the user has just removed, and what hung on it, as it was: the undo of a
+    /// removal, an explicit action of the user like any other that writes playthroughs. Account
+    /// games a sync has linked to something else since stay as they are, and so do games of a
+    /// collection or of the queue that are gone.
+    pub async fn restore_game(&self, removed: &RemovedGame) -> Result<()> {
+        let id = removed.game.id;
+        let mut transaction = self.write().await?;
+        insert_games(&mut transaction, std::slice::from_ref(&removed.game)).await?;
+        let finished: Vec<FinishedEntry> = (removed.finished.iter())
+            .filter(|entry| entry.data.game_id == id)
+            .cloned()
+            .collect();
+        insert_finished_entries(&mut transaction, &finished).await?;
+        for link in &removed.accounts {
+            sqlx::query(
+                "UPDATE platform_games SET game_id = $1, finished_id = $2
+                 WHERE platform = $3 AND external_id = $4 AND game_id IS NULL",
+            )
+            .bind(id)
+            .bind(link.finished_id)
+            .bind(link.platform.as_str())
+            .bind(&link.external_id)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        for collection in &removed.collections {
+            let exists: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM collections WHERE id = $1")
+                    .bind(collection.id)
+                    .fetch_optional(&mut *transaction)
+                    .await?;
+            if exists.is_none() {
+                continue;
+            }
+            sqlx::query("DELETE FROM collection_games WHERE collection_id = $1")
+                .bind(collection.id)
+                .execute(&mut *transaction)
+                .await?;
+            for (position, game_id) in collection.game_ids.iter().enumerate() {
+                sqlx::query(
+                    "INSERT INTO collection_games (collection_id, game_id, position)
+                     SELECT $1, id, $3 FROM games WHERE id = $2",
+                )
+                .bind(collection.id)
+                .bind(game_id)
+                .bind(position as i64 + 1)
+                .execute(&mut *transaction)
+                .await?;
+            }
+        }
+        if removed.up_next.contains(&id) {
+            let existing: Vec<i64> = sqlx::query_scalar("SELECT id FROM games")
+                .fetch_all(&mut *transaction)
+                .await?;
+            let order: Vec<i64> = (removed.up_next.iter().copied())
+                .filter(|game| existing.contains(game))
+                .collect();
+            sqlx::query("DELETE FROM up_next")
+                .execute(&mut *transaction)
+                .await?;
+            insert_up_next(&mut transaction, &order).await?;
+        }
+        let gallery: Vec<GalleryImage> = (removed.gallery.iter())
+            .filter(|image| image.game_id == id)
+            .cloned()
+            .collect();
+        insert_gallery(&mut transaction, &gallery).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
     pub async fn restore(&self, backup: &Backup) -> Result<()> {
         let mut transaction = self.write().await?;
         for delete in [
@@ -1272,59 +1343,9 @@ impl Db {
             sqlx::query(delete).execute(&mut *transaction).await?;
         }
 
-        for chunk in backup.games.chunks(INSERT_CHUNK) {
-            let mut insert = QueryBuilder::new(
-                "INSERT INTO games (id, title, status, platform, started_on, notes, cover_url,
-                     cover_explicit, hero_url, summary, release_date, developer, genres, igdb_id,
-                     vndb_id, steam_app_id, time_to_beat, created_at, updated_at, logo_url,
-                     logo_place, box_art) ",
-            );
-            insert.push_values(chunk, |mut row, game| {
-                let data = &game.data;
-                row.push_bind(game.id)
-                    .push_bind(&data.title)
-                    .push_bind(data.status.map(GameStatus::as_str))
-                    .push_bind(&data.platform)
-                    .push_bind(data.started_on)
-                    .push_bind(&data.notes)
-                    .push_bind(&data.cover_url)
-                    .push_bind(data.cover_explicit)
-                    .push_bind(&data.hero_url)
-                    .push_bind(&data.summary)
-                    .push_bind(data.release_date)
-                    .push_bind(&data.developer)
-                    .push_bind(Json(&data.genres))
-                    .push_bind(data.igdb_id)
-                    .push_bind(&data.vndb_id)
-                    .push_bind(data.steam_app_id)
-                    .push_bind(game.time_to_beat.as_ref().map(Json))
-                    .push_bind(game.created_at)
-                    .push_bind(game.updated_at)
-                    .push_bind(&data.logo_url)
-                    .push_bind(data.logo_place.map(Json))
-                    .push_bind(data.box_art.as_ref().map(Json));
-            });
-            insert.build().execute(&mut *transaction).await?;
-        }
+        insert_games(&mut transaction, &backup.games).await?;
 
-        for chunk in backup.finished.chunks(INSERT_CHUNK) {
-            let mut insert = QueryBuilder::new(
-                "INSERT INTO finished_entries (id, game_id, started_on, finished_on, platform,
-                     notes, rating, played_on) ",
-            );
-            insert.push_values(chunk, |mut row, entry| {
-                let data = &entry.data;
-                row.push_bind(entry.id)
-                    .push_bind(data.game_id)
-                    .push_bind(data.started_on)
-                    .push_bind(data.finished_on)
-                    .push_bind(&data.platform)
-                    .push_bind(&data.notes)
-                    .push_bind(data.rating.map(i16::from))
-                    .push_bind(&data.played_on);
-            });
-            insert.build().execute(&mut *transaction).await?;
-        }
+        insert_finished_entries(&mut transaction, &backup.finished).await?;
 
         for chunk in backup.platform_games.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
@@ -1413,22 +1434,7 @@ impl Db {
         insert_up_next(&mut transaction, &backup.up_next).await?;
 
         // In the order of the backup, which is that of each gallery.
-        let images: Vec<(usize, &GalleryImage)> = backup.gallery.iter().enumerate().collect();
-        for chunk in images.chunks(INSERT_CHUNK) {
-            let mut insert = QueryBuilder::new(
-                "INSERT INTO gallery_images (id, game_id, hash, format, position, added_at, note) ",
-            );
-            insert.push_values(chunk, |mut row, (position, image)| {
-                row.push_bind(image.id)
-                    .push_bind(image.game_id)
-                    .push_bind(&image.hash)
-                    .push_bind(&image.format)
-                    .push_bind(*position as i64 + 1)
-                    .push_bind(image.added_at)
-                    .push_bind(&image.note);
-            });
-            insert.build().execute(&mut *transaction).await?;
-        }
+        insert_gallery(&mut transaction, &backup.gallery).await?;
 
         transaction.commit().await?;
         Ok(())
@@ -1485,6 +1491,92 @@ async fn fetch_up_next(connection: &mut SqliteConnection) -> Result<Vec<i64>> {
 }
 
 /// A game that is not in the catalogue is refused by its foreign key.
+/// Games with the ids they had, as a restore puts them back.
+async fn insert_games(connection: &mut SqliteConnection, games: &[Game]) -> Result<()> {
+    for chunk in games.chunks(INSERT_CHUNK) {
+        let mut insert = QueryBuilder::new(
+            "INSERT INTO games (id, title, status, platform, started_on, notes, cover_url,
+                     cover_explicit, hero_url, summary, release_date, developer, genres, igdb_id,
+                     vndb_id, steam_app_id, time_to_beat, created_at, updated_at, logo_url,
+                     logo_place, box_art) ",
+        );
+        insert.push_values(chunk, |mut row, game| {
+            let data = &game.data;
+            row.push_bind(game.id)
+                .push_bind(&data.title)
+                .push_bind(data.status.map(GameStatus::as_str))
+                .push_bind(&data.platform)
+                .push_bind(data.started_on)
+                .push_bind(&data.notes)
+                .push_bind(&data.cover_url)
+                .push_bind(data.cover_explicit)
+                .push_bind(&data.hero_url)
+                .push_bind(&data.summary)
+                .push_bind(data.release_date)
+                .push_bind(&data.developer)
+                .push_bind(Json(&data.genres))
+                .push_bind(data.igdb_id)
+                .push_bind(&data.vndb_id)
+                .push_bind(data.steam_app_id)
+                .push_bind(game.time_to_beat.as_ref().map(Json))
+                .push_bind(game.created_at)
+                .push_bind(game.updated_at)
+                .push_bind(&data.logo_url)
+                .push_bind(data.logo_place.map(Json))
+                .push_bind(data.box_art.as_ref().map(Json));
+        });
+        insert.build().execute(&mut *connection).await?;
+    }
+    Ok(())
+}
+
+/// Playthroughs with the ids they had.
+async fn insert_finished_entries(
+    connection: &mut SqliteConnection,
+    entries: &[FinishedEntry],
+) -> Result<()> {
+    for chunk in entries.chunks(INSERT_CHUNK) {
+        let mut insert = QueryBuilder::new(
+            "INSERT INTO finished_entries (id, game_id, started_on, finished_on, platform,
+                     notes, rating, played_on) ",
+        );
+        insert.push_values(chunk, |mut row, entry| {
+            let data = &entry.data;
+            row.push_bind(entry.id)
+                .push_bind(data.game_id)
+                .push_bind(data.started_on)
+                .push_bind(data.finished_on)
+                .push_bind(&data.platform)
+                .push_bind(&data.notes)
+                .push_bind(data.rating.map(i16::from))
+                .push_bind(&data.played_on);
+        });
+        insert.build().execute(&mut *connection).await?;
+    }
+    Ok(())
+}
+
+/// Images of galleries with the ids they had, each gallery in the order given.
+async fn insert_gallery(connection: &mut SqliteConnection, images: &[GalleryImage]) -> Result<()> {
+    let images: Vec<(usize, &GalleryImage)> = images.iter().enumerate().collect();
+    for chunk in images.chunks(INSERT_CHUNK) {
+        let mut insert = QueryBuilder::new(
+            "INSERT INTO gallery_images (id, game_id, hash, format, position, added_at, note) ",
+        );
+        insert.push_values(chunk, |mut row, (position, image)| {
+            row.push_bind(image.id)
+                .push_bind(image.game_id)
+                .push_bind(&image.hash)
+                .push_bind(&image.format)
+                .push_bind(*position as i64 + 1)
+                .push_bind(image.added_at)
+                .push_bind(&image.note);
+        });
+        insert.build().execute(&mut *connection).await?;
+    }
+    Ok(())
+}
+
 async fn insert_up_next(connection: &mut SqliteConnection, games: &[i64]) -> Result<()> {
     let order: Vec<(usize, &i64)> = games.iter().enumerate().collect();
     for chunk in order.chunks(INSERT_CHUNK) {

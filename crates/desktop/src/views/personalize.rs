@@ -14,7 +14,7 @@ use uroboros_shared::{ArtworkKind, GameInput};
 
 use crate::{
     images::{Cache, ImageSize},
-    state::{AppState, change},
+    state::{AppState, change_game},
     theme::{self, TypeScale as _, color},
     views::{
         artwork_picker::ArtworkPicker,
@@ -308,8 +308,6 @@ fn update(id: i64, data: GameInput, edit: impl Fn(&mut GameInput) + 'static) -> 
     Rc::new(move |window, cx| {
         let mut input = data.clone();
         edit(&mut input);
-        change(window, cx, CHANGED, move |api| async move {
-            api.update_game(id, input).await
-        });
+        change_game(id, input, CHANGED, window, cx);
     })
 }

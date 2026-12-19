@@ -884,6 +884,29 @@ pub struct StorePrice {
     pub current_formatted: String,
 }
 
+/// A game just removed from the catalogue, with what hung on it, for the user to take the removal
+/// back. Ids are kept, so that what pointed to it points to it again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemovedGame {
+    pub game: Game,
+    pub finished: Vec<FinishedEntry>,
+    /// The account games that stood for it, and the playthrough each stood for.
+    pub accounts: Vec<GameLink>,
+    /// The collections it was in, with their games as they were.
+    pub collections: Vec<Collection>,
+    /// The games to play next as they were, when it was one of them; else empty.
+    pub up_next: Vec<i64>,
+    pub gallery: Vec<GalleryImage>,
+}
+
+/// An account game that stood for a game of the catalogue.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameLink {
+    pub platform: Platform,
+    pub external_id: String,
+    pub finished_id: Option<i64>,
+}
+
 /// What a game of the PlayStation Store costs in the region of the account, and what PlayStation
 /// Plus gives of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

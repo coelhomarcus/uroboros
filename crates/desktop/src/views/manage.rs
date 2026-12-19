@@ -9,10 +9,9 @@ use uroboros_shared::{Game, LogoPlace, Platform};
 
 use crate::{
     api::Subject,
-    edit::Edit,
     format,
     menu::{Dropdown, Menu, MenuItem},
-    state::{AppState, change},
+    state::{AppState, change_game, remove_game},
     views::{
         collections,
         edit_game::{self, EditGame},
@@ -125,12 +124,7 @@ pub fn metadata_search(game: Game, window: &mut Window, cx: &mut App) -> Entity<
                 result.apply_to(&mut input);
                 let id = game.id;
                 window.close_dialog(cx);
-                change(
-                    window,
-                    cx,
-                    "Informações atualizadas",
-                    move |api| async move { api.update_game(id, input).await },
-                );
+                change_game(id, input, "Informações atualizadas", window, cx);
             },
             cx,
         )
@@ -140,10 +134,10 @@ pub fn metadata_search(game: Game, window: &mut Window, cx: &mut App) -> Entity<
 fn remove(id: i64, title: &str, window: &mut Window, cx: &mut App) {
     let finished = AppState::get(cx).finished_of(id).count();
     let description = if finished == 0 {
-        "O jogo sai do catálogo. Não dá para desfazer.".to_owned()
+        "O jogo sai do catálogo. Logo depois ainda dá para desfazer.".to_owned()
     } else {
         format!(
-            "O jogo sai do catálogo, junto com {}. Não dá para desfazer.",
+            "O jogo sai do catálogo, junto com {}. Logo depois ainda dá para desfazer.",
             format::count(finished, "registro de zerado", "registros de zerado")
         )
     };
@@ -152,11 +146,6 @@ fn remove(id: i64, title: &str, window: &mut Window, cx: &mut App) {
         description,
         window,
         cx,
-        move |window, cx| {
-            AppState::leave_game(id, cx);
-            change(window, cx, "Jogo removido", move |api| async move {
-                api.delete_game(id).await.map(|()| Edit::GameRemoved(id))
-            });
-        },
+        move |window, cx| remove_game(id, window, cx),
     );
 }

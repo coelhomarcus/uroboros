@@ -13,7 +13,7 @@ use super::status_icon;
 use crate::{
     format,
     menu::{Dropdown, Menu, MenuItem},
-    state::change,
+    state::change_game,
     views::finished_form::FinishedForm,
     widgets::{Glassy as _, action_button},
 };
@@ -49,9 +49,7 @@ pub fn action(game: &Game, finished: &[FinishedEntry]) -> Div {
                         return;
                     }
                     let input = input.clone();
-                    change(window, cx, "Situação atualizada", move |api| async move {
-                        api.update_game(id, input).await
-                    });
+                    change_game(id, input, "Situação atualizada", window, cx);
                 })
             };
             (GameStatus::ALL.into_iter())

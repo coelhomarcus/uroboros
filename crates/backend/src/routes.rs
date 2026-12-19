@@ -20,8 +20,8 @@ use uroboros_shared::{
     CollectionInput, FinishedEntry, FinishedInput, FriendOwner, GalleryImage, GalleryInput,
     GalleryNote, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
     LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame,
-    PlayStationOffer, PricePoint, Provider, SearchResult, Showcase, StorePrice, SyncReport,
-    Translation, TranslationRequest,
+    PlayStationOffer, PricePoint, Provider, RemovedGame, SearchResult, Showcase, StorePrice,
+    SyncReport, Translation, TranslationRequest,
 };
 
 use crate::{
@@ -89,6 +89,7 @@ pub fn router(state: AppState) -> Router {
         .route("/library", get(library))
         .route("/games", post(create_game))
         .route("/games/{id}", put(update_game).delete(delete_game))
+        .route("/games/restore", post(restore_game))
         .route("/games/notes", delete(clear_notes))
         .route("/games/{id}/match", post(match_game))
         .route("/games/{id}/time-to-beat", post(find_time_to_beat))
@@ -175,6 +176,15 @@ async fn update_game(
 
 async fn delete_game(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
     state.db.delete_game(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes back the removal of a game, with what hung on it.
+async fn restore_game(
+    State(state): State<AppState>,
+    Json(removed): Json<RemovedGame>,
+) -> Result<StatusCode> {
+    state.db.restore_game(&removed).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

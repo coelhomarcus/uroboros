@@ -25,10 +25,10 @@ use uroboros_backend::{
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
     BoxArt, Collection, DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, GalleryImage,
-    Game, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport, NewsItem,
-    NewsKind, PageArt, Platform, PlatformGame, PlayStationOffer, PlusTier, Presence, PricePoint,
-    SearchResult, Showcase, StorePrice, SyncReport, TimeSource, TimeToBeat, Translation,
-    TrophyGrade,
+    Game, GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport,
+    NewsItem, NewsKind, PageArt, Platform, PlatformGame, PlayStationOffer, PlusTier, Presence,
+    PricePoint, RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, TimeSource,
+    TimeToBeat, Translation, TrophyGrade,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -1808,6 +1808,127 @@ async fn steam_sync_asks_for_free_licences_and_unvetted_apps() {
         .map(|game| game.name)
         .collect();
     assert!(names.contains(&"Katawa Shoujo".to_owned()));
+}
+
+/// A game removed and put back is as it was: its playthroughs, the account game that stood for it,
+/// its place in a collection and in the queue, and its images, all with their ids.
+#[tokio::test]
+async fn a_removed_game_comes_back_whole() {
+    let app = TestApp::new().await;
+    app.seed().await;
+    app.mock_psn().await;
+    let sync = "/api/platform-games/sync/playstation";
+    let _: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
+    let library = app.library().await;
+    let echoes = (library.games.iter())
+        .find(|game| game.data.title == "Echoes of Dust")
+        .unwrap()
+        .id;
+    let playthrough = (library.finished.iter())
+        .find(|entry| entry.data.game_id == echoes)
+        .unwrap()
+        .id;
+    let astro = (library.platform_games.iter())
+        .find(|game| game.name == "ASTRO BOT")
+        .unwrap()
+        .external_id
+        .clone();
+    let _: PlatformGame = app
+        .ok(
+            Method::PUT,
+            "/api/platform-games/link",
+            json!({ "platform": "playstation", "external_id": astro, "game_id": echoes,
+                    "finished_id": playthrough }),
+        )
+        .await;
+    let other = library
+        .games
+        .iter()
+        .find(|game| game.id != echoes)
+        .unwrap()
+        .id;
+    let shelf: Collection = app
+        .ok(Method::POST, "/api/collections", json!({ "name": "Shelf" }))
+        .await;
+    for game in [other, echoes] {
+        let uri = format!("/api/collections/{}/games/{game}", shelf.id);
+        let _: Collection = app.ok(Method::PUT, &uri, Value::Null).await;
+    }
+    let _: Vec<i64> = app
+        .ok(Method::PUT, "/api/up-next", json!([echoes, other]))
+        .await;
+    let uri = format!("/api/games/{echoes}/gallery");
+    let _: GalleryImage = app
+        .ok(
+            Method::POST,
+            &uri,
+            json!({ "hash": "a".repeat(64), "format": "png" }),
+        )
+        .await;
+
+    let before: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    let removed = RemovedGame {
+        game: before
+            .games
+            .iter()
+            .find(|g| g.id == echoes)
+            .unwrap()
+            .clone(),
+        finished: (before.finished.iter())
+            .filter(|entry| entry.data.game_id == echoes)
+            .cloned()
+            .collect(),
+        accounts: (before.platform_games.iter())
+            .filter(|game| game.game_id == Some(echoes))
+            .map(|game| GameLink {
+                platform: game.platform,
+                external_id: game.external_id.clone(),
+                finished_id: game.finished_id,
+            })
+            .collect(),
+        collections: before.collections.clone(),
+        up_next: before.up_next.clone(),
+        gallery: (before.gallery.iter())
+            .filter(|image| image.game_id == echoes)
+            .cloned()
+            .collect(),
+    };
+    assert_eq!(removed.finished.len(), 2);
+    assert_eq!(removed.accounts.len(), 1);
+
+    let (status, _) = app
+        .send(
+            Method::DELETE,
+            &format!("/api/games/{echoes}"),
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let gone: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    assert!(gone.games.iter().all(|game| game.id != echoes));
+    assert_eq!(gone.up_next, [other]);
+
+    let (status, _) = app
+        .send(
+            Method::POST,
+            "/api/games/restore",
+            serde_json::to_string(&removed).unwrap().into(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let mut after: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    after.created_at = before.created_at;
+    assert_eq!(after, before);
+
+    // Put back twice, it is refused: the game is there already.
+    let (status, _) = app
+        .send(
+            Method::POST,
+            "/api/games/restore",
+            serde_json::to_string(&removed).unwrap().into(),
+        )
+        .await;
+    assert!(!status.is_success());
 }
 
 /// Exported, restored into another database and exported again, a catalogue comes back the

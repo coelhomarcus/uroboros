@@ -7,7 +7,7 @@ use uroboros_shared::{BoxArt, BoxImage};
 
 use crate::{
     images::{self, Cache, ImageSize},
-    state::{AppState, change},
+    state::{AppState, change_game},
     systems,
     theme::{self, TypeScale as _, color},
     widgets::{dialog_body_height, dialog_title, glass, open_dialog, placeholder},
@@ -50,9 +50,7 @@ impl BoxPicker {
         window.close_dialog(cx);
         input.box_art = Some(art.clone());
         let id = self.game;
-        change(window, cx, "Caixa trocada", move |api| async move {
-            api.update_game(id, input).await
-        });
+        change_game(id, input, "Caixa trocada", window, cx);
     }
 }
 

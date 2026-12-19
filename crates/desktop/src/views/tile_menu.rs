@@ -7,7 +7,7 @@ use uroboros_shared::{AddPlatformGame, GameStatus, Platform, PlatformGame};
 use crate::{
     format,
     menu::{Menu, MenuItem, context_menu},
-    state::{AppState, add_to_catalogue, change, set_hidden},
+    state::{AppState, add_to_catalogue, change, change_game, set_hidden},
     views::{game_page::status_icon, manage},
 };
 
@@ -100,9 +100,7 @@ impl TileMenu {
                         .checked(current == status)
                         .on_click(move |window, cx| {
                             let input = input.clone();
-                            change(window, cx, "Situação atualizada", move |api| async move {
-                                api.update_game(id, input).await
-                            });
+                            change_game(id, input, "Situação atualizada", window, cx);
                         })
                 };
                 GameStatus::ALL

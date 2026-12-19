@@ -8,8 +8,8 @@ mod navigation;
 mod prices;
 
 pub use actions::{
-    add_to_catalogue, change, save_logo_place, set_hidden, show_all_hidden, submit, sync_account,
-    sync_accounts,
+    add_to_catalogue, change, change_game, remove_game, save_logo_place, set_hidden,
+    show_all_hidden, submit, sync_account, sync_accounts,
 };
 
 use std::{

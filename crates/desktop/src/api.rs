@@ -18,8 +18,8 @@ use uroboros_shared::{
     ArtworkKind, ArtworkSource, BoxArt, Collection, CollectionInput, ErrorBody, FinishedEntry,
     FinishedInput, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput,
     HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport, NewsItem, PageArt,
-    Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, SearchResult, Showcase,
-    StorePrice, SyncReport, Translation, TranslationRequest,
+    Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, RemovedGame, SearchResult,
+    Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -122,6 +122,14 @@ impl Api {
 
     pub async fn delete_game(&self, id: i64) -> ApiResult<()> {
         self.delete(&format!("games/{id}")).await
+    }
+
+    /// Takes back the removal of a game, with what hung on it.
+    pub async fn restore_game(self, removed: RemovedGame) -> ApiResult<()> {
+        let request = self
+            .request(Method::POST, "games/restore")?
+            .json(&removed)?;
+        self.send(request).await.map(drop)
     }
 
     pub async fn match_game(&self, id: i64) -> ApiResult<MatchReport> {
