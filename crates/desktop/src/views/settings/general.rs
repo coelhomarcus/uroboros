@@ -1,14 +1,15 @@
-//! The general tab: updates, covers and the cache of images.
+//! The general tab: updates, how covers show and the cache of images. Searching for what covers
+//! are missing is in the catalogue tab.
 
 use crate::widgets::Button;
-use gpui_kit::component::{Disableable as _, link::Link, switch::Switch};
+use gpui_kit::component::{link::Link, switch::Switch};
 use gpui_kit::{prelude::*, *};
 use uroboros_backend::sync::BoxPhase;
 
 use super::{SettingsView, section, setting_row};
 use crate::{
     format,
-    state::{AppState, Phase, notify_error},
+    state::{AppState, notify_error},
     update,
     widgets::Glassy as _,
 };
@@ -16,43 +17,6 @@ use crate::{
 impl SettingsView {
     pub(super) fn covers(&self, cx: &App) -> impl IntoElement + use<> {
         let state = AppState::get(cx);
-        let ready = state.phase == Phase::Ready;
-        let matching = state.matching;
-        let without_cover = state
-            .library
-            .games
-            .iter()
-            .filter(|game| game.data.cover_url.is_none())
-            .count();
-        let covers = match matching {
-            Some(progress) => setting_row(
-                "Buscando capas",
-                format!(
-                    "{} de {} verificados, {} encontradas",
-                    progress.done, progress.total, progress.matched
-                ),
-                Button::new("stop-matching")
-                    .glassy()
-                    .label("Parar")
-                    .on_click(|_, _, cx| {
-                        AppState::global(cx).update(cx, |state, cx| state.stop_matching(cx));
-                    }),
-            ),
-            None => setting_row(
-                "Buscar capas que faltam",
-                format!(
-                    "{} sem capa. Só preenche quando o título bate sem dúvida.",
-                    format::count(without_cover, "jogo", "jogos")
-                ),
-                Button::new("match-covers")
-                    .glassy()
-                    .label("Buscar capas")
-                    .disabled(!ready || without_cover == 0)
-                    .on_click(|_, _, cx| {
-                        AppState::global(cx).update(cx, |state, cx| state.match_missing_covers(cx));
-                    }),
-            ),
-        };
         let about = match &state.box_index.phase {
             BoxPhase::Downloading { received, total } => match total {
                 Some(total) => format!("Baixando índice do LaunchBox · {} de {}", format::bytes(*received), format::bytes(*total)),
@@ -64,7 +28,7 @@ impl SettingsView {
             _ if state.config.show_3d_boxes => "Veja caixas, discos e cartuchos na página do jogo. As imagens são baixadas conforme o uso.".into(),
             _ => "O primeiro download do índice do LaunchBox passa de 100 MB. As imagens são baixadas conforme o uso.".into(),
         };
-        section("Capas").child(covers).child(setting_row(
+        section("Capas").child(setting_row(
             "Visualização 3D",
             about,
             boxes_switch(cx),

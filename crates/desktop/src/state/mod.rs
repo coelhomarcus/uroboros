@@ -48,6 +48,8 @@ pub enum SettingsTab {
     /// The name and picture of the user, over the accounts.
     Profile,
     General,
+    /// What the games of the catalogue are missing, and the search for it.
+    Catalogue,
     /// The theme and what the title bar shows.
     Appearance,
     Integrations,

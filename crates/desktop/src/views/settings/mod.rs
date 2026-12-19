@@ -10,6 +10,7 @@ use integrations::INTEGRATIONS;
 mod appearance;
 mod backups;
 mod cache;
+mod catalogue;
 mod general;
 mod hidden;
 mod integrations;
@@ -122,6 +123,10 @@ impl Render for SettingsView {
         let (title, subtitle) = match tab {
             SettingsTab::Profile => ("Perfil", "Seu nome, sua foto e as contas conectadas"),
             SettingsTab::General => ("Geral", "Como o aplicativo se comporta"),
+            SettingsTab::Catalogue => (
+                "Catálogo",
+                "O que falta aos seus jogos, e a busca para completar tudo de uma vez",
+            ),
             SettingsTab::Appearance => ("Aparência", "As cores e o que a barra do topo mostra"),
             SettingsTab::Integrations => ("Integrações", "As chaves e contas de cada serviço"),
             SettingsTab::Hidden => (
@@ -142,6 +147,7 @@ impl Render for SettingsView {
                 self.covers(cx).into_any_element(),
                 self.image_cache(window, cx).into_any_element(),
             ],
+            SettingsTab::Catalogue => vec![catalogue::catalogue(window, cx).into_any_element()],
             SettingsTab::Appearance => {
                 vec![appearance(&self.themes, cx).into_any_element()]
             }

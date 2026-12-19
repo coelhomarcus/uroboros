@@ -1,25 +1,10 @@
-//! Finding the metadata of games without a cover, a few at a time.
+//! Finding the metadata of the games the user chose, such as those without a cover, one at a time.
 
 use gpui_kit::Context;
 
 use super::{AppState, flatten};
 
 impl AppState {
-    /// Looks up metadata for every game without a cover.
-    pub fn match_missing_covers(&mut self, cx: &mut Context<Self>) {
-        if self.matching.is_some() {
-            return;
-        }
-        let ids: Vec<i64> = self
-            .library
-            .games
-            .iter()
-            .filter(|game| game.data.cover_url.is_none())
-            .map(|game| game.id)
-            .collect();
-        self.match_games(ids, cx);
-    }
-
     /// Looks up metadata for some games, after those already waiting for it: one at a time, to stay
     /// within the rate limits of the providers.
     pub fn match_games(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {

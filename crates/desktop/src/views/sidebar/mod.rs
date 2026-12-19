@@ -119,6 +119,12 @@ impl Sidebar {
             (SettingsTab::Profile, IconName::CircleUser, "Perfil", false),
             (SettingsTab::General, IconName::Settings, "Geral", false),
             (
+                SettingsTab::Catalogue,
+                IconName::LibraryBig,
+                "Catálogo",
+                false,
+            ),
+            (
                 SettingsTab::Appearance,
                 IconName::Palette,
                 "Aparência",
