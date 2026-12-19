@@ -176,8 +176,7 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
             .child(divider("Meu ano"))
             .child(cards(&[1, 1, 1]))
             .child(cards(&[1, 1, 1]))
-            .child(cards(&[2, 1]))
-            .child(cards(&[2, 1])),
+            .child(cards(&[1, 1, 1])),
     )
 }
 
@@ -249,7 +248,7 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
             charts::backlog(&s, one),
         ]))
         .child(row([
-            charts::monthly(&s, two),
+            charts::monthly(&s, one),
             charts::ranking(
                 IconName::Layers,
                 "Zerados por sistema",
@@ -257,9 +256,6 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
                 true,
                 one,
             ),
-        ]))
-        .child(row([
-            charts::calendar(&s, year, two, cx),
             charts::ranking(
                 IconName::Wrench,
                 "Desenvolvedoras",

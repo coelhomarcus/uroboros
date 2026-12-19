@@ -1,6 +1,6 @@
 //! One playthrough per finish, just as in the diary. Only dated finishes belong to a year.
-use chrono::{Datelike as _, Local, NaiveDate};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use chrono::Datelike as _;
+use std::collections::{HashMap, HashSet};
 use uroboros_shared::{GameStatus, Library};
 
 #[derive(Default)]
@@ -8,9 +8,7 @@ pub(super) struct Stats {
     pub collection: usize,
     pub systems: usize,
     pub playing: Vec<i64>,
-    pub added: [usize; 12],
     pub finished: [usize; 12],
-    pub days: BTreeMap<NaiveDate, Vec<i64>>,
     pub ratings: [usize; 10],
     pub titles: usize,
     pub undated: usize,
@@ -45,10 +43,24 @@ pub(super) fn rating(value: f32) -> String {
     format!("{value:.1}").replace('.', ",")
 }
 
+/// The three counted the most. Names that differ only in case are one, written as most of them are,
+/// since a source may write "CD PROJEKT RED" and another "CD Projekt Red".
 fn ranking(counts: HashMap<&str, usize>) -> Vec<(String, usize)> {
-    let mut rows: Vec<_> = counts
-        .into_iter()
-        .map(|(name, n)| (name.to_owned(), n))
+    let mut grouped: HashMap<String, (String, usize, usize)> = HashMap::new();
+    let mut spellings: Vec<(&str, usize)> = counts.into_iter().collect();
+    spellings.sort_unstable();
+    for (name, n) in spellings {
+        let entry = grouped
+            .entry(name.to_lowercase())
+            .or_insert_with(|| (name.to_owned(), 0, 0));
+        entry.1 += n;
+        if n > entry.2 {
+            entry.0 = name.to_owned();
+            entry.2 = n;
+        }
+    }
+    let mut rows: Vec<(String, usize)> = (grouped.into_values())
+        .map(|(name, n, _)| (name, n))
         .collect();
     rows.sort_unstable_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
     rows.truncate(3);
@@ -73,7 +85,6 @@ impl Stats {
             .collect();
         for game in &library.games {
             games.insert(game.id, &game.data);
-            let date = game.created_at.with_timezone(&Local);
             if game.data.status != Some(GameStatus::Wishlist) || completed.contains(&game.id) {
                 stats.collection += 1;
                 if let Some(name) = game
@@ -84,9 +95,6 @@ impl Stats {
                     .filter(|name| !name.is_empty())
                 {
                     systems.insert(name.to_ascii_uppercase());
-                }
-                if date.year() == year {
-                    stats.added[date.month0() as usize] += 1;
                 }
             }
             if game.data.status == Some(GameStatus::Playing) {
@@ -115,7 +123,6 @@ impl Stats {
                 continue;
             }
             titles.insert(f.game_id);
-            stats.days.entry(date).or_default().push(f.game_id);
             stats.finished[date.month0() as usize] += 1;
             let rating = f.rating.filter(|r| (1..=10).contains(r));
             if let Some(r) = rating {
@@ -203,6 +210,7 @@ impl Stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::{Local, NaiveDate};
     use uroboros_shared::{FinishedEntry, FinishedInput};
     #[test]
     fn header_counts_the_collection_and_orders_current_games_by_update() {
@@ -232,7 +240,6 @@ mod tests {
         assert_eq!(stats.collection, 3);
         assert_eq!(stats.systems, 2);
         assert_eq!(stats.playing, [3, 1]);
-        assert_eq!(stats.added.iter().sum::<usize>(), 3);
         assert_eq!(stats.backlog, 1);
     }
     #[test]
@@ -267,11 +274,15 @@ mod tests {
             gallery: Vec::new(),
         };
         let stats = Stats::new(&library, 2024);
-        assert_eq!(stats.days[&day.unwrap()], [1, 1]);
         assert_eq!(stats.titles, 1);
         assert_eq!(stats.undated, 1);
         assert_eq!(stats.finished[1], 2);
         assert_eq!(stats.platforms, vec![("PC".into(), 2)]);
+        let mixed = HashMap::from([("CD PROJEKT RED", 1), ("CD Projekt Red", 2), ("Valve", 1)]);
+        assert_eq!(
+            super::ranking(mixed),
+            vec![("CD Projekt Red".into(), 3), ("Valve".into(), 1)]
+        );
         assert_eq!(stats.average(), "8,5");
         assert_eq!(Stats::new(&library, 2023).average(), "—");
     }

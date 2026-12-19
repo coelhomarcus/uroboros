@@ -7,7 +7,6 @@ use crate::{
     theme::{self, TypeScale as _, color},
     widgets::{self, Button, Glassy as _, section_title},
 };
-use chrono::{Datelike as _, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, progress::ProgressCircle, v_flex};
 use gpui_kit::{prelude::*, *};
@@ -134,24 +133,12 @@ fn bar(id: &'static str, n: usize, peak: usize, tint: Hsla, plot: Pixels) -> imp
         }))
 }
 
-fn legend(n: usize, singular: &str, plural: &str, tint: Hsla) -> Div {
-    h_flex()
-        .gap_1p5()
-        .child(div().size(px(8.)).rounded_full().bg(tint))
-        .child(detail(format::count(n, singular, plural)).text_color(color(theme::TEXT)))
-}
-
+/// The games finished each month of the year, a bar each.
 pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
-    let high = s
-        .finished
-        .iter()
-        .chain(&s.added)
-        .copied()
-        .max()
-        .unwrap_or_default();
+    let high = s.finished.iter().copied().max().unwrap_or_default();
     let step = high.div_ceil(4).max(1);
-    let added = theme::status_color(uroboros_shared::GameStatus::Backlog);
-    let finished = color(theme::SUCCESS);
+    let tint = color(theme::SUCCESS);
+    let axis = px(22.);
     let grid = v_flex()
         .absolute()
         .inset_0()
@@ -162,19 +149,15 @@ pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
                 .h(px(1.))
                 .child(
                     detail((i * step).to_string())
+                        .text_step(theme::LABEL)
                         .absolute()
                         .left_0()
-                        .top(-theme::CAPTION.line * 0.5),
+                        .top(-theme::LABEL.line * 0.5),
                 )
-                .child(div().ml(px(34.)).flex_1().h(px(1.)).bg(widgets::sheen()))
+                .child(div().ml(axis).flex_1().h(px(1.)).bg(widgets::sheen()))
         }));
-    let plot = h_flex()
-        .relative()
-        .h(PLOT)
-        .child(grid)
-        .pl(px(34.))
-        .children(MONTHS.into_iter().enumerate().map(|(i, m)| {
-            let a = s.added[i];
+    let plot = h_flex().relative().h(PLOT).child(grid).pl(axis).children(
+        MONTHS.into_iter().enumerate().map(|(i, m)| {
             let f = s.finished[i];
             h_flex()
                 .id(("month", i))
@@ -183,50 +166,35 @@ pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
                 .relative()
                 .items_end()
                 .justify_center()
-                .gap(px(3.))
                 .rounded(theme::RADIUS_XS)
                 .hover(|el| el.bg(widgets::sheen()))
-                .child(bar("added", a, step * 4, added, PLOT))
-                .child(bar("finished", f, step * 4, finished, PLOT))
+                .child(bar("finished", f, step * 4, tint, PLOT))
                 .child(
-                    detail(m)
+                    detail(&m[..1])
+                        .text_step(theme::LABEL)
                         .absolute()
                         .top(PLOT + px(6.))
                         .left_0()
                         .w_full()
                         .text_center(),
                 )
-                .hint(format!(
-                    "{m} · {} · {}",
-                    format::count(a, "adicionado", "adicionados"),
-                    format::count(f, "zerado", "zerados")
-                ))
-        }));
+                .hint(format!("{m} · {}", format::count(f, "zerado", "zerados")))
+        }),
+    );
     card(width, CARD)
         .gap_0()
         .justify_between()
         .child(
             h_flex()
                 .justify_between()
-                .child(heading(IconName::CalendarDays, "Atividade mensal", added))
-                .child(
-                    h_flex()
-                        .gap_4()
-                        .child(legend(
-                            s.added.iter().sum(),
-                            "adicionado",
-                            "adicionados",
-                            added,
-                        ))
-                        .child(legend(
-                            s.finished.iter().sum(),
-                            "zerado",
-                            "zerados",
-                            finished,
-                        )),
-                ),
+                .child(heading(IconName::CalendarDays, "Zerados por mês", tint))
+                .child(detail(format::count(
+                    s.finished.iter().sum(),
+                    "zerado",
+                    "zerados",
+                ))),
         )
-        .child(plot.mb(px(27.)))
+        .child(plot.mb(px(22.)))
 }
 
 pub(super) fn ratings(s: &Stats, width: Pixels) -> Div {
@@ -295,99 +263,6 @@ pub(super) fn ratings(s: &Stats, width: Pixels) -> Div {
                     .child(detail("Sem avaliações neste ano.")),
             )
         })
-}
-
-pub(super) fn calendar(s: &Stats, year: i32, width: Pixels, cx: &App) -> Div {
-    let mut weeks = Vec::new();
-    let green = color(theme::SUCCESS);
-    let tint = |n: usize| {
-        if n == 0 {
-            widgets::sheen()
-        } else {
-            green.opacity((0.25 + 0.25 * n as f32).min(1.))
-        }
-    };
-    for day in (1..=366).filter_map(|n| NaiveDate::from_yo_opt(year, n)) {
-        let row = day.weekday().num_days_from_monday();
-        if weeks.is_empty() || row == 0 {
-            weeks.push(v_flex().flex_1().gap(px(3.)).pt(px(row as f32 * 13.)));
-        }
-        let games = s.days.get(&day).map(Vec::as_slice).unwrap_or_default();
-        let n = games.len();
-        let names = games
-            .iter()
-            .take(4)
-            .filter_map(|&id| {
-                crate::state::AppState::get(cx)
-                    .game(id)
-                    .map(|g| g.data.title.clone())
-            })
-            .collect::<Vec<_>>();
-        if let Some(week) = weeks.last_mut() {
-            week.extend([div()
-                .id(("day", day.ordinal() as usize))
-                .h(px(10.))
-                .w_full()
-                .rounded(px(2.))
-                .bg(tint(n))
-                .hover(|el| el.border_1().border_color(color(theme::STRONG)))
-                .hint_with(move || {
-                    v_flex()
-                        .max_w(px(320.))
-                        .gap_1()
-                        .child(widgets::block_title(format!(
-                            "{} · {}",
-                            format::date(day),
-                            format::count(n, "zerado", "zerados")
-                        )))
-                        .children(names.iter().map(|name| {
-                            detail(name.clone())
-                                .truncate()
-                                .text_color(color(theme::TEXT))
-                        }))
-                        .when(n > 4, |el| el.child(detail(format!("E mais {}", n - 4))))
-                })
-                .into_any_element()]);
-        }
-    }
-    card(width, CARD)
-        .justify_between()
-        .gap_1()
-        .child(
-            h_flex()
-                .justify_between()
-                .child(heading(IconName::Calendar, "Dias com zerados", green))
-                .child(detail(format::count(s.days.len(), "dia", "dias"))),
-        )
-        .child(
-            v_flex()
-                .gap_1p5()
-                .child(
-                    h_flex()
-                        .ml(px(32.))
-                        .children(MONTHS.map(|m| detail(m).flex_1())),
-                )
-                .child(
-                    h_flex()
-                        .items_start()
-                        .gap(px(3.))
-                        .child(
-                            v_flex().w(px(29.)).h(px(88.)).justify_between().children(
-                                ["Seg", "Qua", "Sex", "Dom"]
-                                    .map(|day| detail(day).text_step(theme::LABEL)),
-                            ),
-                        )
-                        .children(weeks),
-                ),
-        )
-        .child(
-            h_flex()
-                .justify_end()
-                .gap_1()
-                .child(detail("Menos"))
-                .children((0..=3).map(|n| div().size(px(10.)).rounded(px(2.)).bg(tint(n))))
-                .child(detail("Mais")),
-        )
 }
 
 pub(super) fn ranking(
