@@ -52,7 +52,8 @@ crates/
     src/boxes/           The box of a game in 3D, drawn pixel by pixel on the processor: `case.rs` what
                          it is made of, `solid.rs` how it looks from any side, `texture.rs` its scans.
     src/api.rs           The calls to the backend, run on a Tokio runtime, awaited from GPUI tasks.
-    src/backup.rs        The copies of the catalogue the app makes by itself.
+    src/backup.rs        The copies of the catalogue the app makes by itself, and the profile and
+                         settings every backup carries beside it (`complete`, `restored`).
     src/grow.rs          A block that eases to the height of its content when the content changes.
     src/hint.rs          The tooltips of what is not a button of the kit, centred on their element.
     src/images.rs        Cover download, downscale and disk cache. Memory is limited by size, and
@@ -65,7 +66,8 @@ crates/
     src/nav.rs           The pages, the tab each one belongs to and the history of the arrows.
     src/profile.rs       Who uses the app: a name and a picture over the accounts.
     src/shell.rs         The window: the title bar (tabs, and the icons to add a game, open the
-                         friends, the accounts and the settings), the sidebar and the page.
+                         friends, the accounts and the settings, and the activity while something
+                         downloads), the sidebar and the page.
     src/state/           `AppState` entity: the in-memory copy of the library. `actions.rs` has what
                          the user changes; each other file, one concern (navigation, the page of
                          a game, prices, matching, friends).
@@ -82,7 +84,9 @@ crates/
                          and a right click: what is done now and then goes there, not on the page),
                          `personalize.rs` its art and `artwork_picker.rs` the images of one kind,
                          `game_box.rs` its box, to turn around, and `box_picker.rs` the editions of it,
-                         `settings/` the settings, one file per tab.
+                         `settings/` the settings, one file per tab (`catalogue.rs` what games miss
+                         and `duplicates.rs` the copies to merge), `activity.rs` what runs now,
+                         `insights/` the profile on three columns.
     assets/              `logo.svg` and `logo_24.svg` (pixel art of 16 and 24 pixels) and the
                          `icon.ico` made from them by `examples/render_icon.rs`; `systems/` the icons
                          we drew for the consoles; `platforms/` the logos of the accounts, one colour
@@ -168,8 +172,10 @@ set by each theme, since white lets the text be read only when faint.
 1. **"Zerados" (finished games) is curated by hand.** Rows in `finished_entries` are created, edited
    and deleted only by an explicit user action. Syncs, metadata matching and any future automation
    never write to that table. Restoring a backup (`POST /api/restore`) is such an action: it
-   replaces every table in one transaction. `GameStatus` has no `Finished` variant on purpose: do
-   not add one. `tests/api.rs` guards this rule.
+   replaces every table in one transaction. So are undoing a removal (`POST /api/games/restore`)
+   and merging duplicates (`POST /api/games/{id}/merge`), which move playthroughs with their ids.
+   `GameStatus` has no `Finished` variant on purpose: do not add one. `tests/api.rs` guards this
+   rule.
 2. A game may be finished many times (replays, other platforms): one `Game`, many `FinishedEntry`.
    Each says the version of the game (`platform`) and what it was played on (`played_on`), which an
    emulator makes another one.
@@ -199,6 +205,11 @@ set by each theme, since white lets the text be read only when faint.
   as text.
 - Data comes and goes as backups (`GET /api/backup`, `POST /api/restore`), JSON in the shape of
   `uroboros_shared::Backup`. That is also how the catalogue of GameLog, its old server, came over.
+  The desktop adds its `desktop` section, the config (profile, goals, games of the year,
+  settings), which the backend neither writes nor reads; a zip carries the images of the gallery
+  and the picture of the profile.
+- `price_history` and `playstation_price_history` keep what the stores charged, once a day, for the
+  lowest price a wish shows. They are what this app saw: backups leave them out, restores keep them.
 - `tests/api.rs` drives the routes against a database in memory, one per test: no setup needed.
 
 ## Integrations
@@ -208,7 +219,7 @@ set by each theme, since white lets the text be read only when faint.
 | IGDB          | Metadata, covers, screenshots, time to beat                  | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`    |
 | VNDB          | Metadata, covers, screenshots, the user's list               | `VNDB_USER`, `VNDB_TOKEN` (private list)  |
 | Steam         | Prices, screenshots, reviews, languages, system requirements, add-ons, banners and logos, news, games, family, wishlist, achievements, friends | `STEAM_API_KEY` and `STEAM_ID` for account data; profile, game details and friends list visibility apply |
-| PlayStation   | Games, trophies, wishlist, friends                           | `PSN_NPSSO` (unofficial API, ~60 days)    |
+| PlayStation   | Games, trophies, wishlist, friends, prices and PS Plus (store pages' queries, by hash) | `PSN_NPSSO` (unofficial API, ~60 days) |
 | SteamGridDB   | Alternative covers, heroes and logos                         | `STEAMGRIDDB_API_KEY`                     |
 | LaunchBox     | Scans of boxes: one file of over 100 MB, read once every 30 days into `launchbox_*` | None |
 | RAWG          | Alternative heroes: page art and screenshots (no covers, logos or icons) | `RAWG_API_KEY`                |
@@ -308,7 +319,8 @@ UROBOROS_CONFIG_DIR=/tmp/uroboros-dev cargo run -p uroboros-desktop
 ## Configuration and secrets
 
 - Everything is in `%LOCALAPPDATA%\Uroboros`, beside `images\`: `config.json` (theme, title bar,
-  friends window, profiles, whose picture is copied into `profile\`); `uroboros.db`, the catalogue;
+  friends window, profiles, whose picture is copied into `profile\`, and the groups of games told
+  apart from duplicates); `uroboros.db`, the catalogue;
   and `backups\`, the copies made once a day and around a restore (`backup.rs`, the last 14), never
   of an empty catalogue. The files of the launcher it once was (`sessions.json`, `downloads.json`,
   `icons\`) are left alone and never read.
