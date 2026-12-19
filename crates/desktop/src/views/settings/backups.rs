@@ -219,11 +219,12 @@ impl SettingsView {
             ))
             .child(setting_row(
                 "Exportar a lista de jogos",
-                "Só o que importa, para guardar ou abrir numa planilha: o nome, a estante, a plataforma, quando começou e terminou, a nota, as horas jogadas e as anotações. Uma linha por vez que zerou. Não serve para restaurar.",
-                h_flex().gap_2().children([export::Kind::Csv, export::Kind::Json].map(|kind| {
+                "Só o que importa, para guardar ou abrir numa planilha: o nome, a estante, a plataforma, quando começou e terminou, a nota, as horas jogadas e as anotações. Uma linha por vez que zerou. Ou uma página com as capas, por estante e por ano, para abrir no navegador e mostrar. Não serve para restaurar.",
+                h_flex().gap_2().children([export::Kind::Csv, export::Kind::Json, export::Kind::Html].map(|kind| {
                     let (id, label) = match kind {
                         export::Kind::Csv => ("export-csv", "CSV"),
                         export::Kind::Json => ("export-json", "JSON"),
+                        export::Kind::Html => ("export-html", "Página"),
                     };
                     Button::new(id)
                         .glassy()

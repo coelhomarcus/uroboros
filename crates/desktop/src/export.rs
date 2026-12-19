@@ -1,5 +1,6 @@
 //! The catalogue as a plain list to keep or open in a spreadsheet: one line for each time a game was
-//! finished, and one for each game never finished. Unlike a backup, nothing reads it back.
+//! finished, and one for each game never finished. Or as a page to open in a browser and show, with
+//! the covers. Unlike a backup, nothing reads them back.
 
 use std::collections::HashMap;
 
@@ -15,6 +16,8 @@ use crate::{format, systems};
 pub enum Kind {
     Csv,
     Json,
+    /// A page of its own, the style in it and no script, with the covers from where they are.
+    Html,
 }
 
 impl Kind {
@@ -22,14 +25,19 @@ impl Kind {
         match self {
             Self::Csv => "csv",
             Self::Json => "json",
+            Self::Html => "html",
         }
     }
 
     pub fn write(self, backup: &Backup) -> Result<String> {
+        if self == Self::Html {
+            return Ok(html(backup));
+        }
         let rows = rows(backup);
         Ok(match self {
             Self::Csv => csv(&rows),
             Self::Json => serde_json::to_string_pretty(&rows)?,
+            Self::Html => unreachable!("written above"),
         })
     }
 }
@@ -182,6 +190,159 @@ fn csv(rows: &[Row]) -> String {
     text
 }
 
+/// Text as HTML shows it, whatever it holds.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// One cover of the page, with what is said under it. A cover flagged as explicit, or a link that
+/// is not to the web, stays out: the title stands in for it.
+fn card(game: &Game, line: &str) -> String {
+    let title = escaped(&game.data.title);
+    let cover = (game.data.cover_url.as_deref())
+        .filter(|url| !game.data.cover_explicit && url.starts_with("https://"))
+        .map_or_else(
+            || format!("<div class=\"cover none\">{title}</div>"),
+            |url| {
+                format!(
+                    "<img class=\"cover\" src=\"{}\" alt=\"\" loading=\"lazy\">",
+                    escaped(url)
+                )
+            },
+        );
+    format!(
+        "<figure title=\"{title}\">{cover}<figcaption><b>{title}</b><span>{}</span></figcaption></figure>",
+        escaped(line)
+    )
+}
+
+const STYLE: &str = "
+:root { color-scheme: dark; --bg: #0f1013; --panel: #181a1f; --text: #e8e9ec; --muted: #8b8f98;
+  --gold: #e2b33c; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+main { max-width: 1280px; margin: 0 auto; padding: 40px 32px 64px; }
+header h1 { margin: 0; font-size: 34px; }
+header p { margin: 4px 0 0; color: var(--muted); }
+section { margin-top: 40px; }
+h2 { font-size: 19px; margin: 0 0 14px; display: flex; gap: 10px; align-items: baseline; }
+h2 small { color: var(--muted); font-weight: 500; font-size: 14px; }
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 18px 14px; }
+figure { margin: 0; min-width: 0; }
+.cover { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 8px;
+  background: var(--panel); }
+.cover.none { display: flex; align-items: center; justify-content: center; padding: 12px;
+  text-align: center; color: var(--muted); font-size: 13px; }
+figcaption { margin-top: 6px; font-size: 13px; }
+figcaption b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+figcaption span { color: var(--muted); }
+.stars { color: var(--gold); letter-spacing: 1px; }
+footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
+";
+
+/// Ten points as five stars, in halves.
+fn stars(rating: u8) -> String {
+    let full = usize::from(rating / 2);
+    let half = if rating % 2 == 1 { "½" } else { "" };
+    format!("{}{half}", "★".repeat(full))
+}
+
+/// The catalogue as a page: what is being played, each shelf, and what was finished, by year.
+fn html(backup: &Backup) -> String {
+    use std::collections::BTreeMap;
+    use std::fmt::Write as _;
+    use uroboros_shared::GameStatus;
+
+    let games: HashMap<i64, &Game> = backup.games.iter().map(|game| (game.id, game)).collect();
+    let on = |game: &Game| system_name(game.data.platform.as_deref()).unwrap_or_default();
+    let mut body = String::new();
+    let mut section = |title: &str, cards: Vec<String>| {
+        if cards.is_empty() {
+            return;
+        }
+        let _ = write!(
+            body,
+            "<section><h2>{}<small>{}</small></h2><div class=\"wall\">{}</div></section>",
+            escaped(title),
+            cards.len(),
+            cards.concat()
+        );
+    };
+    let shelves = [
+        GameStatus::Playing,
+        GameStatus::Ongoing,
+        GameStatus::Backlog,
+        GameStatus::Paused,
+        GameStatus::Dropped,
+        GameStatus::Wishlist,
+    ];
+    for shelf in shelves {
+        let mut on_shelf: Vec<&Game> = (backup.games.iter())
+            .filter(|game| game.data.status == Some(shelf))
+            .collect();
+        on_shelf.sort_by_key(|game| format::fold(&game.data.title));
+        section(
+            format::status_group(shelf),
+            on_shelf
+                .into_iter()
+                .map(|game| card(game, &on(game)))
+                .collect(),
+        );
+    }
+    let mut years: BTreeMap<std::cmp::Reverse<i32>, Vec<(NaiveDate, String)>> = BTreeMap::new();
+    let mut undated = Vec::new();
+    for entry in &backup.finished {
+        let Some(game) = games.get(&entry.data.game_id) else {
+            continue;
+        };
+        let rating = entry.data.rating.map(stars);
+        match entry.data.finished_on {
+            Some(day) => {
+                let line = rating.unwrap_or_else(|| format::date(day));
+                let card = card(game, &line).replace("<span>", "<span class=\"stars\">");
+                years
+                    .entry(std::cmp::Reverse(chrono::Datelike::year(&day)))
+                    .or_default()
+                    .push((day, card));
+            }
+            None => undated.push(card(game, &rating.unwrap_or_else(|| on(game)))),
+        }
+    }
+    for (std::cmp::Reverse(year), mut cards) in years {
+        cards.sort_by(|a, b| b.0.cmp(&a.0));
+        section(
+            &format!("Zerados em {year}"),
+            cards.into_iter().map(|(_, card)| card).collect(),
+        );
+    }
+    section("Zerados sem data", undated);
+    let generated = chrono::Local::now();
+    format!(
+        "<!doctype html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>Meus jogos</title><style>{STYLE}</style></head><body><main>\
+         <header><h1>Meus jogos</h1><p>{} · {}</p></header>{body}\
+         <footer>Feito pelo Uroboros em {} às {}.</footer></main></body></html>",
+        format::count(backup.games.len(), "jogo", "jogos"),
+        format::count(backup.finished.len(), "zerado", "zerados"),
+        generated.format("%d/%m/%Y"),
+        generated.format("%H:%M"),
+    )
+}
+
 /// "4,5", and "4" for a whole number.
 fn decimal(value: f32) -> String {
     let text = format!("{value:.1}");
@@ -260,6 +421,26 @@ mod tests {
             gallery: Vec::new(),
             desktop: None,
         }
+    }
+
+    #[test]
+    fn the_page_shows_shelves_and_years_and_escapes_what_it_is_given() {
+        let mut page_backup = backup();
+        page_backup.games[0].data.title = "Zelda <Breath> & \"Wild\"".into();
+        page_backup.games[0].data.cover_url = Some("https://cdn/zelda.png".into());
+        page_backup.games[1].data.status = Some(GameStatus::Playing);
+        page_backup.games[1].data.cover_url = Some("javascript:alert(1)".into());
+        let page = Kind::Html.write(&page_backup).unwrap();
+        assert!(page.starts_with("<!doctype html>"));
+        assert!(page.contains("Zelda &lt;Breath&gt; &amp; &quot;Wild&quot;"));
+        assert!(!page.contains("<Breath>"));
+        assert!(page.contains("src=\"https://cdn/zelda.png\""));
+        // A link that is not to the web never becomes an image.
+        assert!(!page.contains("javascript:"));
+        assert!(page.contains("Jogando"));
+        assert!(page.contains("Zerados em 2024"));
+        assert!(page.contains("★★★★★"));
+        assert!(!page.contains("<script"));
     }
 
     #[test]
