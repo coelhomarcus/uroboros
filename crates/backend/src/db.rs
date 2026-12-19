@@ -19,7 +19,8 @@ use uroboros_shared::{
     AccountArtwork, AccountList, ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork,
     Collection, FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game, GameInput,
     GameStatus, HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace,
-    PageArt, Platform, PlatformGame, PricePoint, Release, RemovedGame, StorePrice, TimeToBeat,
+    OfferPrice, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Release,
+    RemovedGame, StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -539,6 +540,50 @@ impl Db {
         Ok(())
     }
 
+    /// Keeps what the PlayStation Store asks today for each of `offers` that is for sale.
+    pub async fn record_playstation_prices(&self, offers: &[PlayStationOffer]) -> Result<()> {
+        let priced: Vec<(&String, &OfferPrice)> = (offers.iter())
+            .filter_map(|offer| Some((&offer.product_id, offer.price.as_ref()?)))
+            .collect();
+        if priced.is_empty() {
+            return Ok(());
+        }
+        let today = Utc::now().date_naive();
+        let mut transaction = self.write().await?;
+        for (product_id, price) in priced {
+            sqlx::query(
+                "INSERT INTO playstation_price_history
+                     (product_id, seen_on, currency, current, initial, discount_percent)
+                 VALUES ($1, $2, $3, $4, $5, $6)
+                 ON CONFLICT (product_id, seen_on) DO UPDATE
+                 SET currency = excluded.currency, current = excluded.current,
+                     initial = excluded.initial, discount_percent = excluded.discount_percent",
+            )
+            .bind(product_id)
+            .bind(today)
+            .bind(&price.currency)
+            .bind(price.current)
+            .bind(price.initial)
+            .bind(i64::from(price.discount_percent))
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Every price the app saw for a product of the PlayStation Store, the oldest first.
+    pub async fn playstation_price_history(&self, product_id: &str) -> Result<Vec<PricePoint>> {
+        let rows: Vec<(NaiveDate, String, i64, i64, i64)> = sqlx::query_as(
+            "SELECT seen_on, currency, current, initial, discount_percent
+             FROM playstation_price_history WHERE product_id = $1 ORDER BY seen_on",
+        )
+        .bind(product_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(price_point).collect())
+    }
+
     /// Every price the app saw for a game, the oldest first.
     pub async fn price_history(&self, steam_app_id: i64) -> Result<Vec<PricePoint>> {
         let rows: Vec<(NaiveDate, String, i64, i64, i64)> = sqlx::query_as(
@@ -548,18 +593,7 @@ impl Db {
         .bind(steam_app_id)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(
-                |(seen_on, currency, current, initial, discount)| PricePoint {
-                    seen_on,
-                    currency,
-                    current,
-                    initial,
-                    discount_percent: u8::try_from(discount).unwrap_or(0),
-                },
-            )
-            .collect())
+        Ok(rows.into_iter().map(price_point).collect())
     }
 
     /// What was found for the top of the page of a game, and when.
@@ -1521,6 +1555,19 @@ fn merge_input(keep: &GameInput, others: &[GameInput]) -> GameInput {
         }
     }
     merged
+}
+
+/// A line of a price history, as both tables keep it.
+fn price_point(
+    (seen_on, currency, current, initial, discount): (NaiveDate, String, i64, i64, i64),
+) -> PricePoint {
+    PricePoint {
+        seen_on,
+        currency,
+        current,
+        initial,
+        discount_percent: u8::try_from(discount).unwrap_or(0),
+    }
 }
 
 fn found(rows: u64, what: &'static str) -> Result<()> {

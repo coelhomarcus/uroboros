@@ -924,6 +924,20 @@ async fn reads_what_playstation_games_cost_and_what_ps_plus_has() {
     let plain = offers.iter().find(|o| o.product_id == "UP1-PLAIN").unwrap();
     assert_eq!(plain.catalog, None);
     assert_eq!(plain.price.as_ref().map(|p| p.current), Some(9990));
+
+    // What they cost today is kept, as for Steam.
+    let history: Vec<PricePoint> = app
+        .ok(
+            Method::GET,
+            "/api/prices/playstation/UP1-IN-CATALOG/history",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        (history[0].current, history[0].discount_percent),
+        (3575, 50)
+    );
 }
 
 #[tokio::test]

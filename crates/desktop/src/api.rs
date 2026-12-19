@@ -397,6 +397,14 @@ impl Api {
             .await
     }
 
+    pub async fn playstation_price_history(self, product_id: String) -> ApiResult<Vec<PricePoint>> {
+        let request = self.request(
+            Method::GET,
+            &format!("prices/playstation/{product_id}/history"),
+        )?;
+        self.decode(request).await
+    }
+
     pub async fn steam_price_history(self, app_id: i64) -> ApiResult<Vec<PricePoint>> {
         let request = self.request(Method::GET, &format!("prices/steam/{app_id}/history"))?;
         self.decode(request).await

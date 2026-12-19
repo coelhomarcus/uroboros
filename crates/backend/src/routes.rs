@@ -125,6 +125,10 @@ pub fn router(state: AppState) -> Router {
         .route("/prices/steam", post(steam_prices))
         .route("/prices/steam/{app_id}/history", get(steam_price_history))
         .route("/prices/playstation", post(playstation_offers))
+        .route(
+            "/prices/playstation/{product_id}/history",
+            get(playstation_price_history),
+        )
         .route("/translations", post(translate))
         .route("/accounts/profiles", get(account_profiles))
         .route("/accounts/friends", get(account_friends))
@@ -703,12 +707,21 @@ async fn playstation_offers(
             "at most {MAX_OFFERS} products per request"
         )));
     }
-    Ok(Json(
-        state
-            .integrations()
-            .playstation_offers(&product_ids)
-            .await?,
-    ))
+    let offers = state
+        .integrations()
+        .playstation_offers(&product_ids)
+        .await?;
+    if let Err(error) = state.db.record_playstation_prices(&offers).await {
+        tracing::warn!(%error, "cannot keep the PlayStation prices of today");
+    }
+    Ok(Json(offers))
+}
+
+async fn playstation_price_history(
+    State(state): State<AppState>,
+    Path(product_id): Path<String>,
+) -> Result<Json<Vec<PricePoint>>> {
+    Ok(Json(state.db.playstation_price_history(&product_id).await?))
 }
 
 async fn steam_price_history(

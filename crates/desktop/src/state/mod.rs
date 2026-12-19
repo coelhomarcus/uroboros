@@ -152,6 +152,8 @@ pub struct AppState {
     /// the prices of Steam are kept, and all it says of them, PlayStation Plus included.
     pub playstation_prices: HashMap<String, StorePrice>,
     pub playstation_offers: HashMap<String, uroboros_shared::PlayStationOffer>,
+    /// What the app saw the PlayStation Store ask for a product on each day, by product id.
+    pub playstation_history: HashMap<String, Vec<uroboros_shared::PricePoint>>,
     /// What the app saw Steam charge for a game on each day, by app id, for the pages that showed it.
     pub price_history: HashMap<i64, Vec<uroboros_shared::PricePoint>>,
     /// The connected accounts as the sidebar shows them.
@@ -212,6 +214,7 @@ impl AppState {
             price_history: HashMap::new(),
             playstation_prices: HashMap::new(),
             playstation_offers: HashMap::new(),
+            playstation_history: HashMap::new(),
             profiles,
             reading_profiles: None,
             friends: Friends::Pending,

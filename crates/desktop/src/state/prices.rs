@@ -104,6 +104,45 @@ impl AppState {
         .detach();
     }
 
+    /// Reads what the app saw the PlayStation Store ask for a product, once a run.
+    pub fn load_playstation_history(&mut self, product_id: String, cx: &mut Context<Self>) {
+        if self.playstation_history.contains_key(&product_id) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.playstation_history
+            .insert(product_id.clone(), Vec::new());
+        let asked = product_id.clone();
+        let request = api.spawn(move |api| api.playstation_price_history(asked));
+        cx.spawn(async move |this, cx| {
+            let Ok(history) = flatten(request.await) else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.playstation_history.insert(product_id, history);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The lowest price the app saw for a product of the PlayStation Store, as for Steam.
+    pub fn lowest_playstation_price(&self, product_id: &str) -> Option<PricePoint> {
+        let history = self.playstation_history.get(product_id)?;
+        let today = self
+            .playstation_prices
+            .get(product_id)
+            .map(|price| PricePoint {
+                seen_on: chrono::Local::now().date_naive(),
+                currency: price.currency.clone(),
+                current: price.current,
+                initial: price.initial,
+                discount_percent: price.discount_percent,
+            });
+        lowest(history, today)
+    }
+
     /// What the PlayStation Store says of a product of the PlayStation wishlist.
     pub fn playstation_offer(&self, product_id: &str) -> Option<&PlayStationOffer> {
         self.playstation_offers.get(product_id)

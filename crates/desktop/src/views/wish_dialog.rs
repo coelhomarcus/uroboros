@@ -52,6 +52,9 @@ pub fn open(game: PlatformGame, window: &mut Window, cx: &mut App) {
             state.load_owners(app_id, cx);
             state.load_price_history(app_id, cx);
         }
+        if game.platform == Platform::Playstation {
+            state.load_playstation_history(game.external_id.clone(), cx);
+        }
     });
     let title = SharedString::from(game.name.clone());
     let view = cx.new(|cx| WishDialog {
@@ -282,8 +285,11 @@ impl WishDialog {
         let wished = game.list == AccountList::Wishlist;
         let platform = game.platform;
         let price = account_price(game, state).filter(|_| wished).cloned();
-        let lowest = (price.as_ref().zip(self.steam_app))
-            .and_then(|(price, app_id)| Some((price, state.lowest_price(app_id)?)))
+        let lowest_seen = match platform {
+            Platform::Playstation => state.lowest_playstation_price(&game.external_id),
+            _ => self.steam_app.and_then(|app_id| state.lowest_price(app_id)),
+        };
+        let lowest = (price.as_ref().zip(lowest_seen))
             .map(|(price, lowest)| crate::views::game_page::lowest_line(price, &lowest));
         // What the PlayStation Store adds: PlayStation Plus, and when a sale ends.
         let offer = (platform == Platform::Playstation && wished)
