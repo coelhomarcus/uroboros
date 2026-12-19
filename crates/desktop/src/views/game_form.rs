@@ -17,7 +17,7 @@ use uroboros_shared::{FinishedInput, GameInput, GameStatus};
 use crate::{
     edit::Edit,
     format,
-    state::{AppState, notify_error, submit},
+    state::{AppState, notify_error, submit, undo_game},
     theme::{self, TypeScale as _, color},
     toast,
     views::{
@@ -307,6 +307,8 @@ impl GameForm {
             Err(problem) => return notify_error(problem, window, cx),
         };
         let id = self.id;
+        // What an edit changes, for its undo. A new game has nothing to go back to.
+        let before = id.and_then(|id| AppState::get(cx).game(id).map(|game| game.data.clone()));
         // Where the game went, whatever the dialog was first opened for.
         let went_to = match self.is_finished {
             true => Purpose::Finished,
@@ -343,16 +345,24 @@ impl GameForm {
                 .ok();
                 let Ok((game, recorded)) = result else { return };
                 let message = went_to.saved(&game.data.title);
+                let game_id = game.id;
+                let entry_recorded = matches!(recorded, Ok(Some(_)));
                 let mut edits = vec![Edit::from(game)];
                 // The dialog stays open while the playthrough is left to save.
                 match recorded {
                     Ok(entry) => {
                         edits.extend(entry.map(Edit::FinishedCreated));
                         window.close_dialog(cx);
-                        if went_to == Purpose::Finished {
-                            toast::finished(message, window, cx);
-                        } else {
-                            toast::success(message, window, cx);
+                        match (went_to, before, entry_recorded) {
+                            (Purpose::Finished, ..) => toast::finished(message, window, cx),
+                            // An edit, with no playthrough to take back with it.
+                            (_, Some(before), false) => toast::success_with_undo(
+                                message,
+                                undo_game(game_id, before),
+                                window,
+                                cx,
+                            ),
+                            _ => toast::success(message, window, cx),
                         }
                     }
                     Err(error) => notify_error(error.to_string(), window, cx),

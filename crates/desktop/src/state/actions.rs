@@ -82,15 +82,19 @@ pub fn change_game(
         move |result, window, cx| {
             let Ok(game) = result else { return };
             AppState::global(cx).update(cx, |state, cx| state.apply(game.into_edits(), cx));
-            let undo = move |window: &mut Window, cx: &mut App| {
-                let before = before.clone();
-                change(window, cx, "Alteração desfeita", move |api| async move {
-                    api.update_game(id, before).await
-                });
-            };
-            toast::success_with_undo(message, undo, window, cx);
+            toast::success_with_undo(message, undo_game(id, before), window, cx);
         },
     );
+}
+
+/// What a toast runs to put a game back as `before`, the undo of a change to it.
+pub fn undo_game(id: i64, before: GameInput) -> impl Fn(&mut Window, &mut App) + 'static {
+    move |window, cx| {
+        let before = before.clone();
+        change(window, cx, "Alteração desfeita", move |api| async move {
+            api.update_game(id, before).await
+        });
+    }
 }
 
 /// What removing a game takes along, read from the library before it goes, for the undo.

@@ -13,7 +13,7 @@ use gpui_kit::{prelude::*, *};
 use super::about::{Around, text_section};
 use crate::{
     edit::Edit,
-    state::{AppState, notify_error, submit},
+    state::{AppState, notify_error, submit, undo_game},
     theme::{self, TypeScale as _, color},
     toast,
     widgets::{
@@ -132,6 +132,7 @@ impl NotesForm {
         else {
             return notify_error("O jogo não está mais no catálogo.", window, cx);
         };
+        let before = input.clone();
         input.notes = self.text.read(cx).value().trim().to_owned();
         let id = self.id;
         self.saving = true;
@@ -149,7 +150,7 @@ impl NotesForm {
                 .ok();
                 if let Ok(edit) = result {
                     window.close_dialog(cx);
-                    toast::success("Notas salvas", window, cx);
+                    toast::success_with_undo("Notas salvas", undo_game(id, before), window, cx);
                     AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
                 }
             },
