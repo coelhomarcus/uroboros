@@ -3228,35 +3228,44 @@ async fn reports_the_read_in_order_and_only_finishes_after_commit() {
     let mut read = app.backend.boxes_read();
     assert_eq!(read.borrow().phase, BoxPhase::Idle);
     let mut phases = Vec::new();
+    let mut last_read = None;
     let watch = async {
         loop {
             read.changed().await.unwrap();
-            let phase = read.borrow_and_update().phase.clone();
-            if !matches!(phase, BoxPhase::Downloading { .. }) || phases.is_empty() {
-                phases.push(phase);
+            let index = read.borrow_and_update().clone();
+            if !matches!(index.phase, BoxPhase::Downloading { .. }) || phases.is_empty() {
+                phases.push(index.phase);
             }
             if matches!(
                 phases.last(),
                 Some(BoxPhase::Ready | BoxPhase::Failed { .. })
             ) {
+                last_read = index.last_read;
                 break;
             }
         }
     };
     let ((), result) = tokio::join!(biased; watch, sync::boxes(&app.state));
     assert_eq!(result.unwrap(), Some(1));
+    // A watch keeps only the latest value, so a phase that is followed at once by the next one may
+    // never be seen (on CI, Writing was replaced by Ready before the watcher woke up). What must
+    // hold is the order of those seen, and that the read ends ready.
+    let step = |phase: &BoxPhase| match phase {
+        BoxPhase::Downloading { .. } => 0,
+        BoxPhase::Reading => 1,
+        BoxPhase::Writing => 2,
+        BoxPhase::Ready => 3,
+        _ => usize::MAX,
+    };
+    let steps: Vec<_> = phases.iter().map(step).collect();
     assert!(
-        matches!(
-            phases.as_slice(),
-            [
-                BoxPhase::Downloading { .. },
-                BoxPhase::Reading,
-                BoxPhase::Writing,
-                BoxPhase::Ready
-            ]
-        ),
+        steps.windows(2).all(|pair| pair[0] < pair[1]) && steps.last() == Some(&3),
         "{phases:?}"
     );
+    // Ready carries the date the commit wrote: it is only said once the boxes are saved.
+    let saved = app.state.db.launchbox_read_at().await.unwrap();
+    assert!(saved.is_some());
+    assert_eq!(last_read, saved);
 }
 
 #[tokio::test]
