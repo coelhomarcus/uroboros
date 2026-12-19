@@ -19,7 +19,7 @@ const MONTHS: [&str; 12] = [
 const PLOT: Pixels = px(112.);
 const NOTES_PLOT: Pixels = px(84.);
 
-fn heading(icon: IconName, title: &'static str, tint: Hsla) -> Div {
+pub(super) fn heading(icon: IconName, title: impl Into<SharedString>, tint: Hsla) -> Div {
     h_flex()
         .gap_2()
         .child(Icon::new(icon).size(px(17.)).text_color(tint))

@@ -23,6 +23,9 @@ pub struct Profile {
     pub bio: String,
     pub picture: Picture,
     pub goals: std::collections::BTreeMap<i32, u32>,
+    /// The game the user chose as the best of each year. With the date it entered the catalogue, so
+    /// that a catalogue restored from elsewhere cannot hand the choice to another game with its id.
+    pub game_of_the_year: std::collections::BTreeMap<i32, (i64, chrono::DateTime<Utc>)>,
 }
 
 /// Where the picture of a profile comes from.
@@ -173,6 +176,7 @@ mod tests {
         assert!(me.goals.is_empty());
         me.goals.insert(2026, 12);
         me.goals.insert(2027, 15);
+        me.game_of_the_year.insert(2026, (9, Utc::now()));
         let saved = serde_json::to_string(&me).unwrap();
         assert!(!saved.contains("favorites"));
         assert_eq!(serde_json::from_str::<Profile>(&saved).unwrap(), me);

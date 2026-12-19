@@ -3,6 +3,7 @@
 //! It is laid on three columns at every width the window allows, and each card takes one, two or
 //! all of them, so that cards of a row line up and none stretches across the page alone.
 mod charts;
+mod highlights;
 mod screenshots;
 mod showcase;
 mod stats;
@@ -174,6 +175,7 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
             .child(block(grid.span(3), screenshots::SECTION_HEIGHT))
             .child(divider("Meu ano"))
             .child(cards(&[1, 1, 1]))
+            .child(cards(&[1, 1, 1]))
             .child(cards(&[2, 1]))
             .child(cards(&[2, 1])),
     )
@@ -214,11 +216,17 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
     let state = AppState::get(cx);
     let me = profile::current(&state.config);
     // Do not rescan the library on every frame of an animation.
-    let key = SharedString::from(format!("annual-{}-{year}", state.revision));
+    let revision = state.revision;
+    let key = SharedString::from(format!("annual-{revision}-{year}"));
     let stats = w.use_keyed_state(key, cx, |_, cx| {
         Rc::new(Stats::new(&AppState::get(cx).library, year))
     });
     let s = stats.read(cx).clone();
+    let key = SharedString::from(format!("annual-{revision}-{}", year - 1));
+    let before = w.use_keyed_state(key, cx, |_, cx| {
+        Rc::new(Stats::new(&AppState::get(cx).library, year - 1))
+    });
+    let before = before.read(cx).clone();
     let grid = Grid::new(w);
     let one = grid.span(1);
     let two = grid.span(2);
@@ -230,6 +238,11 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
         ]))
         .child(screenshots::section(cx))
         .child(divider("Meu ano").child(year_selector(selected, year, today)))
+        .child(row([
+            highlights::game_of_the_year(&s, year, one, cx),
+            highlights::compare(&s, &before, year, one),
+            highlights::genres(&s, one),
+        ]))
         .child(row([
             charts::goal(&s, year, me.goals.get(&year).copied(), one),
             charts::ratings(&s, one),
