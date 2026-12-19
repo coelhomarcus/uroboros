@@ -18,8 +18,8 @@ pub use badges::{
     star_fill, stars, status_badge, status_label, system_icon, system_tag, tag,
 };
 pub use buttons::{
-    ICON_BUTTON, ICON_BUTTON_XS, REFRESH_TURN, action_button, bar_button, bar_icons,
-    bar_reload_button, icon_only, refresh_button,
+    ICON_BUTTON, ICON_BUTTON_XS, REFRESH_TURN, action_button, bar_activity_button, bar_button,
+    bar_icons, bar_reload_button, icon_only, refresh_button,
 };
 pub use controls::{choice, choices, layout_toggle, sort_menu, tab, tab_bar, toggle, toolbar};
 pub use dialogs::{

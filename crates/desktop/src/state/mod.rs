@@ -139,6 +139,8 @@ pub struct AppState {
     index: Index,
     pub integrations: IntegrationStatus,
     pub matching: Option<MatchProgress>,
+    /// The accounts being synced because the user asked, for the activity of the title bar.
+    pub syncing: Vec<Platform>,
     to_match: VecDeque<i64>,
     /// Games whose time to beat was looked up since the app started.
     pub time_lookups: HashMap<i64, Lookup>,
@@ -202,6 +204,7 @@ impl AppState {
             index: Index::default(),
             integrations: IntegrationStatus::default(),
             matching: None,
+            syncing: Vec::new(),
             to_match: VecDeque::new(),
             time_lookups: HashMap::new(),
             prices: HashMap::new(),

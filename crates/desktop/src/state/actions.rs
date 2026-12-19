@@ -213,11 +213,21 @@ pub fn sync_account(
     cx: &mut App,
     done: impl FnOnce(&mut App) + 'static,
 ) {
+    AppState::global(cx).update(cx, |state, cx| {
+        state.syncing.push(platform);
+        cx.notify();
+    });
     submit(
         window,
         cx,
         move |api| api.sync_platform(platform),
         move |result, window, cx| {
+            AppState::global(cx).update(cx, |state, cx| {
+                if let Some(at) = state.syncing.iter().position(|each| *each == platform) {
+                    state.syncing.remove(at);
+                }
+                cx.notify();
+            });
             done(cx);
             if let Ok(report) = &result {
                 let message = format!(

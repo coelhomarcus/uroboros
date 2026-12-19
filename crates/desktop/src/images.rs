@@ -364,6 +364,13 @@ pub fn album_url(path: &std::path::Path) -> String {
     format!("{ALBUM}{}", path.display())
 }
 
+/// How many images are on their way: downloaded, or read from the disk and made smaller.
+pub fn loading(cx: &App) -> usize {
+    (cx.global::<ImageStore>().entries.values())
+        .filter(|entry| matches!(entry.image, Loadable::Loading))
+        .count()
+}
+
 /// Lets failed images be tried again.
 pub fn forget_failures(cx: &mut App) {
     cx.global_mut::<ImageStore>()

@@ -91,6 +91,7 @@ pub mod bar_icons {
     pub const FRIENDS: &[u8] = include_bytes!("../../assets/title_bar/friends.svg");
     pub const ACCOUNTS: &[u8] = include_bytes!("../../assets/title_bar/accounts.svg");
     pub const SETTINGS: &[u8] = include_bytes!("../../assets/title_bar/settings.svg");
+    pub const ACTIVITY: &[u8] = include_bytes!("../../assets/title_bar/activity.svg");
 }
 
 /// Side of the icons of [`bar_icons`]. They are heavier than those of the kit, so they are a little
@@ -117,6 +118,17 @@ pub fn bar_reload_button(pending: bool) -> Button {
         div()
             .opacity(1. - 0.6 * (phase * std::f32::consts::PI).sin())
             .child(Icon::empty().data(bar_icons::RELOAD).size(BAR_ICON))
+    }))
+}
+
+/// The button of the title bar that says something is being downloaded or looked up. It breathes,
+/// as the reload button does, for as long as it is there.
+pub fn bar_activity_button() -> Button {
+    bar_button_with("activity").child(crate::motion::draw(move |w, cx| {
+        let phase = turn(true, w, cx);
+        div()
+            .opacity(1. - 0.5 * (phase * std::f32::consts::PI).sin())
+            .child(Icon::empty().data(bar_icons::ACTIVITY).size(BAR_ICON))
     }))
 }
 
