@@ -144,6 +144,8 @@ pub struct AppState {
     pub prices: HashMap<i64, StorePrice>,
     /// The prices were asked for and have not arrived.
     pub prices_pending: bool,
+    /// What the app saw Steam charge for a game on each day, by app id, for the pages that showed it.
+    pub price_history: HashMap<i64, Vec<uroboros_shared::PricePoint>>,
     /// The connected accounts as the sidebar shows them.
     pub profiles: Vec<AccountProfile>,
     reading_profiles: Option<Task<()>>,
@@ -198,6 +200,7 @@ impl AppState {
             time_lookups: HashMap::new(),
             prices: HashMap::new(),
             prices_pending: false,
+            price_history: HashMap::new(),
             profiles,
             reading_profiles: None,
             friends: Friends::Pending,

@@ -50,6 +50,7 @@ pub fn open(game: PlatformGame, window: &mut Window, cx: &mut App) {
         state.load_presentation(subject.clone(), cx);
         if let Some(app_id) = steam_app {
             state.load_owners(app_id, cx);
+            state.load_price_history(app_id, cx);
         }
     });
     let title = SharedString::from(game.name.clone());
@@ -281,6 +282,9 @@ impl WishDialog {
         let wished = game.list == AccountList::Wishlist;
         let platform = game.platform;
         let price = account_price(game, state).filter(|_| wished).cloned();
+        let lowest = (price.as_ref().zip(self.steam_app))
+            .and_then(|(price, app_id)| Some((price, state.lowest_price(app_id)?)))
+            .map(|(price, lowest)| crate::views::game_page::lowest_line(price, &lowest));
         let unpriced = match platform {
             _ if !wished => account_details(game).join(" · "),
             Platform::Steam => "Sem preço na Steam agora".to_owned(),
@@ -298,7 +302,19 @@ impl WishDialog {
                     .text_color(color(theme::MUTED)),
             )
             .child(match price {
-                Some(price) => price_tag(price).into_any_element(),
+                Some(price) => h_flex()
+                    .min_w_0()
+                    .gap_3()
+                    .child(price_tag(price))
+                    .children(lowest.map(|line| {
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_step(theme::CAPTION)
+                            .text_color(color(theme::MUTED))
+                            .child(line)
+                    }))
+                    .into_any_element(),
                 None => div()
                     .min_w_0()
                     .truncate()

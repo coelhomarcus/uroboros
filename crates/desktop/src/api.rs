@@ -18,8 +18,8 @@ use uroboros_shared::{
     ArtworkKind, ArtworkSource, BoxArt, Collection, CollectionInput, ErrorBody, FinishedEntry,
     FinishedInput, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput,
     HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport, NewsItem, PageArt,
-    Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice, SyncReport, Translation,
-    TranslationRequest,
+    Platform, PlatformGame, PricePoint, Provider, SearchResult, Showcase, StorePrice, SyncReport,
+    Translation, TranslationRequest,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -369,6 +369,11 @@ impl Api {
     /// Prices of the apps Steam sells. Free ones are left out.
     pub async fn steam_prices(self, app_ids: Vec<i64>) -> ApiResult<Vec<StorePrice>> {
         self.with_body(Method::POST, "prices/steam", &app_ids).await
+    }
+
+    pub async fn steam_price_history(self, app_id: i64) -> ApiResult<Vec<PricePoint>> {
+        let request = self.request(Method::GET, &format!("prices/steam/{app_id}/history"))?;
+        self.decode(request).await
     }
 
     pub async fn hide_platform_game(&self, request: HidePlatformGame) -> ApiResult<PlatformGame> {

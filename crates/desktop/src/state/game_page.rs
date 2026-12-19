@@ -50,6 +50,7 @@ impl AppState {
         if let Some(app_id) = app {
             self.load_owners(app_id, cx);
             self.load_news(app_id, cx);
+            self.load_price_history(app_id, cx);
         }
         if let Some(title_id) = self.playstation_title_of(id) {
             self.load_players(title_id, cx);

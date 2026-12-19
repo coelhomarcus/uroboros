@@ -19,7 +19,7 @@ use uroboros_shared::{
     AccountArtwork, AccountList, ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork,
     Collection, FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game, GameInput,
     GameStatus, HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace,
-    PageArt, Platform, PlatformGame, Release, TimeToBeat,
+    PageArt, Platform, PlatformGame, PricePoint, Release, StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -507,6 +507,59 @@ impl Db {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Keeps what Steam charges today for each of `prices`. Asked again the same day, the last
+    /// answer stays: a sale that starts in the afternoon is the price of that day.
+    pub async fn record_prices(&self, prices: &[StorePrice]) -> Result<()> {
+        if prices.is_empty() {
+            return Ok(());
+        }
+        let today = Utc::now().date_naive();
+        let mut transaction = self.write().await?;
+        for price in prices {
+            sqlx::query(
+                "INSERT INTO price_history
+                     (steam_app_id, seen_on, currency, current, initial, discount_percent)
+                 VALUES ($1, $2, $3, $4, $5, $6)
+                 ON CONFLICT (steam_app_id, seen_on) DO UPDATE
+                 SET currency = excluded.currency, current = excluded.current,
+                     initial = excluded.initial, discount_percent = excluded.discount_percent",
+            )
+            .bind(price.steam_app_id)
+            .bind(today)
+            .bind(&price.currency)
+            .bind(price.current)
+            .bind(price.initial)
+            .bind(i64::from(price.discount_percent))
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Every price the app saw for a game, the oldest first.
+    pub async fn price_history(&self, steam_app_id: i64) -> Result<Vec<PricePoint>> {
+        let rows: Vec<(NaiveDate, String, i64, i64, i64)> = sqlx::query_as(
+            "SELECT seen_on, currency, current, initial, discount_percent FROM price_history
+             WHERE steam_app_id = $1 ORDER BY seen_on",
+        )
+        .bind(steam_app_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(seen_on, currency, current, initial, discount)| PricePoint {
+                    seen_on,
+                    currency,
+                    current,
+                    initial,
+                    discount_percent: u8::try_from(discount).unwrap_or(0),
+                },
+            )
+            .collect())
     }
 
     /// What was found for the top of the page of a game, and when.

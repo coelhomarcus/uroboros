@@ -84,6 +84,26 @@ pub fn account_list(platform: Platform, list: AccountList) -> &'static str {
     }
 }
 
+/// An amount in cents as its currency writes it: "R$ 1.234,56" for reais, the code before the
+/// number for any other.
+pub fn money(cents: i64, currency: &str) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let cents = cents.unsigned_abs();
+    let whole = (cents / 100).to_string();
+    let mut grouped = String::new();
+    for (index, digit) in whole.chars().enumerate() {
+        if index > 0 && (whole.len() - index).is_multiple_of(3) {
+            grouped.push('.');
+        }
+        grouped.push(digit);
+    }
+    let prefix = match currency {
+        "BRL" => "R$".to_owned(),
+        other => other.to_owned(),
+    };
+    format!("{sign}{prefix} {grouped},{:02}", cents % 100)
+}
+
 pub fn date(date: NaiveDate) -> String {
     date.format("%d/%m/%Y").to_string()
 }
@@ -246,6 +266,14 @@ pub fn looks_english(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_money_as_its_currency_does() {
+        assert_eq!(money(9995, "BRL"), "R$ 99,95");
+        assert_eq!(money(12_345_678, "BRL"), "R$ 123.456,78");
+        assert_eq!(money(5, "BRL"), "R$ 0,05");
+        assert_eq!(money(1999, "USD"), "USD 19,99");
+    }
 
     #[test]
     fn shows_how_long_a_session_lasted() {

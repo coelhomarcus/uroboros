@@ -884,6 +884,17 @@ pub struct StorePrice {
     pub current_formatted: String,
 }
 
+/// What Steam charged for a game on a day the app looked, in cents of `currency`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PricePoint {
+    pub seen_on: NaiveDate,
+    pub currency: String,
+    pub current: i64,
+    /// Before the discount.
+    pub initial: i64,
+    pub discount_percent: u8,
+}
+
 /// A picture of a game being played.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Screenshot {

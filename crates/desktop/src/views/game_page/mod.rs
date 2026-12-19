@@ -9,7 +9,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
-    AccountList, FinishedEntry, Game, GameStatus, Platform, PlatformGame, Reviews, StorePrice,
+    AccountList, FinishedEntry, Game, GameStatus, Platform, PlatformGame, PricePoint, Reviews,
+    StorePrice,
 };
 
 use crate::{
@@ -73,6 +74,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         account.platform == Platform::Steam && account.list != AccountList::Wishlist
     });
     let price = state.price_of(&game).filter(|_| !is_owned).cloned();
+    let lowest = (game.data.steam_app_id).and_then(|app_id| state.lowest_price(app_id));
     // A game Steam sells gets a placeholder until the prices arrive.
     let price_pending =
         !is_owned && price.is_none() && state.prices_pending && game.data.steam_app_id.is_some();
@@ -124,7 +126,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let price = if price_pending {
         Some(price_placeholder().into_any_element())
     } else {
-        price.map(|price| steam_price(price).into_any_element())
+        price.map(|price| steam_price(price, lowest).into_any_element())
     };
     let rarity = achievements
         .as_ref()
@@ -327,28 +329,49 @@ fn price_placeholder() -> impl IntoElement {
     price_card().child(placeholder().w(px(110.)).h(theme::LEAD.line))
 }
 
-fn steam_price(price: StorePrice) -> impl IntoElement {
+fn steam_price(price: StorePrice, lowest: Option<PricePoint>) -> impl IntoElement {
     let on_sale = price.discount_percent > 0;
-    price_card().child(
-        h_flex()
-            .gap_2()
-            .child(
-                div()
-                    .text_step(theme::LEAD)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(color(theme::STRONG))
-                    .child(price.current_formatted),
-            )
-            .when(on_sale, |this| {
-                this.child(discount_badge(price.discount_percent)).child(
+    let lowest = lowest.map(|lowest| lowest_line(&price, &lowest));
+    price_card()
+        .child(
+            h_flex()
+                .gap_2()
+                .child(
                     div()
-                        .text_step(theme::LABEL)
-                        .text_color(color(theme::MUTED))
-                        .line_through()
-                        .child(price.initial_formatted),
+                        .text_step(theme::LEAD)
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(price.current_formatted),
                 )
-            }),
-    )
+                .when(on_sale, |this| {
+                    this.child(discount_badge(price.discount_percent)).child(
+                        div()
+                            .text_step(theme::LABEL)
+                            .text_color(color(theme::MUTED))
+                            .line_through()
+                            .child(price.initial_formatted),
+                    )
+                }),
+        )
+        .children(lowest.map(|line| {
+            div()
+                .text_step(theme::CAPTION)
+                .text_color(color(theme::MUTED))
+                .child(line)
+        }))
+}
+
+/// How the price of today stands against the lowest the app has seen.
+pub(crate) fn lowest_line(price: &StorePrice, lowest: &PricePoint) -> String {
+    if price.current <= lowest.current {
+        "O menor preço que o Uroboros já viu".to_owned()
+    } else {
+        format!(
+            "Menor visto: {} em {}",
+            format::money(lowest.current, &lowest.currency),
+            format::date(lowest.seen_on)
+        )
+    }
 }
 
 fn steam_reviews(reviews: Reviews) -> impl IntoElement {

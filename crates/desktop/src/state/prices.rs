@@ -1,7 +1,7 @@
 //! The prices of the games on Steam, for the wishes and the sales.
 
 use gpui_kit::Context;
-use uroboros_shared::{AccountList, Game, Platform, StorePrice};
+use uroboros_shared::{AccountList, Game, Platform, PricePoint, StorePrice};
 
 use super::{AppState, flatten};
 
@@ -79,6 +79,42 @@ impl AppState {
         .detach();
     }
 
+    /// Reads what the app saw Steam charge for a game, for a page or a dialog that shows its price.
+    /// Once a run: the history changes once a day, and the price of today is known anyway.
+    pub fn load_price_history(&mut self, app_id: i64, cx: &mut Context<Self>) {
+        if self.price_history.contains_key(&app_id) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.price_history.insert(app_id, Vec::new());
+        let request = api.spawn(move |api| api.steam_price_history(app_id));
+        cx.spawn(async move |this, cx| {
+            let Ok(history) = flatten(request.await) else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.price_history.insert(app_id, history);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The lowest price the app saw for a game, the latest time it was that low, counting today's.
+    /// None until it has seen it on two days: one day says nothing about how low it goes.
+    pub fn lowest_price(&self, app_id: i64) -> Option<PricePoint> {
+        let history = self.price_history.get(&app_id)?;
+        let today = self.prices.get(&app_id).map(|price| PricePoint {
+            seen_on: chrono::Local::now().date_naive(),
+            currency: price.currency.clone(),
+            current: price.current,
+            initial: price.initial,
+            discount_percent: price.discount_percent,
+        });
+        lowest(history, today)
+    }
+
     pub fn price_of(&self, game: &Game) -> Option<&StorePrice> {
         self.prices.get(&game.data.steam_app_id?)
     }
@@ -92,5 +128,65 @@ impl AppState {
     /// Percent off right now.
     pub fn discount(&self, game: &Game) -> Option<u8> {
         self.on_sale(game).map(|price| price.discount_percent)
+    }
+}
+
+/// The lowest of `history` and `today`, in the currency of today, the latest when it was that low.
+/// None when they cover a single day.
+fn lowest(history: &[PricePoint], today: Option<PricePoint>) -> Option<PricePoint> {
+    let currency = today.as_ref().or(history.last())?.currency.clone();
+    // Today first, so that the stable sort keeps it ahead of what was seen earlier that day.
+    let mut points: Vec<PricePoint> = (today.into_iter())
+        .chain(history.iter().cloned())
+        .filter(|point| point.currency == currency)
+        .collect();
+    points.sort_by_key(|point| point.seen_on);
+    points.dedup_by_key(|point| point.seen_on);
+    if points.len() < 2 {
+        return None;
+    }
+    points
+        .into_iter()
+        .min_by(|a, b| a.current.cmp(&b.current).then(b.seen_on.cmp(&a.seen_on)))
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+    use uroboros_shared::PricePoint;
+
+    use super::lowest;
+
+    fn point(day: &str, current: i64) -> PricePoint {
+        PricePoint {
+            seen_on: day.parse::<NaiveDate>().unwrap(),
+            currency: "BRL".into(),
+            current,
+            initial: 19990,
+            discount_percent: 0,
+        }
+    }
+
+    #[test]
+    fn the_lowest_is_the_latest_time_it_was_that_low_and_needs_two_days() {
+        let history = [
+            point("2026-11-01", 19990),
+            point("2026-11-20", 9995),
+            point("2026-11-25", 19990),
+            point("2026-11-28", 9995),
+        ];
+        let found = lowest(&history, Some(point("2026-12-19", 14990))).unwrap();
+        assert_eq!(
+            (found.current, found.seen_on.to_string().as_str()),
+            (9995, "2026-11-28")
+        );
+        // Today counts, and replaces what was seen earlier the same day.
+        let cheaper = lowest(&history, Some(point("2026-11-28", 4990))).unwrap();
+        assert_eq!(cheaper.current, 4990);
+        // One day alone, or another currency, says nothing.
+        assert!(lowest(&[], Some(point("2026-12-19", 100))).is_none());
+        let mut dollars = point("2026-12-01", 1);
+        dollars.currency = "USD".into();
+        assert!(lowest(&[dollars], Some(point("2026-12-19", 100))).is_none());
     }
 }

@@ -19,8 +19,9 @@ use uroboros_shared::{
     ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, BoxArt, Collection,
     CollectionInput, FinishedEntry, FinishedInput, FriendOwner, GalleryImage, GalleryInput,
     GalleryNote, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
-    LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame, Provider,
-    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
+    LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame,
+    PricePoint, Provider, SearchResult, Showcase, StorePrice, SyncReport, Translation,
+    TranslationRequest,
 };
 
 use crate::{
@@ -120,6 +121,7 @@ pub fn router(state: AppState) -> Router {
         .route("/box-previews", get(box_previews))
         .route("/games/{id}/boxes", get(game_boxes))
         .route("/prices/steam", post(steam_prices))
+        .route("/prices/steam/{app_id}/history", get(steam_price_history))
         .route("/translations", post(translate))
         .route("/accounts/profiles", get(account_profiles))
         .route("/accounts/friends", get(account_friends))
@@ -657,7 +659,19 @@ async fn steam_prices(
             "at most {MAX_PRICED_APPS} apps per request"
         )));
     }
-    Ok(Json(state.integrations().steam_prices(&app_ids).await?))
+    let prices = state.integrations().steam_prices(&app_ids).await?;
+    // The history is a bonus: the prices of today matter more than keeping them.
+    if let Err(error) = state.db.record_prices(&prices).await {
+        tracing::warn!(%error, "cannot keep the prices of today");
+    }
+    Ok(Json(prices))
+}
+
+async fn steam_price_history(
+    State(state): State<AppState>,
+    Path(app_id): Path<i64>,
+) -> Result<Json<Vec<PricePoint>>> {
+    Ok(Json(state.db.price_history(app_id).await?))
 }
 
 async fn sync_platform(

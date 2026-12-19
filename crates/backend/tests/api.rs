@@ -26,8 +26,8 @@ use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
     BoxArt, Collection, DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, GalleryImage,
     Game, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport, NewsItem,
-    NewsKind, PageArt, Platform, PlatformGame, Presence, SearchResult, Showcase, StorePrice,
-    SyncReport, TimeSource, TimeToBeat, Translation, TrophyGrade,
+    NewsKind, PageArt, Platform, PlatformGame, Presence, PricePoint, SearchResult, Showcase,
+    StorePrice, SyncReport, TimeSource, TimeToBeat, Translation, TrophyGrade,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -1352,6 +1352,22 @@ async fn steam_prices_come_in_reais_and_are_kept_for_a_while() {
         assert_eq!(prices[0].current_formatted, "R$ 99,95");
         assert_eq!(prices[0].discount_percent, 50);
     }
+    // Asked twice the same day, the history keeps one line for it, and none for what has no price.
+    let history: Vec<PricePoint> = app
+        .ok(Method::GET, "/api/prices/steam/10/history", Value::Null)
+        .await;
+    assert_eq!(history.len(), 1);
+    let seen = &history[0];
+    assert_eq!(seen.seen_on, chrono::Utc::now().date_naive());
+    assert_eq!(
+        (seen.current, seen.initial, seen.discount_percent),
+        (9995, 19990, 50)
+    );
+    assert_eq!(seen.currency, "BRL");
+    let nothing: Vec<PricePoint> = app
+        .ok(Method::GET, "/api/prices/steam/20/history", Value::Null)
+        .await;
+    assert!(nothing.is_empty());
 }
 
 #[tokio::test]
