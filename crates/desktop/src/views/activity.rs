@@ -1,6 +1,6 @@
 //! What the app is downloading or looking up right now, behind a button of the title bar that is
 //! there only while something runs: images, the index of LaunchBox, the search for information,
-//! the prices and the accounts being synced.
+//! the check of the art of the pages, the prices and the accounts being synced.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{prelude::*, *};
@@ -52,6 +52,12 @@ fn running(cx: &App) -> Vec<Running> {
         BoxPhase::Reading => line("Lendo o índice do LaunchBox".into(), IconName::Box),
         BoxPhase::Writing => line("Salvando o índice do LaunchBox".into(), IconName::Box),
         _ => {}
+    }
+    if let Some((done, total)) = state.page_art_check {
+        line(
+            format!("Verificando banners e logotipos · {done} de {total}"),
+            IconName::Image,
+        );
     }
     if state.prices_pending {
         line("Preços da Steam".into(), IconName::Tag);

@@ -124,6 +124,66 @@ impl AppState {
         .detach();
     }
 
+    /// What was found for the top of the page of a game, once it was looked for.
+    pub fn page_art_found(&self, game_id: i64) -> Option<&PageArt> {
+        let title = self.game(game_id)?.data.title.clone();
+        match self.page_art.get(&(title, self.steam_app_of(game_id)))? {
+            Loaded::Ready(art) => Some(art),
+            _ => None,
+        }
+    }
+
+    /// Looks for the art of the page of every game without a banner or a logo of the user's, one
+    /// at a time, as opening each page would: what is found is kept for 30 days.
+    pub fn check_page_art(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone().filter(|_| self.page_art_check.is_none()) else {
+            return;
+        };
+        let keys: Vec<(String, Option<i64>)> = (self.library.games.iter())
+            .filter(|game| game.data.hero_url.is_none() || game.data.logo_url.is_none())
+            .map(|game| (game.data.title.clone(), self.steam_app_of(game.id)))
+            .filter(|key| !matches!(self.page_art.get(key), Some(Loaded::Ready(_))))
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        self.page_art_check = Some((0, keys.len()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            for key in keys {
+                let (title, app) = key.clone();
+                let found = flatten(api.spawn(move |api| api.page_art(title, app)).await);
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        let Some((done, _)) = this.page_art_check.as_mut() else {
+                            return false;
+                        };
+                        *done += 1;
+                        if let Ok(art) = found {
+                            this.page_art.insert(key, Loaded::Ready(art));
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    return;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.page_art_check = None;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn stop_page_art_check(&mut self, cx: &mut Context<Self>) {
+        self.page_art_check = None;
+        cx.notify();
+    }
+
     /// The visual novel a catalogue game is on VNDB: its own, or the one of the account linked to it.
     pub fn novel_of(&self, game_id: i64) -> Option<String> {
         self.game(game_id)?.data.vndb_id.clone().or_else(|| {

@@ -167,6 +167,8 @@ pub struct AppState {
     /// The logos and banners looked up for the pages opened since the app started, by what they are
     /// looked up by: the title and the Steam app.
     pub page_art: HashMap<(String, Option<i64>), Loaded<PageArt>>,
+    /// How far the check of the art of every page went, while it runs: done and in all.
+    pub page_art_check: Option<(usize, usize)>,
     /// The boxes found for the games whose page was opened, by their id.
     boxes: HashMap<i64, Vec<BoxArt>>,
     /// The first local edition, available before the page is opened.
@@ -223,6 +225,7 @@ impl AppState {
             friends: Friends::Pending,
             achievements: HashMap::new(),
             page_art: HashMap::new(),
+            page_art_check: None,
             boxes: HashMap::new(),
             box_previews: HashMap::new(),
             box_revision: 0,

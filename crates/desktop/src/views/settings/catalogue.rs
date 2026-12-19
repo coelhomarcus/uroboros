@@ -27,14 +27,19 @@ enum Missing {
     Release,
     /// A scan of its box, which only LaunchBox has: nothing to search for.
     Box,
+    /// Neither chosen nor found on Steam or SteamGridDB, once its page was looked for.
+    Banner,
+    Logo,
 }
 
 impl Missing {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 7] = [
         Self::Cover,
         Self::Information,
         Self::Genres,
         Self::Release,
+        Self::Banner,
+        Self::Logo,
         Self::Box,
     ];
 
@@ -45,6 +50,8 @@ impl Missing {
             Self::Genres => "Sem gêneros",
             Self::Release => "Sem data de lançamento",
             Self::Box => "Sem caixa 3D",
+            Self::Banner => "Sem banner",
+            Self::Logo => "Sem logotipo",
         }
     }
 
@@ -59,6 +66,10 @@ impl Missing {
             Self::Box => {
                 "Só o LaunchBox tem scans de caixas: o índice dele já traz as que existem."
             }
+            Self::Banner | Self::Logo => {
+                "Nem a Steam nem o SteamGridDB têm, entre os jogos já verificados. Dá para escolher \
+                 um em Personalizar."
+            }
         }
     }
 
@@ -70,11 +81,23 @@ impl Missing {
             Self::Genres => data.genres.is_empty(),
             Self::Release => data.release_date.is_none(),
             Self::Box => state.config.show_3d_boxes && state.box_of(game.id).is_none(),
+            Self::Banner => {
+                data.hero_url.is_none()
+                    && state
+                        .page_art_found(game.id)
+                        .is_some_and(|art| art.hero_url.is_none())
+            }
+            Self::Logo => {
+                data.logo_url.is_none()
+                    && state
+                        .page_art_found(game.id)
+                        .is_some_and(|art| art.logo_url.is_none())
+            }
         }
     }
 
     fn can_search(self) -> bool {
-        self != Self::Box
+        !matches!(self, Self::Box | Self::Banner | Self::Logo)
     }
 }
 
@@ -84,6 +107,11 @@ pub(super) fn catalogue(window: &mut Window, cx: &mut App) -> Div {
     let state = AppState::get(cx);
     let ready = state.phase == Phase::Ready;
     let searching = state.matching;
+    let art_check = state.page_art_check;
+    let unchecked = (state.library.games.iter())
+        .filter(|game| game.data.hero_url.is_none() || game.data.logo_url.is_none())
+        .filter(|game| state.page_art_found(game.id).is_none())
+        .count();
     let missing: Vec<(Missing, Vec<i64>)> = (Missing::ALL.into_iter())
         // Without the 3D boxes there is nothing to say of them.
         .filter(|missing| *missing != Missing::Box || state.config.show_3d_boxes)
@@ -152,8 +180,37 @@ pub(super) fn catalogue(window: &mut Window, cx: &mut App) -> Div {
                 }),
         )
     });
+    let art = match art_check {
+        Some((done, total)) => setting_row(
+            "Verificando banners e logotipos",
+            format!("{done} de {total} verificados"),
+            Button::new("stop-art-check")
+                .glassy()
+                .label("Parar")
+                .on_click(|_, _, cx| {
+                    AppState::global(cx).update(cx, |state, cx| state.stop_page_art_check(cx));
+                }),
+        ),
+        None => setting_row(
+            "Banners e logotipos",
+            format!(
+                "{} ainda sem verificar. A verificação busca a arte da página de cada um, como \
+                 abrir a página faria.",
+                format::count(unchecked, "jogo", "jogos")
+            ),
+            Button::new("check-art")
+                .glassy()
+                .icon(IconName::Search)
+                .label("Verificar")
+                .disabled(!ready || unchecked == 0)
+                .on_click(|_, _, cx| {
+                    AppState::global(cx).update(cx, |state, cx| state.check_page_art(cx));
+                }),
+        ),
+    };
     section("O que falta")
         .children(progress)
+        .child(art)
         .children(rows)
         .child(
             div()
