@@ -40,8 +40,11 @@ impl SettingsView {
             return notify_error("O catálogo ainda não abriu.", window, cx);
         };
         let today = Local::now().format("%Y-%m-%d");
+        let config = AppState::get(cx).config.clone();
+        let pictures = backup::pictures(&config);
         // With images, the backup takes them along in a zip; without, it stays the JSON it always was.
-        let zipped = kind.is_none() && !AppState::get(cx).library.gallery.is_empty();
+        let zipped = kind.is_none()
+            && (!AppState::get(cx).library.gallery.is_empty() || !pictures.is_empty());
         let name = match kind {
             Some(kind) => format!("uroboros-jogos-{today}.{}", kind.extension()),
             None if zipped => format!("uroboros-backup-{today}.zip"),
@@ -61,7 +64,16 @@ impl SettingsView {
                 Ok(content) => {
                     let target = path.clone();
                     cx.background_executor()
-                        .spawn(async move { write_backup(&target, content, kind, zipped) })
+                        .spawn(async move {
+                            // The list is of the games alone; a backup brings the app back whole.
+                            let content = match kind {
+                                Some(_) => content,
+                                None => backup::complete(&content, &config).map_err(|error| {
+                                    format!("Não foi possível montar o backup: {error:#}")
+                                })?,
+                            };
+                            write_backup(&target, content, kind, zipped, &pictures)
+                        })
                         .await
                 }
                 Err(error) => Err(error.to_string()),
@@ -146,10 +158,16 @@ impl SettingsView {
                 },
             ),
         };
+        let settings = if backup.desktop.is_some() {
+            " O perfil e as configurações também voltam a ser os do backup; as chaves das \
+             integrações ficam como estão."
+        } else {
+            ""
+        };
         let description: SharedString = format!(
             "O catálogo será apagado e trocado pelo backup de {} às {}: {}, {} e {}. \
              Antes, o Uroboros guarda uma cópia do catálogo de agora entre as cópias automáticas, \
-             para você poder voltar atrás.{images}",
+             para você poder voltar atrás.{settings}{images}",
             created.format("%d/%m/%Y"),
             created.format("%H:%M"),
             format::count(backup.games.len(), "jogo", "jogos"),
@@ -191,7 +209,7 @@ impl SettingsView {
         section("Backup")
             .child(setting_row(
                 "Salvar uma cópia",
-                "Copia para um arquivo tudo o que o catálogo guarda: jogos, zerados, coleções, jogos das contas, vínculos e ocultos. Com imagens na galeria, é um zip que as leva junto. As chaves das integrações ficam de fora.",
+                "Copia para um arquivo tudo o que o catálogo guarda (jogos, zerados, coleções, jogos das contas, vínculos e ocultos), o perfil com suas metas e jogos do ano, e as configurações. Com imagens na galeria ou uma foto escolhida no perfil, é um zip que as leva junto. As chaves das integrações ficam de fora.",
                 Button::new("backup").glassy()
                     .icon(IconName::ArrowDown)
                     .label("Salvar backup")
@@ -379,11 +397,12 @@ fn write_backup(
     content: String,
     kind: Option<export::Kind>,
     zipped: bool,
+    pictures: &[PathBuf],
 ) -> Result<usize, String> {
     if zipped {
         let backup: Backup = serde_json::from_str(&content)
             .map_err(|error| format!("Não foi possível ler o backup: {error}"))?;
-        return album::write_zip(path, &content, &backup.gallery)
+        return album::write_zip(path, &content, &backup.gallery, pictures)
             .map_err(|error| format!("Não foi possível salvar o arquivo: {error:#}"));
     }
     let content = match kind {
@@ -402,6 +421,7 @@ fn write_backup(
 const MAX_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
 
 fn restore(view: WeakEntity<SettingsView>, content: String, window: &mut Window, cx: &mut App) {
+    let sent = content.clone();
     view.update(cx, |view, cx| {
         view.restoring = true;
         cx.notify();
@@ -410,15 +430,18 @@ fn restore(view: WeakEntity<SettingsView>, content: String, window: &mut Window,
     submit(
         window,
         cx,
-        move |api| async move {
-            copy_before(&api, "antes-de-restaurar").await?;
-            api.clone().restore(content).await?;
-            // The copy of the day may be of what was just replaced. The restore is done: without
-            // this copy there is still the file it came from.
-            if let Err(error) = backup::write(&api, None).await {
-                eprintln!("cannot copy the restored catalogue: {error:#}");
+        move |api| {
+            let restored = sent;
+            async move {
+                copy_before(&api, "antes-de-restaurar").await?;
+                api.clone().restore(restored).await?;
+                // The copy of the day may be of what was just replaced. The restore is done: without
+                // this copy there is still the file it came from.
+                if let Err(error) = backup::write(&api, None).await {
+                    eprintln!("cannot copy the restored catalogue: {error:#}");
+                }
+                Ok(())
             }
-            Ok(())
         },
         move |result, window, cx| {
             view.update(cx, |view, cx| {
@@ -427,11 +450,37 @@ fn restore(view: WeakEntity<SettingsView>, content: String, window: &mut Window,
             })
             .ok();
             if result.is_ok() {
+                apply_settings(&content, window, cx);
                 AppState::global(cx).update(cx, |state, cx| state.reload(cx));
                 toast::success("Backup restaurado", window, cx);
             }
         },
     );
+}
+
+/// Puts back the profile and the settings a restored backup holds, if it holds them.
+fn apply_settings(content: &str, window: &mut Window, cx: &mut App) {
+    let Ok(backup) = serde_json::from_str::<Backup>(content) else {
+        return;
+    };
+    let pictures = album::pictures_dir().ok();
+    let current = AppState::get(cx).config.clone();
+    let Some(config) = backup::restored(&backup, &current, pictures.as_deref()) else {
+        return;
+    };
+    let saved = AppState::global(cx).update(cx, |state, cx| {
+        config.save().map(|()| {
+            state.config = config;
+            cx.notify();
+        })
+    });
+    if let Err(error) = saved {
+        notify_error(
+            format!("O catálogo voltou, mas não as configurações: {error}"),
+            window,
+            cx,
+        );
+    }
 }
 
 /// The JSON of the file as it was written, to send untouched, what it holds, to show the user, and

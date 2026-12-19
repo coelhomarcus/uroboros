@@ -258,6 +258,7 @@ mod tests {
             collections: Vec::new(),
             up_next: Vec::new(),
             gallery: Vec::new(),
+            desktop: None,
         }
     }
 

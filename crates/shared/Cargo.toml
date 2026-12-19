@@ -8,6 +8,5 @@ publish.workspace = true
 [dependencies]
 chrono.workspace = true
 serde.workspace = true
-
-[dev-dependencies]
+# Only for the part of a backup the desktop writes, kept as it is.
 serde_json.workspace = true

@@ -4,7 +4,8 @@
 //! kept once however many games have it, and every automatic copy of the catalogue still finds the
 //! files it names: those copies are JSON only. A file goes only when neither the catalogue nor any
 //! kept copy names it ([`prune`]). A backup the user saves to take elsewhere is a zip of the JSON and
-//! the files it names ([`write_zip`]), and restoring one brings them back ([`read_zip`]).
+//! the files it names ([`write_zip`]), and restoring one brings them back ([`read_zip`]). The zip
+//! also carries the picture of the profile, when the user chose a file for it.
 
 use std::{
     collections::HashSet,
@@ -30,6 +31,7 @@ const GRACE: Duration = Duration::from_secs(60 * 60);
 /// What a zip backup holds: the JSON, and the files under a folder of their own.
 pub const ZIP_JSON: &str = "backup.json";
 const ZIP_FOLDER: &str = "gallery/";
+const ZIP_PICTURES: &str = "profile/";
 
 /// Where the file of `image` is, or would be.
 pub fn path(image: &GalleryImage) -> Result<PathBuf> {
@@ -133,13 +135,46 @@ fn prune_in(dir: &Path, keep: &HashSet<String>, now: SystemTime) -> Result<usize
     Ok(removed)
 }
 
-/// Writes a backup at `target` with the files it names. Images are compressed already, so they go in
-/// as they are. Answers how many of them were missing from this computer, and left out.
-pub fn write_zip(target: &Path, json: &str, images: &[GalleryImage]) -> Result<usize> {
-    write_zip_from(&config::gallery_dir()?, target, json, images)
+/// Writes a backup at `target` with the files it names and the `pictures` of the profiles. Images are
+/// compressed already, so they go in as they are. Answers how many of them were missing from this
+/// computer, and left out.
+pub fn write_zip(
+    target: &Path,
+    json: &str,
+    images: &[GalleryImage],
+    pictures: &[PathBuf],
+) -> Result<usize> {
+    write_zip_from(&config::gallery_dir()?, target, json, images, pictures)
 }
 
-fn write_zip_from(dir: &Path, target: &Path, json: &str, images: &[GalleryImage]) -> Result<usize> {
+/// Where the pictures of the profiles are kept, beside the config.
+pub fn pictures_dir() -> Result<PathBuf> {
+    Ok(config::data_dir()
+        .context("the folder of the app is unknown")?
+        .join("profile"))
+}
+
+/// Whether `name` is one the app gives a picture of a profile: nothing else comes out of a zip.
+fn is_picture(name: &str) -> bool {
+    let Some((stem, extension)) = name
+        .strip_prefix("picture-")
+        .and_then(|n| n.split_once('.'))
+    else {
+        return false;
+    };
+    !stem.is_empty()
+        && stem.bytes().all(|b| b.is_ascii_digit())
+        && (1..=5).contains(&extension.len())
+        && extension.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn write_zip_from(
+    dir: &Path,
+    target: &Path,
+    json: &str,
+    images: &[GalleryImage],
+    pictures: &[PathBuf],
+) -> Result<usize> {
     let mut zip = ZipWriter::new(fs::File::create(target)?);
     zip.start_file(ZIP_JSON, SimpleFileOptions::default())?;
     zip.write_all(json.as_bytes())?;
@@ -161,6 +196,15 @@ fn write_zip_from(dir: &Path, target: &Path, json: &str, images: &[GalleryImage]
             Err(_) => missing += 1,
         }
     }
+    for picture in pictures {
+        let Some(name) = (picture.file_name()).and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if let (true, Ok(bytes)) = (is_picture(name), fs::read(picture)) {
+            zip.start_file(format!("{ZIP_PICTURES}{name}"), stored)?;
+            zip.write_all(&bytes)?;
+        }
+    }
     zip.finish()?;
     Ok(missing)
 }
@@ -176,10 +220,10 @@ pub fn is_zip(path: &Path) -> bool {
 /// Reads a zip backup: its JSON, after its images are in the store. An image whose bytes are not what
 /// its name says is refused, and so is the whole backup: it is damaged.
 pub fn read_zip(source: &Path) -> Result<String> {
-    read_zip_into(&config::gallery_dir()?, source)
+    read_zip_into(&config::gallery_dir()?, &pictures_dir()?, source)
 }
 
-fn read_zip_into(dir: &Path, source: &Path) -> Result<String> {
+fn read_zip_into(dir: &Path, pictures: &Path, source: &Path) -> Result<String> {
     let mut zip = ZipArchive::new(fs::File::open(source)?).context("o arquivo não é um zip")?;
     let mut json = None;
     for index in 0..zip.len() {
@@ -192,6 +236,17 @@ fn read_zip_into(dir: &Path, source: &Path) -> Result<String> {
                 .take(MAX_JSON_BYTES)
                 .read_to_string(&mut text)?;
             json = Some(text);
+            continue;
+        }
+        if let Some(picture) = name.strip_prefix(ZIP_PICTURES).filter(|n| is_picture(n)) {
+            let mut bytes = Vec::new();
+            entry.by_ref().take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+            ensure!(
+                bytes.len() as u64 <= MAX_BYTES,
+                "a foto do perfil do backup passa de 50 MB"
+            );
+            fs::create_dir_all(pictures)?;
+            fs::write(pictures.join(picture), bytes)?;
             continue;
         }
         // Anything else, a path that climbs out included, is not ours and is left alone.
@@ -293,17 +348,24 @@ mod tests {
         store(&here, &input(b"shot"), b"shot").unwrap();
         let images = [image(b"shot", 1), image(b"shot", 2), image(b"lost", 3)];
         let target = here.join("backup.zip");
-        let missing = write_zip_from(&here, &target, "{\"games\":[]}", &images).unwrap();
+        let picture = here.join("picture-17.png");
+        fs::write(&picture, b"face").unwrap();
+        let pictures = [picture, here.join("notes.txt")];
+        let missing = write_zip_from(&here, &target, "{\"games\":[]}", &images, &pictures).unwrap();
         assert_eq!(missing, 1);
         assert!(is_zip(&target));
         assert_eq!(
             ZipArchive::new(fs::File::open(&target).unwrap())
                 .unwrap()
                 .len(),
-            2
+            3
         );
 
-        let json = read_zip_into(&there, &target).unwrap();
+        let json = read_zip_into(&there, &there.join("profile"), &target).unwrap();
+        assert_eq!(
+            fs::read(there.join("profile/picture-17.png")).unwrap(),
+            b"face"
+        );
         assert_eq!(json, "{\"games\":[]}");
         assert_eq!(
             fs::read(path_in(&there, &images[0].file_name())).unwrap(),
@@ -328,12 +390,18 @@ mod tests {
         };
         let wrong = format!("{ZIP_FOLDER}{}", image(b"other", 1).file_name());
         let damaged = write(&[(ZIP_JSON, b"{}"), (&wrong, b"not other")]);
-        assert!(read_zip_into(&dir.join("store"), &damaged).is_err());
+        assert!(read_zip_into(&dir.join("store"), &dir.join("profile"), &damaged).is_err());
         let without_json = write(&[("notes.txt", b"hello")]);
-        assert!(read_zip_into(&dir.join("store"), &without_json).is_err());
+        assert!(read_zip_into(&dir.join("store"), &dir.join("profile"), &without_json).is_err());
         // What is not ours is left out, a path that climbs out of the store above all.
-        let climbing = write(&[(ZIP_JSON, b"{}"), ("gallery/../../evil.png", b"x")]);
-        assert_eq!(read_zip_into(&dir.join("store"), &climbing).unwrap(), "{}");
+        let climbing = write(&[
+            (ZIP_JSON, b"{}"),
+            ("gallery/../../evil.png", b"x"),
+            ("profile/../picture-1.png", b"x"),
+        ]);
+        let json = read_zip_into(&dir.join("store"), &dir.join("profile"), &climbing).unwrap();
+        assert_eq!(json, "{}");
+        assert!(!dir.join("picture-1.png").exists() && !dir.join("profile").exists());
         assert!(!is_zip(&dir.join("store")));
         fs::remove_dir_all(dir).unwrap();
     }

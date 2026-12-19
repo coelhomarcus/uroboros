@@ -1172,6 +1172,7 @@ impl Db {
         let gallery = fetch_gallery(&mut transaction).await?;
         transaction.commit().await?;
         Ok(Backup {
+            desktop: None,
             version: BACKUP_VERSION,
             created_at: Utc::now(),
             games: games.into_iter().map(Game::from).collect(),

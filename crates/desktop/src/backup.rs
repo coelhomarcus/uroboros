@@ -6,17 +6,28 @@
 //! They never hold the images of the gallery, only their names: the store keeps each file while the
 //! catalogue or any of these copies names it, so that every copy restores whole.
 //!
+//! Each also holds what the desktop keeps beside the catalogue, the profile and the settings
+//! ([`complete`]), so that a restore brings the app back as it was, keys aside.
+//!
 //! An empty catalogue is never copied. There is nothing in it to lose, and its copies would count as
 //! the one of the day and push out those that hold something.
 
-use std::{collections::HashSet, path::Path, time::Duration};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use anyhow::{Context as _, Result};
 use chrono::Local;
 use serde::Deserialize;
 use uroboros_shared::{Backup, GalleryImage};
 
-use crate::{api::Api, config};
+use crate::{
+    api::Api,
+    config::{self, Config},
+    profile::Picture,
+};
 
 /// How many copies stay. Older ones are deleted as new ones are made.
 pub const KEPT: usize = 14;
@@ -74,6 +85,7 @@ pub async fn write(api: &Api, reason: Option<&str>) -> Result<()> {
     if is_empty(content.as_bytes()) {
         return Ok(());
     }
+    let content = complete(&content, &Config::load())?;
     let dir = config::backup_dir()?;
     tokio::fs::create_dir_all(&dir).await?;
     let mut name = format!("{PREFIX}{}", Local::now().format("%Y-%m-%d-%H%M%S"));
@@ -157,6 +169,43 @@ async fn names(dir: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
+/// The backup of the catalogue as the backend wrote it, with the profile and the settings beside it.
+/// The keys of the providers are not in the config, so they stay out.
+pub fn complete(content: &str, config: &Config) -> Result<String> {
+    let mut backup: Backup = serde_json::from_str(content).context("cannot read the backup")?;
+    backup.desktop = Some(serde_json::to_value(config)?);
+    Ok(serde_json::to_string(&backup)?)
+}
+
+/// The pictures the profiles took from a file, for a backup to carry along.
+pub fn pictures(config: &Config) -> Vec<PathBuf> {
+    (config.profiles.iter())
+        .filter_map(|profile| match &profile.picture {
+            Picture::File(path) if path.is_file() => Some(path.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The config a restored backup brings, or None when it holds the catalogue alone. A picture is
+/// looked for by its name in `pictures`, where a zip leaves it, since the folder it was in may be of
+/// another computer; without it the profile takes that of its accounts. Where the window of the
+/// friends was left is of this screen, and stays.
+pub fn restored(backup: &Backup, current: &Config, pictures: Option<&Path>) -> Option<Config> {
+    let mut config: Config = serde_json::from_value(backup.desktop.clone()?).ok()?;
+    config.friends_window = current.friends_window;
+    for profile in &mut config.profiles {
+        if let Picture::File(path) = &profile.picture {
+            let here = (pictures.zip(path.file_name())).map(|(dir, name)| dir.join(name));
+            profile.picture = match here {
+                Some(here) if here.is_file() => Picture::File(here),
+                _ => Picture::Automatic,
+            };
+        }
+    }
+    Some(config)
+}
+
 /// Whether `name` is the daily copy of `day`, written as `2026-12-14`. One made before a restore
 /// does not count: the daily copy is of the catalogue as it was used.
 fn is_of_day(name: &str, day: &str) -> bool {
@@ -204,6 +253,52 @@ mod tests {
         let found = has_copy_of(&dir, "2026-12-14").await.unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(found);
+    }
+
+    #[test]
+    fn a_backup_carries_the_profile_and_settings_and_brings_them_back() {
+        let catalogue = r#"{"version":4,"created_at":"2026-12-14T06:08:34Z","games":[],
+            "finished":[],"platform_games":[],"hidden_platform_games":[]}"#;
+        let dir = std::env::temp_dir().join(format!("uroboros-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("picture-1.png"), b"png").unwrap();
+        let mut config = Config {
+            theme: config::Scheme::Purple,
+            hide_app_name: true,
+            friends_window: Some([1., 2., 3., 4.]),
+            ..Config::default()
+        };
+        crate::profile::update(&mut config, |profile| {
+            profile.name = "Alex".into();
+            profile.goals.insert(2026, 30);
+            profile.picture = Picture::File("C:/Users/old/profile/picture-1.png".into());
+        });
+        let full = complete(catalogue, &config).unwrap();
+        assert!(!full.contains("api_key") && !full.contains("npsso"));
+        let backup: Backup = serde_json::from_str(&full).unwrap();
+
+        let here = Config {
+            friends_window: Some([9., 9., 9., 9.]),
+            ..Config::default()
+        };
+        let back = restored(&backup, &here, Some(&dir)).unwrap();
+        let me = crate::profile::current(&back);
+        assert_eq!(back.theme, config::Scheme::Purple);
+        assert!(back.hide_app_name);
+        assert_eq!(back.friends_window, here.friends_window);
+        assert_eq!((me.name.as_str(), me.goals.get(&2026)), ("Alex", Some(&30)));
+        assert_eq!(me.picture, Picture::File(dir.join("picture-1.png")));
+
+        // Without the file, the profile falls back to its accounts; without a section, nothing.
+        let elsewhere = restored(&backup, &here, None).unwrap();
+        assert_eq!(
+            crate::profile::current(&elsewhere).picture,
+            Picture::Automatic
+        );
+        let alone: Backup = serde_json::from_str(catalogue).unwrap();
+        assert!(restored(&alone, &here, Some(&dir)).is_none());
+        assert!(!serde_json::to_string(&alone).unwrap().contains("desktop"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

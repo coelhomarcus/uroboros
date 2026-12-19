@@ -1042,6 +1042,11 @@ pub struct Backup {
     /// What the gallery names, without the files: a zip carries those beside the JSON.
     #[serde(default)]
     pub gallery: Vec<GalleryImage>,
+    /// What the desktop keeps beside the catalogue: the profile and the settings, never a key. The
+    /// backend neither writes nor reads it, so it is missing from what `GET /api/backup` returns
+    /// and from backups older than it, which restore the catalogue alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<serde_json::Value>,
 }
 
 /// Accounts the app read once and no longer does. Older backups still name them.

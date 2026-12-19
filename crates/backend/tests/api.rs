@@ -2113,6 +2113,27 @@ async fn restores_an_older_backup_without_what_the_app_no_longer_keeps() {
     assert!(status.is_client_error());
 }
 
+/// What the desktop adds to a backup, its profile and settings, is its own: the catalogue restores
+/// the same with it, and the backend never hands it back.
+#[tokio::test]
+async fn restores_a_backup_with_the_settings_of_the_desktop() {
+    let app = TestApp::new().await;
+    app.seed().await;
+    let backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    assert!(backup.desktop.is_none());
+    let mut complete = serde_json::to_value(&backup).unwrap();
+    complete["desktop"] = json!({ "theme": "purple", "profiles": [{ "name": "Alex" }] });
+
+    let other = TestApp::new().await;
+    let (status, _) = other
+        .send(Method::POST, "/api/restore", complete.to_string().into())
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let mut restored: Backup = other.ok(Method::GET, "/api/backup", Value::Null).await;
+    restored.created_at = backup.created_at;
+    assert_eq!(restored, backup);
+}
+
 #[tokio::test]
 async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
     let app = TestApp::new().await;
