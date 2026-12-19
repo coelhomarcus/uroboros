@@ -884,6 +884,43 @@ pub struct StorePrice {
     pub current_formatted: String,
 }
 
+/// What a game of the PlayStation Store costs in the region of the account, and what PlayStation
+/// Plus gives of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayStationOffer {
+    pub product_id: String,
+    /// What anyone pays. None for a game not for sale, as one only in a subscription.
+    pub price: Option<OfferPrice>,
+    /// What a member of PlayStation Plus pays, when the store gives members a price of their own.
+    pub plus_price: Option<OfferPrice>,
+    /// The tier of PlayStation Plus whose catalogue has the game, to play while subscribed.
+    pub catalog: Option<PlusTier>,
+    /// When the discount of `price` ends.
+    pub sale_ends: Option<DateTime<Utc>>,
+}
+
+/// A price of the PlayStation Store, in cents of `currency`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OfferPrice {
+    pub currency: String,
+    /// Before the discount.
+    pub initial: i64,
+    pub current: i64,
+    pub discount_percent: u8,
+    /// As the store writes them, such as "R$71,50".
+    pub initial_formatted: String,
+    pub current_formatted: String,
+}
+
+/// The tiers of PlayStation Plus, from the one with the fewest games.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlusTier {
+    Essential,
+    Extra,
+    Deluxe,
+}
+
 /// What Steam charged for a game on a day the app looked, in cents of `currency`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PricePoint {

@@ -144,6 +144,10 @@ pub struct AppState {
     pub prices: HashMap<i64, StorePrice>,
     /// The prices were asked for and have not arrived.
     pub prices_pending: bool,
+    /// What the PlayStation Store asks for the games of the PlayStation wishlist, by product id, as
+    /// the prices of Steam are kept, and all it says of them, PlayStation Plus included.
+    pub playstation_prices: HashMap<String, StorePrice>,
+    pub playstation_offers: HashMap<String, uroboros_shared::PlayStationOffer>,
     /// What the app saw Steam charge for a game on each day, by app id, for the pages that showed it.
     pub price_history: HashMap<i64, Vec<uroboros_shared::PricePoint>>,
     /// The connected accounts as the sidebar shows them.
@@ -201,6 +205,8 @@ impl AppState {
             prices: HashMap::new(),
             prices_pending: false,
             price_history: HashMap::new(),
+            playstation_prices: HashMap::new(),
+            playstation_offers: HashMap::new(),
             profiles,
             reading_profiles: None,
             friends: Friends::Pending,

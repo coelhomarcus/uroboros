@@ -233,6 +233,8 @@ enum Details {
         on: Vec<Platform>,
         /// Where the user already has it.
         owned: Option<String>,
+        /// What PlayStation Plus gives of it, such as "PS Plus Extra".
+        plus: Option<String>,
     },
 }
 
@@ -328,6 +330,7 @@ impl Tile {
                 since: (wish.since()).map(|at| at.with_timezone(&Local).date_naive()),
                 on,
                 owned: wish.owned.clone(),
+                plus: wish.plus(state),
             },
             menu: TileMenu::wished(id, &wish.copies),
         }
@@ -837,9 +840,9 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
     let note = note(&tile.details);
     // Stars and shelves sit under the middle of the cover; the line of a wish is read from the left.
     let is_centered = !matches!(tile.details, Details::Wished { .. });
-    let owned = match &tile.details {
-        Details::Wished { owned, .. } => owned.clone(),
-        _ => None,
+    let (owned, plus) = match &tile.details {
+        Details::Wished { owned, plus, .. } => (owned.clone(), plus.clone()),
+        _ => (None, None),
     };
     let height = tile.shape.height(width);
     let searching = !query.trim().is_empty();
@@ -906,7 +909,16 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
                                     })
                                     .child(image.absolute().inset_0().size_full())
                                     .child(crate::menu::measure(bounds))
-                                    .children(badge.map(|badge| badge.absolute().top_2().left_2()))
+                                    .child(
+                                        h_flex()
+                                            .absolute()
+                                            .top_2()
+                                            .left_2()
+                                            .right_2()
+                                            .gap_1()
+                                            .children(badge)
+                                            .children(plus.clone().map(plus_badge)),
+                                    )
                                     .children(
                                         owned
                                             .clone()
@@ -1038,6 +1050,22 @@ fn replay(time: usize) -> Option<Div> {
 }
 
 /// The wishlists a game is on. Two names do not fit in a column: then only the logos say it.
+/// What PlayStation Plus gives of a wished game: its catalogue, or a price for members.
+fn plus_badge(label: String) -> Div {
+    div()
+        .flex_none()
+        .min_w_0()
+        .truncate()
+        .px_1p5()
+        .py_0p5()
+        .rounded(theme::RADIUS_XS)
+        .bg(color(theme::BACKGROUND).opacity(0.88))
+        .text_step(theme::LABEL)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color(theme::GOLD))
+        .child(label)
+}
+
 /// That the user already has a wished game, and where, said where the eye goes first.
 fn owned_badge(on: String) -> Stateful<Div> {
     h_flex()
@@ -1213,6 +1241,12 @@ fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + use<> {
                         cell()
                             .gap_2()
                             .children(tile.system.map(system_tag))
+                            .children(match &tile.details {
+                                Details::Wished {
+                                    plus: Some(plus), ..
+                                } => Some(plus_badge(plus.clone())),
+                                _ => None,
+                            })
                             .children(match &tile.details {
                                 Details::Wished { on, .. } => Some(wished_on(on)),
                                 Details::Finished { time, .. } => replay(*time),

@@ -20,8 +20,8 @@ use uroboros_shared::{
     CollectionInput, FinishedEntry, FinishedInput, FriendOwner, GalleryImage, GalleryInput,
     GalleryNote, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
     LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame,
-    PricePoint, Provider, SearchResult, Showcase, StorePrice, SyncReport, Translation,
-    TranslationRequest,
+    PlayStationOffer, PricePoint, Provider, SearchResult, Showcase, StorePrice, SyncReport,
+    Translation, TranslationRequest,
 };
 
 use crate::{
@@ -122,6 +122,7 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/boxes", get(game_boxes))
         .route("/prices/steam", post(steam_prices))
         .route("/prices/steam/{app_id}/history", get(steam_price_history))
+        .route("/prices/playstation", post(playstation_offers))
         .route("/translations", post(translate))
         .route("/accounts/profiles", get(account_profiles))
         .route("/accounts/friends", get(account_friends))
@@ -665,6 +666,26 @@ async fn steam_prices(
         tracing::warn!(%error, "cannot keep the prices of today");
     }
     Ok(Json(prices))
+}
+
+/// As many as a wishlist of the PlayStation Store holds, and more.
+const MAX_OFFERS: usize = 500;
+
+async fn playstation_offers(
+    State(state): State<AppState>,
+    Json(product_ids): Json<Vec<String>>,
+) -> Result<Json<Vec<PlayStationOffer>>> {
+    if product_ids.len() > MAX_OFFERS {
+        return Err(Error::Invalid(format!(
+            "at most {MAX_OFFERS} products per request"
+        )));
+    }
+    Ok(Json(
+        state
+            .integrations()
+            .playstation_offers(&product_ids)
+            .await?,
+    ))
 }
 
 async fn steam_price_history(

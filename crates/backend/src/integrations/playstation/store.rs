@@ -1,11 +1,16 @@
-//! The PlayStation Store: the wishlist and the pictures of a game.
+//! The PlayStation Store: the wishlist, the pictures of a game, and what it costs and whether
+//! PlayStation Plus has it.
 
+use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
 use reqwest::header;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use uroboros_shared::{AccountList, Platform, PlatformGame, Screenshot, Showcase};
+use uroboros_shared::{
+    AccountList, OfferPrice, Platform, PlatformGame, PlayStationOffer, PlusTier, Screenshot,
+    Showcase,
+};
 
 use super::{NAME, PlayStation};
 use crate::{
@@ -91,6 +96,127 @@ const CONCEPT_QUERY: &str = "query conceptRetrieveForMedia($conceptId: String!) 
   }
 }
 ";
+
+/// The hash the store site sends for `productRetrieveForCtasWithPrice`, the offers of a product as
+/// its page shows them. Its text is not ours to rebuild, so the hash is kept as the site prints it.
+const OFFERS_QUERY_HASH: &str = "911a43f47dbbf7b2f3d513d6237dedfd679e57af3f34787667a22ecad6a249cd";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OffersReply {
+    product_retrieve: Option<OffersProduct>,
+}
+
+#[derive(Deserialize)]
+struct OffersProduct {
+    webctas: Option<Vec<Cta>>,
+}
+
+/// One of the buttons of the page of a product, with the price it stands for.
+#[derive(Deserialize)]
+struct Cta {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    price: Option<CtaPrice>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CtaPrice {
+    base_price: Option<String>,
+    base_price_value: Option<i64>,
+    discounted_price: Option<String>,
+    discounted_value: Option<i64>,
+    currency_code: Option<String>,
+    /// Milliseconds since 1970, as text.
+    end_time: Option<String>,
+    #[serde(default)]
+    service_branding: Option<Vec<String>>,
+    #[serde(default)]
+    is_tied_to_subscription: bool,
+    tier_label: Option<String>,
+}
+
+impl CtaPrice {
+    fn is_branded(&self, service: &str) -> bool {
+        (self.service_branding.iter().flatten()).any(|brand| brand == service)
+    }
+
+    fn offer_price(&self) -> Option<OfferPrice> {
+        let initial = self.base_price_value?;
+        let current = self.discounted_value.unwrap_or(initial);
+        let discount = match initial {
+            0 => 0,
+            _ if current >= initial => 0,
+            _ => (100. - current as f64 * 100. / initial as f64).round() as u8,
+        };
+        Some(OfferPrice {
+            currency: self.currency_code.clone()?,
+            initial,
+            current,
+            discount_percent: discount,
+            initial_formatted: self.base_price.clone().unwrap_or_default(),
+            current_formatted: (self.discounted_price.clone())
+                .or_else(|| self.base_price.clone())
+                .unwrap_or_default(),
+        })
+    }
+}
+
+fn tier(label: Option<&str>) -> PlusTier {
+    match label {
+        Some("TIER_10") => PlusTier::Essential,
+        Some("TIER_30") => PlusTier::Deluxe,
+        _ => PlusTier::Extra,
+    }
+}
+
+/// What the buttons of a product say: the price anyone pays, the one members pay, and whether a
+/// tier of PlayStation Plus has it in its catalogue. Trials and other services, such as EA Play,
+/// say nothing of these.
+fn offer(product_id: String, ctas: Vec<Cta>) -> PlayStationOffer {
+    let mut found = PlayStationOffer {
+        product_id,
+        price: None,
+        plus_price: None,
+        catalog: None,
+        sale_ends: None,
+    };
+    for cta in ctas {
+        let (Some(kind), Some(price)) = (cta.kind, cta.price) else {
+            continue;
+        };
+        if kind.contains("TRIAL") {
+            continue;
+        }
+        if kind.contains("CATALOG") || price.is_tied_to_subscription {
+            let tier = match kind.contains("CLASSICS") {
+                true => PlusTier::Deluxe,
+                false => tier(price.tier_label.as_deref()),
+            };
+            // The lowest tier that has it is the one to name.
+            found.catalog = Some(found.catalog.map_or(tier, |known| known.min(tier)));
+        } else if price.is_branded("PS_PLUS") {
+            found.plus_price = found.plus_price.or_else(|| price.offer_price());
+        } else if !price.is_branded("EA_ACCESS")
+            && !price.is_branded("UBISOFT_PLUS")
+            && found.price.is_none()
+        {
+            found.price = price.offer_price();
+            found.sale_ends = (price.end_time.as_deref())
+                .and_then(|ms| ms.parse::<i64>().ok())
+                .and_then(DateTime::<Utc>::from_timestamp_millis)
+                .filter(|_| found.price.as_ref().is_some_and(|p| p.discount_percent > 0));
+        }
+    }
+    // A members' price no lower than everyone's is no price of their own.
+    if let (Some(plus), Some(price)) = (&found.plus_price, &found.price)
+        && plus.current >= price.current
+    {
+        found.plus_price = None;
+    }
+    found
+}
 
 #[derive(Deserialize)]
 struct StoreReply {
@@ -230,6 +356,51 @@ impl PlayStation {
         }
     }
 
+    /// What each of `product_ids` costs and what PlayStation Plus gives of it. Numeric ids are
+    /// concepts, games not for sale yet, and are left out, as are products the store no longer
+    /// knows; when it knows none of them, that is the error.
+    pub async fn offers(&self, product_ids: &[String]) -> Result<Vec<PlayStationOffer>> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        let ids: Vec<&String> = (product_ids.iter())
+            .filter(|id| !id.bytes().all(|b| b.is_ascii_digit()))
+            .collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let token = self.sign_in(&credentials.npsso).await?;
+        let mut offers = Vec::new();
+        let mut failure = None;
+        for chunk in ids.chunks(STORE_REQUESTS) {
+            let lookups = chunk.iter().map(|id| {
+                self.store_operation::<OffersReply>(
+                    "productRetrieveForCtasWithPrice",
+                    OFFERS_QUERY_HASH,
+                    json!({ "productId": id }),
+                    &token,
+                    &credentials.locale,
+                )
+            });
+            for (id, reply) in chunk.iter().zip(join_all(lookups).await) {
+                match reply {
+                    Ok(reply) => {
+                        let ctas = (reply.product_retrieve)
+                            .and_then(|product| product.webctas)
+                            .unwrap_or_default();
+                        offers.push(offer((*id).clone(), ctas));
+                    }
+                    Err(error) => failure = Some(error),
+                }
+            }
+        }
+        match failure {
+            Some(error) if offers.is_empty() => Err(error),
+            _ => Ok(offers),
+        }
+    }
+
     /// The wishlist mixes products, such as `UP9000-PPSA08338_00-ABC`, with numeric concepts,
     /// which are games not for sale yet.
     async fn store_item(&self, id: &str, token: &str, locale: &str) -> Result<StoreItem> {
@@ -266,8 +437,21 @@ impl PlayStation {
         token: &str,
         locale: &str,
     ) -> Result<T> {
+        self.store_operation(operation, &query_hash(query), variables, token, locale)
+            .await
+    }
+
+    /// A query the store knows by `hash`.
+    async fn store_operation<T: DeserializeOwned>(
+        &self,
+        operation: &str,
+        hash: &str,
+        variables: Value,
+        token: &str,
+        locale: &str,
+    ) -> Result<T> {
         let extensions = json!({
-            "persistedQuery": { "version": 1, "sha256Hash": query_hash(query) }
+            "persistedQuery": { "version": 1, "sha256Hash": hash }
         });
         let reply: StoreReply = fetch_json(
             NAME,
@@ -309,5 +493,70 @@ mod tests {
             query_hash(WISHLIST_QUERY),
             "d1100cceb7df0c4699cbcdb83a35003e06729e6578a526d51f694d24e923e6f7"
         );
+    }
+
+    fn ctas(value: Value) -> Vec<Cta> {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// As the store answered for Detroit: Become Human, in the Extra catalogue and on sale.
+    #[test]
+    fn reads_the_catalogue_and_the_sale_of_a_product() {
+        let found = offer(
+            "UP9000-CUSA08344_00-DETROIT000000001".into(),
+            ctas(json!([
+                { "type": "UPSELL_PS_PLUS_GAME_CATALOG", "price": {
+                    "basePrice": "R$71,50", "basePriceValue": 7150, "discountedPrice": "Incluído",
+                    "discountedValue": 0, "currencyCode": "BRL", "isTiedToSubscription": true,
+                    "serviceBranding": ["PS_PLUS"], "tierLabel": "TIER_20" } },
+                { "type": "ADD_TO_CART", "price": {
+                    "basePrice": "R$71,50", "basePriceValue": 7150, "discountedPrice": "R$35,75",
+                    "discountedValue": 3575, "currencyCode": "BRL", "endTime": "1797926340000",
+                    "isTiedToSubscription": false, "serviceBranding": ["NONE"] } }
+            ])),
+        );
+        assert_eq!(found.catalog, Some(PlusTier::Extra));
+        let price = found.price.unwrap();
+        assert_eq!(
+            (price.initial, price.current, price.discount_percent),
+            (7150, 3575, 50)
+        );
+        assert_eq!(price.current_formatted, "R$35,75");
+        assert_eq!(
+            found.sale_ends.unwrap().timestamp_millis(),
+            1_797_926_340_000
+        );
+        assert!(found.plus_price.is_none());
+    }
+
+    #[test]
+    fn tells_a_members_price_from_a_trial_or_another_service() {
+        let found = offer(
+            "P".into(),
+            ctas(json!([
+                { "type": "UPSELL_PS_PLUS_GAME_TRIAL", "price": {
+                    "basePriceValue": 100, "currencyCode": "BRL", "tierLabel": "TIER_30",
+                    "isTiedToSubscription": true, "serviceBranding": ["PS_PLUS"] } },
+                { "type": "UPSELL_EA_ACCESS_DISCOUNT", "price": {
+                    "basePriceValue": 20000, "discountedValue": 2000, "currencyCode": "BRL",
+                    "serviceBranding": ["EA_ACCESS"] } },
+                { "type": "UPSELL_PS_PLUS_DISCOUNT", "price": {
+                    "basePrice": "R$200,00", "basePriceValue": 20000, "discountedPrice": "R$120,00",
+                    "discountedValue": 12000, "currencyCode": "BRL", "serviceBranding": ["PS_PLUS"] } },
+                { "type": "ADD_TO_CART", "price": {
+                    "basePrice": "R$200,00", "basePriceValue": 20000, "discountedPrice": "R$200,00",
+                    "discountedValue": 20000, "currencyCode": "BRL", "endTime": "1797926340000",
+                    "serviceBranding": ["NONE"] } }
+            ])),
+        );
+        assert_eq!(found.catalog, None);
+        assert_eq!(
+            found.plus_price.map(|p| (p.current, p.discount_percent)),
+            Some((12000, 40))
+        );
+        let price = found.price.unwrap();
+        assert_eq!((price.current, price.discount_percent), (20000, 0));
+        // Without a discount, the end of a sale means nothing.
+        assert!(found.sale_ends.is_none());
     }
 }

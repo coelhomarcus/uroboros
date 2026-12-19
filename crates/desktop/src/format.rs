@@ -104,6 +104,14 @@ pub fn money(cents: i64, currency: &str) -> String {
     format!("{sign}{prefix} {grouped},{:02}", cents % 100)
 }
 
+pub fn plus_tier(tier: uroboros_shared::PlusTier) -> &'static str {
+    match tier {
+        uroboros_shared::PlusTier::Essential => "Essential",
+        uroboros_shared::PlusTier::Extra => "Extra",
+        uroboros_shared::PlusTier::Deluxe => "Deluxe",
+    }
+}
+
 pub fn date(date: NaiveDate) -> String {
     date.format("%d/%m/%Y").to_string()
 }

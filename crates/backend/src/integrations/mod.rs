@@ -22,8 +22,8 @@ use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FriendOwner, FriendsProblem,
-    IntegrationStatus, NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase,
-    StorePrice, TimeToBeat,
+    IntegrationStatus, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, Provider,
+    SearchResult, Showcase, StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -567,6 +567,13 @@ impl Integrations {
     /// What Steam charges now for each app it sells.
     pub async fn steam_prices(&self, app_ids: &[i64]) -> Result<Vec<StorePrice>> {
         self.steam.prices(app_ids).await
+    }
+
+    pub async fn playstation_offers(
+        &self,
+        product_ids: &[String],
+    ) -> Result<Vec<PlayStationOffer>> {
+        self.playstation.offers(product_ids).await
     }
 
     /// How a source presents a game, or `None` when it does not list it.

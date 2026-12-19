@@ -1,7 +1,7 @@
 //! The prices of the games on Steam, for the wishes and the sales.
 
 use gpui_kit::Context;
-use uroboros_shared::{AccountList, Game, Platform, PricePoint, StorePrice};
+use uroboros_shared::{AccountList, Game, Platform, PlayStationOffer, PricePoint, StorePrice};
 
 use super::{AppState, flatten};
 
@@ -27,6 +27,7 @@ impl AppState {
             .take(2000)
             .collect();
         self.prices_pending = !catalogue.is_empty();
+        self.load_playstation_offers(cx);
         cx.spawn(async move |this, cx| {
             // Apart, so that a long wishlist the store refuses to price does not cost the rest.
             for app_ids in [catalogue, wished] {
@@ -54,6 +55,58 @@ impl AppState {
             }
         })
         .detach();
+    }
+
+    /// Asks the PlayStation Store what the games of the PlayStation wishlist cost and what
+    /// PlayStation Plus has of them. A bonus as the prices of Steam are: a failure says nothing.
+    fn load_playstation_offers(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let wished: Vec<String> = (self.library.platform_games.iter())
+            .filter(|game| {
+                game.platform == Platform::Playstation && game.list == AccountList::Wishlist
+            })
+            .map(|game| game.external_id.clone())
+            .take(500)
+            .collect();
+        if wished.is_empty() {
+            return;
+        }
+        let request = api.spawn(move |api| api.playstation_offers(wished));
+        cx.spawn(async move |this, cx| {
+            let Ok(offers) = flatten(request.await) else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.playstation_prices.clear();
+                this.playstation_offers.clear();
+                for offer in offers {
+                    if let Some(price) = &offer.price {
+                        let price = StorePrice {
+                            steam_app_id: 0,
+                            currency: price.currency.clone(),
+                            initial: price.initial,
+                            current: price.current,
+                            discount_percent: price.discount_percent,
+                            initial_formatted: price.initial_formatted.clone(),
+                            current_formatted: price.current_formatted.clone(),
+                        };
+                        this.playstation_prices
+                            .insert(offer.product_id.clone(), price);
+                    }
+                    this.playstation_offers
+                        .insert(offer.product_id.clone(), offer);
+                }
+                this.revision += 1;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// What the PlayStation Store says of a product of the PlayStation wishlist.
+    pub fn playstation_offer(&self, product_id: &str) -> Option<&PlayStationOffer> {
+        self.playstation_offers.get(product_id)
     }
 
     /// Asks for the price of a Steam game outside the catalogue and the wishlist, such as one the

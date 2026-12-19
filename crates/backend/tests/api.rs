@@ -26,13 +26,15 @@ use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
     BoxArt, Collection, DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, GalleryImage,
     Game, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport, NewsItem,
-    NewsKind, PageArt, Platform, PlatformGame, Presence, PricePoint, SearchResult, Showcase,
-    StorePrice, SyncReport, TimeSource, TimeToBeat, Translation, TrophyGrade,
+    NewsKind, PageArt, Platform, PlatformGame, PlayStationOffer, PlusTier, Presence, PricePoint,
+    SearchResult, Showcase, StorePrice, SyncReport, TimeSource, TimeToBeat, Translation,
+    TrophyGrade,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{
         body_partial_json, body_string_contains, header as has_header, method, path, query_param,
+        query_param_contains,
     },
 };
 
@@ -860,6 +862,68 @@ async fn reads_the_playstation_wishlist_and_keeps_it_when_the_store_fails() {
     );
     let games = app.library().await.platform_games;
     assert!(games.iter().any(|g| g.name == "Wanted"), "kept");
+}
+
+#[tokio::test]
+async fn reads_what_playstation_games_cost_and_what_ps_plus_has() {
+    let app = TestApp::new().await;
+    app.mock_psn().await;
+    let product = |id: &str, ctas: Value| {
+        Mock::given(method("GET"))
+            .and(path("/psn_store/op"))
+            .and(query_param(
+                "operationName",
+                "productRetrieveForCtasWithPrice",
+            ))
+            .and(query_param_contains("variables", id.to_owned()))
+            .and(query_param_contains(
+                "extensions",
+                "911a43f47dbbf7b2f3d513d6237dedfd679e57af3f34787667a22ecad6a249cd",
+            ))
+            .and(has_header("authorization", "Bearer jwt"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "data": { "productRetrieve": { "webctas": ctas } } })),
+            )
+            .mount(&app.providers)
+    };
+    product(
+        "IN-CATALOG",
+        json!([
+            { "type": "UPSELL_PS_PLUS_GAME_CATALOG", "price": { "basePriceValue": 7150,
+              "discountedValue": 0, "currencyCode": "BRL", "isTiedToSubscription": true,
+              "serviceBranding": ["PS_PLUS"], "tierLabel": "TIER_20" } },
+            { "type": "ADD_TO_CART", "price": { "basePrice": "R$71,50", "basePriceValue": 7150,
+              "discountedPrice": "R$35,75", "discountedValue": 3575, "currencyCode": "BRL",
+              "serviceBranding": ["NONE"] } }
+        ]),
+    )
+    .await;
+    product(
+        "PLAIN",
+        json!([{ "type": "ADD_TO_CART", "price": { "basePrice": "R$99,90",
+            "basePriceValue": 9990, "currencyCode": "BRL", "serviceBranding": ["NONE"] } }]),
+    )
+    .await;
+
+    // A concept, a game not for sale yet, is not asked about.
+    let offers: Vec<PlayStationOffer> = app
+        .ok(
+            Method::POST,
+            "/api/prices/playstation",
+            json!(["UP1-IN-CATALOG", "UP1-PLAIN", "10001"]),
+        )
+        .await;
+    assert_eq!(offers.len(), 2);
+    let catalog = offers
+        .iter()
+        .find(|o| o.product_id == "UP1-IN-CATALOG")
+        .unwrap();
+    assert_eq!(catalog.catalog, Some(PlusTier::Extra));
+    assert_eq!(catalog.price.as_ref().map(|p| p.discount_percent), Some(50));
+    let plain = offers.iter().find(|o| o.product_id == "UP1-PLAIN").unwrap();
+    assert_eq!(plain.catalog, None);
+    assert_eq!(plain.price.as_ref().map(|p| p.current), Some(9990));
 }
 
 #[tokio::test]

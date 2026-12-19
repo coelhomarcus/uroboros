@@ -285,10 +285,34 @@ impl WishDialog {
         let lowest = (price.as_ref().zip(self.steam_app))
             .and_then(|(price, app_id)| Some((price, state.lowest_price(app_id)?)))
             .map(|(price, lowest)| crate::views::game_page::lowest_line(price, &lowest));
+        // What the PlayStation Store adds: PlayStation Plus, and when a sale ends.
+        let offer = (platform == Platform::Playstation && wished)
+            .then(|| state.playstation_offer(&game.external_id))
+            .flatten();
+        let store_notes: Vec<String> = offer
+            .map(|offer| {
+                let catalog = (offer.catalog)
+                    .map(|tier| format!("No catálogo do PS Plus {}", format::plus_tier(tier)));
+                let members = (offer.plus_price.as_ref())
+                    .map(|members| format!("{} com PS Plus", members.current_formatted));
+                let ends = (offer.sale_ends).map(|ends| {
+                    format!(
+                        "Promoção até {}",
+                        format::date(ends.with_timezone(&chrono::Local).date_naive())
+                    )
+                });
+                catalog.into_iter().chain(members).chain(ends).collect()
+            })
+            .unwrap_or_default();
+        let lowest =
+            (lowest.into_iter().chain(store_notes)).reduce(|line, more| format!("{line} · {more}"));
         let unpriced = match platform {
             _ if !wished => account_details(game).join(" · "),
             Platform::Steam => "Sem preço na Steam agora".to_owned(),
-            Platform::Playstation => "Na sua wishlist da PlayStation".to_owned(),
+            // Not for sale, but perhaps in a catalogue of PlayStation Plus.
+            Platform::Playstation => {
+                (lowest.clone()).unwrap_or_else(|| "Na sua wishlist da PlayStation".to_owned())
+            }
             Platform::Vndb => "Na sua wishlist do VNDB".to_owned(),
         };
         let standing = h_flex()

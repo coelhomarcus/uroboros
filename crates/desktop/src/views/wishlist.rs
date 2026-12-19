@@ -86,7 +86,12 @@ impl Wish<'_> {
         self.copies.iter().filter_map(|copy| copy.added_at).min()
     }
 
-    /// What Steam charges. The other stores do not say.
+    /// What PlayStation Plus gives of it, as a badge says it.
+    pub fn plus(&self, state: &AppState) -> Option<String> {
+        (self.copies.iter()).find_map(|copy| plus_label(copy, state))
+    }
+
+    /// What Steam charges, else the PlayStation Store. VNDB sells nothing.
     pub fn price<'s>(&self, state: &'s AppState) -> Option<&'s StorePrice> {
         (self.copies.iter())
             .find_map(|copy| account_price(copy, state))
@@ -123,10 +128,25 @@ impl Wish<'_> {
 }
 
 pub fn account_price<'s>(game: &PlatformGame, state: &'s AppState) -> Option<&'s StorePrice> {
-    if game.platform != Platform::Steam {
+    match game.platform {
+        Platform::Steam => state.prices.get(&game.external_id.parse().ok()?),
+        Platform::Playstation => state.playstation_prices.get(&game.external_id),
+        Platform::Vndb => None,
+    }
+}
+
+/// What PlayStation Plus gives of a game of the PlayStation wishlist: the tier whose catalogue has
+/// it, or the discount members get, as a badge says it.
+pub fn plus_label(game: &PlatformGame, state: &AppState) -> Option<String> {
+    if game.platform != Platform::Playstation {
         return None;
     }
-    state.prices.get(&game.external_id.parse().ok()?)
+    let offer = state.playstation_offer(&game.external_id)?;
+    if let Some(tier) = offer.catalog {
+        return Some(format!("PS Plus {}", format::plus_tier(tier)));
+    }
+    let members = offer.plus_price.as_ref()?;
+    Some(format!("-{}% PS Plus", members.discount_percent))
 }
 
 /// Everything wished for, each game once. Two accounts wish for the same game when both are linked
