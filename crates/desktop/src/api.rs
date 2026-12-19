@@ -252,6 +252,21 @@ impl Api {
         self.decode(request).await
     }
 
+    /// The small square icon of a game, from SteamGridDB, if it has one.
+    pub async fn game_icon(
+        self,
+        title: String,
+        steam_app_id: Option<i64>,
+    ) -> ApiResult<Option<String>> {
+        let mut request = self
+            .request(Method::GET, "icon")?
+            .query(&[("title", &title)]);
+        if let Some(id) = steam_app_id {
+            request = request.query(&[("steam_app_id", &id.to_string())]);
+        }
+        self.decode(request).await
+    }
+
     /// What to draw the top of the page of a game with, when the user chose nothing.
     pub async fn page_art(self, title: String, steam_app_id: Option<i64>) -> ApiResult<PageArt> {
         let mut request = self

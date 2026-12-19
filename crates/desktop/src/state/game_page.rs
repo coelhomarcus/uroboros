@@ -124,6 +124,45 @@ impl AppState {
         .detach();
     }
 
+    /// Looks for the icons of the games that have screenshots, which show them beside their names,
+    /// one at a time. A game asked for once in a run is not asked again.
+    pub fn load_gallery_icons(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let mut ids: Vec<i64> = self
+            .library
+            .gallery
+            .iter()
+            .map(|image| image.game_id)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let wanted: Vec<(i64, String, Option<i64>)> = (ids.into_iter())
+            .filter(|id| !self.icons.contains_key(id))
+            .filter_map(|id| Some((id, self.game(id)?.data.title.clone(), self.steam_app_of(id))))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        for (id, ..) in &wanted {
+            self.icons.insert(*id, None);
+        }
+        cx.spawn(async move |this, cx| {
+            for (id, title, app) in wanted {
+                let found = flatten(api.spawn(move |api| api.game_icon(title, app)).await);
+                let shown = this.update(cx, |this, cx| {
+                    if let Ok(Some(url)) = found {
+                        this.icons.insert(id, Some(url));
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// What was found for the top of the page of a game, once it was looked for.
     pub fn page_art_found(&self, game_id: i64) -> Option<&PageArt> {
         let title = self.game(game_id)?.data.title.clone();

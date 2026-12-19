@@ -120,6 +120,7 @@ pub fn router(state: AppState) -> Router {
         .route("/artwork", get(artwork))
         .route("/artwork/games", get(artwork_games))
         .route("/page-art", get(page_art))
+        .route("/icon", get(game_icon))
         .route("/box-previews", get(box_previews))
         .route("/games/{id}/boxes", get(game_boxes))
         .route("/prices/steam", post(steam_prices))
@@ -526,6 +527,34 @@ async fn page_art(
     }
     state.db.save_page_art(&game, &found.art).await?;
     Ok(Json(found.art))
+}
+
+/// The icon of a game, kept as long as its page art. Without the key of SteamGridDB there is none,
+/// and nothing is kept, so that a key typed later counts at once.
+async fn game_icon(
+    State(state): State<AppState>,
+    Query(params): Query<PageArtParams>,
+) -> Result<Json<Option<String>>> {
+    let game = params.key();
+    if game.is_empty() {
+        return Ok(Json(None));
+    }
+    if let Some((icon, looked_at)) = state.db.game_icon(&game).await?
+        && looked_at > Utc::now() - PAGE_ART_FOR
+    {
+        return Ok(Json(icon));
+    }
+    match (state.integrations())
+        .game_icon(&params.title, params.steam_app_id)
+        .await
+    {
+        Ok(icon) => {
+            state.db.save_game_icon(&game, icon.as_deref()).await?;
+            Ok(Json(icon))
+        }
+        Err(Error::NotConfigured(_)) => Ok(Json(None)),
+        Err(error) => Err(error),
+    }
 }
 
 /// Resolve the cube for the whole catalogue locally, without downloading

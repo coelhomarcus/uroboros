@@ -110,6 +110,7 @@ fn card(
         .map(|game| game.data.title.clone())
         .unwrap_or_default();
     let added = image.added_at.with_timezone(&chrono::Local);
+    let icon = widgets::game_icon(game, px(16.), cx);
     let note = image.note.clone();
     let id = image.id as u64;
     v_flex()
@@ -144,17 +145,19 @@ fn card(
                 .h(CAPTION)
                 .min_w_0()
                 .child(
-                    div()
+                    h_flex()
                         .id(("profile-shot-game", id))
                         .h(px(22.))
-                        .truncate()
+                        .gap_1p5()
+                        .min_w_0()
                         .text_step(theme::BODY)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(theme::TEXT))
                         .cursor_pointer()
                         .hover(|this| this.text_color(color(theme::STRONG)))
                         .on_click(move |_, _, cx| AppState::open_game(game, cx))
-                        .child(title),
+                        .child(icon)
+                        .child(div().min_w_0().truncate().child(title)),
                 )
                 .child(
                     div()

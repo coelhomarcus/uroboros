@@ -621,6 +621,30 @@ impl Db {
         Ok(())
     }
 
+    /// The icon found for a game, and when it was looked for.
+    pub async fn game_icon(&self, game: &str) -> Result<Option<(Option<String>, DateTime<Utc>)>> {
+        Ok(
+            sqlx::query_as("SELECT icon_url, looked_at FROM game_icons WHERE game = $1")
+                .bind(game)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
+    pub async fn save_game_icon(&self, game: &str, icon: Option<&str>) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO game_icons (game, icon_url, looked_at) VALUES ($1, $2, $3)
+             ON CONFLICT (game) DO UPDATE SET icon_url = excluded.icon_url,
+                 looked_at = excluded.looked_at",
+        )
+        .bind(game)
+        .bind(icon)
+        .bind(Utc::now())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// The boxes found for a visual novel, and when.
     pub async fn novel_boxes(&self, novel: &str) -> Result<Option<(Vec<BoxArt>, DateTime<Utc>)>> {
         let row: Option<(Json<Vec<BoxArt>>, DateTime<Utc>)> =

@@ -355,6 +355,15 @@ impl Integrations {
         found
     }
 
+    /// The icon of a game, from SteamGridDB.
+    pub async fn game_icon(
+        &self,
+        title: &str,
+        steam_app_id: Option<i64>,
+    ) -> Result<Option<String>> {
+        self.steamgriddb.icon(title, steam_app_id).await
+    }
+
     /// The boxes a visual novel was sold in, the best first.
     pub async fn novel_boxes(&self, novel: &str) -> Result<Vec<BoxArt>> {
         self.vndb.boxes(novel).await

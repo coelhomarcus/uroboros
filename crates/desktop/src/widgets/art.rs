@@ -372,3 +372,38 @@ pub fn profile_picture(shown: &profile::Shown, cx: &mut App) -> AnyElement {
         profile::Shows::Initial => avatar(None, &shown.name, cx),
     }
 }
+
+/// The icon of a game, small and square, beside its name where the name is small: the one
+/// SteamGridDB draws, else its cover, cut square.
+pub fn game_icon(game_id: i64, size: Pixels, cx: &mut App) -> AnyElement {
+    let state = crate::state::AppState::get(cx);
+    let icon = state.icons.get(&game_id).cloned().flatten();
+    let data = state.game(game_id).map(|game| game.data.clone());
+    let frame = || {
+        div()
+            .flex_none()
+            .size(size)
+            .rounded(theme::RADIUS_XS)
+            .overflow_hidden()
+    };
+    if let Some(image) = icon.and_then(|url| Cache::Logos.load(&url, ImageSize::Thumb, cx)) {
+        return frame()
+            .child(img(image).size_full().object_fit(ObjectFit::Contain))
+            .into_any_element();
+    }
+    match data {
+        Some(data) => frame()
+            .child(
+                cover_image(
+                    &data.title,
+                    data.cover_url.as_deref(),
+                    data.cover_explicit,
+                    size,
+                    cx,
+                )
+                .size_full(),
+            )
+            .into_any_element(),
+        None => frame().into_any_element(),
+    }
+}

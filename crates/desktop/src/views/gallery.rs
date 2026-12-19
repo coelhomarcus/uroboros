@@ -570,6 +570,9 @@ fn details(
         .then(|| AppState::get(cx).game(image.game_id))
         .flatten()
         .map(|game| (game.id, game.data.title.clone()));
+    let icon = game
+        .as_ref()
+        .map(|(id, _)| crate::widgets::game_icon(*id, px(16.), cx));
     let mut facts = vec![format!(
         "Adicionada em {} às {}",
         added.format("%d/%m/%Y"),
@@ -612,11 +615,11 @@ fn details(
                         .text_color(color(theme::MUTED))
                         .children(game.map(|(id, title)| {
                             // Leads to the game, closing the viewer over the page.
-                            div()
+                            h_flex()
                                 .id(("of-game", id as u64))
                                 .flex_none()
                                 .max_w(px(320.))
-                                .truncate()
+                                .gap_1p5()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(color(theme::TEXT))
                                 .cursor_pointer()
@@ -626,7 +629,8 @@ fn details(
                                     window.close_all_dialogs(cx);
                                     AppState::open_game(id, cx);
                                 })
-                                .child(title)
+                                .children(icon)
+                                .child(div().min_w_0().truncate().child(title))
                         }))
                         .child(div().min_w_0().truncate().child(facts.join(" · "))),
                 ),

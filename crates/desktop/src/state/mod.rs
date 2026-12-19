@@ -167,6 +167,8 @@ pub struct AppState {
     /// The logos and banners looked up for the pages opened since the app started, by what they are
     /// looked up by: the title and the Steam app.
     pub page_art: HashMap<(String, Option<i64>), Loaded<PageArt>>,
+    /// The icon of each game asked for, by its id: `None` once looked for and not found.
+    pub icons: HashMap<i64, Option<String>>,
     /// How far the check of the art of every page went, while it runs: done and in all.
     pub page_art_check: Option<(usize, usize)>,
     /// The boxes found for the games whose page was opened, by their id.
@@ -225,6 +227,7 @@ impl AppState {
             friends: Friends::Pending,
             achievements: HashMap::new(),
             page_art: HashMap::new(),
+            icons: HashMap::new(),
             page_art_check: None,
             boxes: HashMap::new(),
             box_previews: HashMap::new(),
@@ -332,6 +335,9 @@ impl AppState {
     /// Applies changes the server confirmed, without reading the library again.
     pub fn apply(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
         let before = self.library.clone();
+        let adds_images = edits
+            .iter()
+            .any(|edit| matches!(edit, Edit::GalleryImage(_)));
         for edit in edits {
             if let Edit::Game(game) = &edit
                 && let Some(app_id) = game.data.steam_app_id
@@ -343,6 +349,9 @@ impl AppState {
         self.index = Index::of(&self.library);
         self.revision += 1;
         self.forget_old_presentations(&before, cx);
+        if adds_images {
+            self.load_gallery_icons(cx);
+        }
         cx.notify();
     }
 
@@ -378,6 +387,7 @@ impl AppState {
                         this.forget_old_presentations(&before, cx);
                         this.phase = Phase::Ready;
                         this.load_prices(cx);
+                        this.load_gallery_icons(cx);
                         this.load_profiles(cx);
                         this.load_friends(cx).detach();
                     }

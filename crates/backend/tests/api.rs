@@ -996,6 +996,36 @@ async fn finds_the_playstation_offer_of_a_game_wished_elsewhere() {
     assert_eq!(found[0].offer.catalog, Some(PlusTier::Extra));
 }
 
+/// The icon of a game comes from SteamGridDB, the first one not flagged, and is kept: asked again,
+/// SteamGridDB is not asked twice.
+#[tokio::test]
+async fn finds_the_icon_of_a_game_and_keeps_it() {
+    let app = TestApp::new().await;
+    Mock::given(method("GET"))
+        .and(path("/steamgriddb/icons/steam/367520"))
+        .and(query_param("mimes", "image/png"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "success": true,
+            "data": [
+                { "url": "https://cdn/flagged.png", "thumb": "t", "nsfw": true },
+                { "url": "https://cdn/knight.png", "thumb": "t", "nsfw": false }
+            ] })),
+        )
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    for _ in 0..2 {
+        let icon: Option<String> = app
+            .ok(
+                Method::GET,
+                "/api/icon?title=Hollow%20Knight&steam_app_id=367520",
+                Value::Null,
+            )
+            .await;
+        assert_eq!(icon.as_deref(), Some("https://cdn/knight.png"));
+    }
+}
+
 #[tokio::test]
 async fn searches_vndb_and_flags_explicit_covers() {
     let app = TestApp::new().await;

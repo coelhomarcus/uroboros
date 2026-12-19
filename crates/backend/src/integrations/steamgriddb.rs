@@ -106,6 +106,32 @@ impl SteamGridDb {
         })
     }
 
+    /// The icon of a game: of its Steam app, else of the one game with this very title. The first
+    /// static PNG its users rank highest, not flagged.
+    pub async fn icon(&self, title: &str, steam_app_id: Option<i64>) -> Result<Option<String>> {
+        let mut found = None;
+        if let Some(id) = steam_app_id {
+            found = self.icons(&format!("steam/{id}")).await?;
+        }
+        if found.is_none()
+            && let Some(target) = self.sure_game(title).await?
+        {
+            found = self.icons(&target).await?;
+        }
+        Ok((found.unwrap_or_default().into_iter())
+            .find(|image| !image.nsfw)
+            .map(|image| image.url))
+    }
+
+    async fn icons(&self, target: &str) -> Result<Option<Vec<Image>>> {
+        self.get(
+            self.http
+                .get(format!("{}/icons/{target}", self.api))
+                .query(&[("mimes", "image/png"), ("types", "static")]),
+        )
+        .await
+    }
+
     /// The one game with this very title, as the images of it are asked for. With two, nothing says
     /// which one it is.
     async fn sure_game(&self, title: &str) -> Result<Option<String>> {
