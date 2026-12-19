@@ -68,6 +68,7 @@ impl AppState {
             .map(|game| game.external_id.clone())
             .take(500)
             .collect();
+        self.find_playstation_offers(cx);
         if wished.is_empty() {
             return;
         }
@@ -96,6 +97,50 @@ impl AppState {
                     this.playstation_offers
                         .insert(offer.product_id.clone(), offer);
                 }
+                this.revision += 1;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Looks on the PlayStation Store for the games wished on other stores or in the catalogue, for
+    /// what PlayStation Plus has of them. Only a title the store sells as one full game counts.
+    fn find_playstation_offers(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let on_psn: std::collections::HashSet<String> = (self.library.platform_games.iter())
+            .filter(|game| game.platform == Platform::Playstation)
+            .map(|game| crate::format::fold(&game.name))
+            .collect();
+        let accounts = (self.library.platform_games.iter())
+            .filter(|game| game.list == AccountList::Wishlist && !game.hidden)
+            .filter(|game| game.platform != Platform::Playstation)
+            .map(|game| game.name.clone());
+        let catalogue = (self.library.games.iter())
+            .filter(|game| game.data.status == Some(uroboros_shared::GameStatus::Wishlist))
+            .map(|game| game.data.title.clone());
+        let mut titles: Vec<String> = Vec::new();
+        for title in accounts.chain(catalogue) {
+            let folded = crate::format::fold(&title);
+            if !on_psn.contains(&folded) && !titles.iter().any(|t| crate::format::fold(t) == folded)
+            {
+                titles.push(title);
+            }
+        }
+        titles.truncate(200);
+        if titles.is_empty() {
+            return;
+        }
+        let request = api.spawn(move |api| api.playstation_offers_by_title(titles));
+        cx.spawn(async move |this, cx| {
+            let Ok(found) = flatten(request.await) else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.found_offers = (found.into_iter())
+                    .map(|found| (crate::format::fold(&found.title), found.offer))
+                    .collect();
                 this.revision += 1;
                 cx.notify();
             })

@@ -21,7 +21,7 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
-    ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FriendOwner, FriendsProblem,
+    ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FoundOffer, FriendOwner, FriendsProblem,
     IntegrationStatus, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, Provider,
     SearchResult, Showcase, StorePrice, TimeToBeat,
 };
@@ -574,6 +574,10 @@ impl Integrations {
         product_ids: &[String],
     ) -> Result<Vec<PlayStationOffer>> {
         self.playstation.offers(product_ids).await
+    }
+
+    pub async fn playstation_offers_by_title(&self, titles: &[String]) -> Result<Vec<FoundOffer>> {
+        self.playstation.find_offers(titles).await
     }
 
     /// How a source presents a game, or `None` when it does not list it.

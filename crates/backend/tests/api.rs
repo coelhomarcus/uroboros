@@ -24,10 +24,10 @@ use uroboros_backend::{
 };
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
-    BoxArt, Collection, DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, GalleryImage,
-    Game, GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport,
-    NewsItem, NewsKind, PageArt, Platform, PlatformGame, PlayStationOffer, PlusTier, Presence,
-    PricePoint, RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, TimeSource,
+    BoxArt, Collection, DatePrecision, FinishedEntry, FoundOffer, FriendOwner, FriendsProblem,
+    GalleryImage, Game, GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition,
+    MatchReport, NewsItem, NewsKind, PageArt, Platform, PlatformGame, PlayStationOffer, PlusTier,
+    Presence, PricePoint, RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, TimeSource,
     TimeToBeat, Translation, TrophyGrade,
 };
 use wiremock::{
@@ -938,6 +938,62 @@ async fn reads_what_playstation_games_cost_and_what_ps_plus_has() {
         (history[0].current, history[0].discount_percent),
         (3575, 50)
     );
+}
+
+#[tokio::test]
+async fn finds_the_playstation_offer_of_a_game_wished_elsewhere() {
+    let app = TestApp::new().await;
+    app.mock_psn().await;
+    let store = |operation: &str, variable: &str, body: Value| {
+        Mock::given(method("GET"))
+            .and(path("/psn_store/op"))
+            .and(query_param("operationName", operation))
+            .and(query_param_contains("variables", variable.to_owned()))
+            .and(has_header("authorization", "Bearer jwt"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&app.providers)
+    };
+    store(
+        "getSearchResults",
+        "Celeste",
+        json!({ "data": { "universalSearch": { "results": [
+            { "__typename": "Product", "id": "UP2120-CELESTE", "name": "Celeste",
+              "storeDisplayClassification": "FULL_GAME" },
+            { "__typename": "Product", "id": "UP1-DLC", "name": "Celeste Pack",
+              "storeDisplayClassification": "LEVEL" }
+        ]}}}),
+    )
+    .await;
+    store(
+        "getSearchResults",
+        "Nowhere",
+        json!({ "data": { "universalSearch": { "results": [] } } }),
+    )
+    .await;
+    store(
+        "productRetrieveForCtasWithPrice",
+        "UP2120-CELESTE",
+        json!({ "data": { "productRetrieve": { "webctas": [
+            { "type": "UPSELL_PS_PLUS_GAME_CATALOG", "price": { "basePriceValue": 11490,
+              "currencyCode": "BRL", "isTiedToSubscription": true,
+              "serviceBranding": ["PS_PLUS"], "tierLabel": "TIER_20" } },
+            { "type": "ADD_TO_CART", "price": { "basePrice": "R$114,90",
+              "basePriceValue": 11490, "currencyCode": "BRL", "serviceBranding": ["NONE"] } }
+        ]}}}),
+    )
+    .await;
+
+    let found: Vec<FoundOffer> = app
+        .ok(
+            Method::POST,
+            "/api/prices/playstation/search",
+            json!(["Celeste", "Nowhere"]),
+        )
+        .await;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].title, "Celeste");
+    assert_eq!(found[0].offer.product_id, "UP2120-CELESTE");
+    assert_eq!(found[0].offer.catalog, Some(PlusTier::Extra));
 }
 
 #[tokio::test]

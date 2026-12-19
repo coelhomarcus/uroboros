@@ -16,10 +16,10 @@ use uroboros_backend::{
 use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, BoxArt, Collection, CollectionInput, ErrorBody, FinishedEntry,
-    FinishedInput, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput,
-    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport, MergeGames,
-    NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, RemovedGame,
-    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
+    FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game,
+    GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
+    MergeGames, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider,
+    RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -394,6 +394,14 @@ impl Api {
         product_ids: Vec<String>,
     ) -> ApiResult<Vec<PlayStationOffer>> {
         self.with_body(Method::POST, "prices/playstation", &product_ids)
+            .await
+    }
+
+    pub async fn playstation_offers_by_title(
+        self,
+        titles: Vec<String>,
+    ) -> ApiResult<Vec<FoundOffer>> {
+        self.with_body(Method::POST, "prices/playstation/search", &titles)
             .await
     }
 

@@ -291,14 +291,23 @@ impl WishDialog {
         };
         let lowest = (price.as_ref().zip(lowest_seen))
             .map(|(price, lowest)| crate::views::game_page::lowest_line(price, &lowest));
-        // What the PlayStation Store adds: PlayStation Plus, and when a sale ends.
+        // What the PlayStation Store adds: PlayStation Plus, and when a sale ends. For a game
+        // wished on another store, what its game of the same title on the PlayStation Store has.
+        let elsewhere = (platform != Platform::Playstation && wished)
+            .then(|| state.found_offers.get(&format::fold(&game.name)))
+            .flatten();
         let offer = (platform == Platform::Playstation && wished)
             .then(|| state.playstation_offer(&game.external_id))
-            .flatten();
+            .flatten()
+            .or(elsewhere);
         let store_notes: Vec<String> = offer
             .map(|offer| {
                 let catalog = (offer.catalog)
                     .map(|tier| format!("No catálogo do PS Plus {}", format::plus_tier(tier)));
+                // Its price, when it is not the one shown.
+                let there = (offer.price.as_ref())
+                    .filter(|_| elsewhere.is_some())
+                    .map(|price| format!("{} na PlayStation", price.current_formatted));
                 let members = (offer.plus_price.as_ref())
                     .map(|members| format!("{} com PS Plus", members.current_formatted));
                 let ends = (offer.sale_ends).map(|ends| {
@@ -307,7 +316,12 @@ impl WishDialog {
                         format::date(ends.with_timezone(&chrono::Local).date_naive())
                     )
                 });
-                catalog.into_iter().chain(members).chain(ends).collect()
+                catalog
+                    .into_iter()
+                    .chain(there)
+                    .chain(members)
+                    .chain(ends)
+                    .collect()
             })
             .unwrap_or_default();
         let lowest =

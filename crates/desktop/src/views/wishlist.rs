@@ -86,9 +86,15 @@ impl Wish<'_> {
         self.copies.iter().filter_map(|copy| copy.added_at).min()
     }
 
-    /// What PlayStation Plus gives of it, as a badge says it.
+    /// What PlayStation Plus gives of it, as a badge says it: of its copy on the PlayStation
+    /// wishlist, else of the store's game of the same title.
     pub fn plus(&self, state: &AppState) -> Option<String> {
-        (self.copies.iter()).find_map(|copy| plus_label(copy, state))
+        (self.copies.iter())
+            .find_map(|copy| plus_label(copy, state))
+            .or_else(|| {
+                let offer = state.found_offers.get(&format::fold(self.title()))?;
+                offer_label(offer)
+            })
     }
 
     /// What Steam charges, else the PlayStation Store. VNDB sells nothing.
@@ -141,7 +147,10 @@ pub fn plus_label(game: &PlatformGame, state: &AppState) -> Option<String> {
     if game.platform != Platform::Playstation {
         return None;
     }
-    let offer = state.playstation_offer(&game.external_id)?;
+    offer_label(state.playstation_offer(&game.external_id)?)
+}
+
+fn offer_label(offer: &uroboros_shared::PlayStationOffer) -> Option<String> {
     if let Some(tier) = offer.catalog {
         return Some(format!("PS Plus {}", format::plus_tier(tier)));
     }

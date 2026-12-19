@@ -8,8 +8,8 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use uroboros_shared::{
-    AccountList, OfferPrice, Platform, PlatformGame, PlayStationOffer, PlusTier, Screenshot,
-    Showcase,
+    AccountList, FoundOffer, OfferPrice, Platform, PlatformGame, PlayStationOffer, PlusTier,
+    Screenshot, Showcase,
 };
 
 use super::{NAME, PlayStation};
@@ -100,6 +100,63 @@ const CONCEPT_QUERY: &str = "query conceptRetrieveForMedia($conceptId: String!) 
 /// The hash the store site sends for `productRetrieveForCtasWithPrice`, the offers of a product as
 /// its page shows them. Its text is not ours to rebuild, so the hash is kept as the site prints it.
 const OFFERS_QUERY_HASH: &str = "911a43f47dbbf7b2f3d513d6237dedfd679e57af3f34787667a22ecad6a249cd";
+
+/// The hash the store site sends for `getSearchResults`, its search box.
+const SEARCH_QUERY_HASH: &str = "4df6284f982e57bec70f23c77e2c219dc792eb19af7fb3d3a81767aa3f1958aa";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchReply {
+    universal_search: Option<SearchPage>,
+}
+
+#[derive(Deserialize)]
+struct SearchPage {
+    results: Option<Vec<SearchHit>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchHit {
+    #[serde(rename = "__typename")]
+    kind: Option<String>,
+    id: Option<String>,
+    name: Option<String>,
+    store_display_classification: Option<String>,
+}
+
+/// The name of a product as a title: what the store adds for the consoles goes, as in
+/// "ELDEN RING PS4 & PS5".
+fn product_title(name: &str) -> String {
+    let normalized = crate::matching::normalize(name);
+    let mut words: Vec<&str> = normalized.split(' ').collect();
+    while words
+        .last()
+        .is_some_and(|word| matches!(*word, "ps4" | "ps5" | "e" | "and"))
+    {
+        words.pop();
+    }
+    words.join(" ")
+}
+
+/// The product of the store a title stands for: one full game of that very title, and no more.
+/// When in doubt, none, as metadata is matched.
+fn pick_product(title: &str, hits: Vec<SearchHit>) -> Option<String> {
+    let wanted = crate::matching::titles(title);
+    let mut found: Vec<String> = (hits.into_iter())
+        .filter(|hit| hit.kind.as_deref() == Some("Product"))
+        .filter(|hit| hit.store_display_classification.as_deref() == Some("FULL_GAME"))
+        .filter(|hit| {
+            (hit.name.as_deref()).is_some_and(|name| wanted.contains(&product_title(name)))
+        })
+        .filter_map(|hit| hit.id)
+        .collect();
+    found.dedup();
+    match found.as_slice() {
+        [only] => Some(only.clone()),
+        _ => None,
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -371,6 +428,69 @@ impl PlayStation {
             return Ok(Vec::new());
         }
         let token = self.sign_in(&credentials.npsso).await?;
+        self.signed_offers(&ids, &token, &credentials.locale).await
+    }
+
+    /// The offers of the store for games wished elsewhere, found by their titles. A title the
+    /// store has no one full game for is left out.
+    pub async fn find_offers(&self, titles: &[String]) -> Result<Vec<FoundOffer>> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        if titles.is_empty() {
+            return Ok(Vec::new());
+        }
+        let token = self.sign_in(&credentials.npsso).await?;
+        let locale = credentials.locale.as_str();
+        let (language, country) = locale.split_once('-').unwrap_or((locale, locale));
+        let mut found: Vec<(String, String)> = Vec::new();
+        let mut failure = None;
+        for chunk in titles.chunks(STORE_REQUESTS) {
+            let searches = chunk.iter().map(|title| {
+                self.store_operation::<SearchReply>(
+                    "getSearchResults",
+                    SEARCH_QUERY_HASH,
+                    json!({ "countryCode": country.to_uppercase(), "languageCode": language,
+                            "nextCursor": "", "pageOffset": 0, "pageSize": 10,
+                            "searchTerm": title }),
+                    &token,
+                    locale,
+                )
+            });
+            for (title, reply) in chunk.iter().zip(join_all(searches).await) {
+                match reply {
+                    Ok(reply) => {
+                        let hits = (reply.universal_search)
+                            .and_then(|page| page.results)
+                            .unwrap_or_default();
+                        if let Some(id) = pick_product(title, hits) {
+                            found.push((title.clone(), id));
+                        }
+                    }
+                    Err(error) => failure = Some(error),
+                }
+            }
+        }
+        if let Some(error) = failure.filter(|_| found.is_empty()) {
+            return Err(error);
+        }
+        let ids: Vec<&String> = found.iter().map(|(_, id)| id).collect();
+        let offers = self.signed_offers(&ids, &token, locale).await?;
+        Ok((found.into_iter())
+            .filter_map(|(title, id)| {
+                let offer = offers.iter().find(|offer| offer.product_id == id)?.clone();
+                Some(FoundOffer { title, offer })
+            })
+            .collect())
+    }
+
+    async fn signed_offers(
+        &self,
+        ids: &[&String],
+        token: &str,
+        locale: &str,
+    ) -> Result<Vec<PlayStationOffer>> {
         let mut offers = Vec::new();
         let mut failure = None;
         for chunk in ids.chunks(STORE_REQUESTS) {
@@ -379,8 +499,8 @@ impl PlayStation {
                     "productRetrieveForCtasWithPrice",
                     OFFERS_QUERY_HASH,
                     json!({ "productId": id }),
-                    &token,
-                    &credentials.locale,
+                    token,
+                    locale,
                 )
             });
             for (id, reply) in chunk.iter().zip(join_all(lookups).await) {
@@ -558,5 +678,31 @@ mod tests {
         assert_eq!((price.current, price.discount_percent), (20000, 0));
         // Without a discount, the end of a sale means nothing.
         assert!(found.sale_ends.is_none());
+    }
+
+    #[test]
+    fn picks_the_one_full_game_of_that_title() {
+        let hits = |list: Value| -> Vec<SearchHit> { serde_json::from_value(list).unwrap() };
+        let elden = json!([
+            { "__typename": "Product", "id": "BUNDLE", "storeDisplayClassification": "GAME_BUNDLE",
+              "name": "ELDEN RING Shadow of the Erdtree Edition PS4 & PS5" },
+            { "__typename": "Product", "id": "GAME", "storeDisplayClassification": "FULL_GAME",
+              "name": "ELDEN RING PS4 & PS5" },
+            { "__typename": "Product", "id": "NIGHTREIGN", "storeDisplayClassification": "FULL_GAME",
+              "name": "ELDEN RING NIGHTREIGN PS4 e PS5" }
+        ]);
+        assert_eq!(
+            pick_product("Elden Ring", hits(elden.clone())),
+            Some("GAME".into())
+        );
+        // A title the store only sells as something else, or twice, is no match.
+        assert_eq!(pick_product("Shadow of the Erdtree", hits(elden)), None);
+        let twice = json!([
+            { "__typename": "Product", "id": "A", "storeDisplayClassification": "FULL_GAME",
+              "name": "Hades" },
+            { "__typename": "Product", "id": "B", "storeDisplayClassification": "FULL_GAME",
+              "name": "Hades PS5" }
+        ]);
+        assert_eq!(pick_product("Hades", hits(twice)), None);
     }
 }

@@ -17,9 +17,9 @@ use serde::Deserialize;
 use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, BoxArt, Collection,
-    CollectionInput, FinishedEntry, FinishedInput, FriendOwner, GalleryImage, GalleryInput,
-    GalleryNote, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
-    LinkPlatformGame, LogoPlace, MatchReport, MergeGames, NewsItem, PageArt, Platform,
+    CollectionInput, FinishedEntry, FinishedInput, FoundOffer, FriendOwner, GalleryImage,
+    GalleryInput, GalleryNote, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus,
+    Library, LinkPlatformGame, LogoPlace, MatchReport, MergeGames, NewsItem, PageArt, Platform,
     PlatformGame, PlayStationOffer, PricePoint, Provider, RemovedGame, SearchResult, Showcase,
     StorePrice, SyncReport, Translation, TranslationRequest,
 };
@@ -125,6 +125,10 @@ pub fn router(state: AppState) -> Router {
         .route("/prices/steam", post(steam_prices))
         .route("/prices/steam/{app_id}/history", get(steam_price_history))
         .route("/prices/playstation", post(playstation_offers))
+        .route(
+            "/prices/playstation/search",
+            post(playstation_offers_by_title),
+        )
         .route(
             "/prices/playstation/{product_id}/history",
             get(playstation_price_history),
@@ -715,6 +719,28 @@ async fn playstation_offers(
         tracing::warn!(%error, "cannot keep the PlayStation prices of today");
     }
     Ok(Json(offers))
+}
+
+/// Titles searched for on the store at once.
+const MAX_SEARCHES: usize = 200;
+
+async fn playstation_offers_by_title(
+    State(state): State<AppState>,
+    Json(titles): Json<Vec<String>>,
+) -> Result<Json<Vec<FoundOffer>>> {
+    if titles.len() > MAX_SEARCHES {
+        return Err(Error::Invalid(format!(
+            "at most {MAX_SEARCHES} titles per request"
+        )));
+    }
+    let found = (state.integrations())
+        .playstation_offers_by_title(&titles)
+        .await?;
+    let offers: Vec<PlayStationOffer> = found.iter().map(|found| found.offer.clone()).collect();
+    if let Err(error) = state.db.record_playstation_prices(&offers).await {
+        tracing::warn!(%error, "cannot keep the PlayStation prices of today");
+    }
+    Ok(Json(found))
 }
 
 async fn playstation_price_history(

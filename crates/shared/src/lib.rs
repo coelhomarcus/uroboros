@@ -928,6 +928,14 @@ pub struct PlayStationOffer {
     pub sale_ends: Option<DateTime<Utc>>,
 }
 
+/// The offer of the PlayStation Store for a game wished elsewhere, found by its title.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FoundOffer {
+    /// As it was asked for.
+    pub title: String,
+    pub offer: PlayStationOffer,
+}
+
 /// A price of the PlayStation Store, in cents of `currency`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OfferPrice {
