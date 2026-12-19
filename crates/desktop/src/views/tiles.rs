@@ -12,7 +12,9 @@ use uroboros_shared::{FinishedEntry, Game, GameStatus, Platform, PlatformGame, R
 
 use crate::{
     config::Layout,
-    format, motion,
+    format,
+    hint::Hint as _,
+    motion,
     shell::page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
@@ -229,6 +231,8 @@ enum Details {
         since: Option<NaiveDate>,
         /// The accounts on whose wishlist it is. None when only the catalogue wishes for it.
         on: Vec<Platform>,
+        /// Where the user already has it.
+        owned: Option<String>,
     },
 }
 
@@ -323,6 +327,7 @@ impl Tile {
                 release: wish.coming(today).map(coming),
                 since: (wish.since()).map(|at| at.with_timezone(&Local).date_naive()),
                 on,
+                owned: wish.owned.clone(),
             },
             menu: TileMenu::wished(id, &wish.copies),
         }
@@ -832,6 +837,10 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
     let note = note(&tile.details);
     // Stars and shelves sit under the middle of the cover; the line of a wish is read from the left.
     let is_centered = !matches!(tile.details, Details::Wished { .. });
+    let owned = match &tile.details {
+        Details::Wished { owned, .. } => owned.clone(),
+        _ => None,
+    };
     let height = tile.shape.height(width);
     let searching = !query.trim().is_empty();
     let title = crate::widgets::highlight(tile.title, query);
@@ -898,6 +907,11 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
                                     .child(image.absolute().inset_0().size_full())
                                     .child(crate::menu::measure(bounds))
                                     .children(badge.map(|badge| badge.absolute().top_2().left_2()))
+                                    .children(
+                                        owned
+                                            .clone()
+                                            .map(|on| owned_badge(on).absolute().top_2().right_2()),
+                                    )
                                     .child(
                                         v_flex()
                                             // Without an id GPUI never repaints it when the pointer leaves.
@@ -1024,6 +1038,24 @@ fn replay(time: usize) -> Option<Div> {
 }
 
 /// The wishlists a game is on. Two names do not fit in a column: then only the logos say it.
+/// That the user already has a wished game, and where, said where the eye goes first.
+fn owned_badge(on: String) -> Stateful<Div> {
+    h_flex()
+        .id(SharedString::from(format!("owned-{on}")))
+        .flex_none()
+        .gap_1()
+        .px_1p5()
+        .py_0p5()
+        .rounded(theme::RADIUS_XS)
+        .bg(color(theme::BACKGROUND).opacity(0.88))
+        .text_step(theme::LABEL)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color(theme::SUCCESS))
+        .child(Icon::new(IconName::Check).size_3())
+        .child("Já tem")
+        .hint(format!("Você já tem esse jogo: {on}"))
+}
+
 fn wished_on(on: &[Platform]) -> Div {
     let is_named = on.len() < 2;
     h_flex()
@@ -1151,13 +1183,22 @@ fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + use<> {
                                     .flex_1()
                                     .min_w_0()
                                     .child(
-                                        h_flex().min_w_0().gap_2().child(
-                                            div()
-                                                .truncate()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(color(theme::STRONG))
-                                                .child(title),
-                                        ),
+                                        h_flex()
+                                            .min_w_0()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(color(theme::STRONG))
+                                                    .child(title),
+                                            )
+                                            .children(match &tile.details {
+                                                Details::Wished {
+                                                    owned: Some(on), ..
+                                                } => Some(owned_badge(on.clone())),
+                                                _ => None,
+                                            }),
                                     )
                                     .children(tile.developer.map(|developer| {
                                         div()

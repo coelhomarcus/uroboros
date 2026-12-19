@@ -2,9 +2,12 @@
 //! as a wall of covers, where what is on sale and what is not out yet are tabs.
 
 use crate::widgets::Button;
-use std::{cmp::Reverse, collections::HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
-use chrono::{DateTime, Local, NaiveDate, Utc};
+use chrono::{DateTime, Datelike as _, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, VirtualListScrollHandle, h_flex,
@@ -19,9 +22,11 @@ use uroboros_shared::{
 
 use crate::{
     format,
+    hint::Hint as _,
     menu::{Dropdown, Menu, MenuItem},
     nav::{Route, Wishes},
     state::AppState,
+    theme::{self, TypeScale as _, color},
     views::{
         game_form::text_input,
         page_head,
@@ -38,6 +43,9 @@ pub struct Wish<'a> {
     pub copies: Vec<&'a PlatformGame>,
     /// The game of the catalogue it is, when there is one.
     pub game: Option<&'a Game>,
+    /// Where the user already has it, such as "PS5" or "Steam": the catalogue, or an account other
+    /// than those it is wished on.
+    pub owned: Option<String>,
 }
 
 impl Wish<'_> {
@@ -176,18 +184,90 @@ pub fn wishes(library: &Library) -> Vec<Wish<'_>> {
                 wishes.push(Wish {
                     copies: Vec::new(),
                     game: Some(game),
+                    owned: None,
                 });
                 order.push(usize::MAX);
             }
         }
     }
+    let owned = Owned::of(library);
     for wish in &mut wishes {
         wish.copies
             .sort_by_key(|copy| Platform::ALL.iter().position(|each| *each == copy.platform));
+        wish.owned = owned.find(wish);
     }
     let mut placed: Vec<(usize, Wish)> = order.into_iter().zip(wishes).collect();
     placed.sort_by_key(|(order, _)| *order);
     placed.into_iter().map(|(_, wish)| wish).collect()
+}
+
+/// What the user already has, to tell which wishes they own somewhere else.
+struct Owned {
+    /// Games of the catalogue played or kept, by id and by title, with what they are on.
+    games: HashMap<i64, String>,
+    titles: HashMap<String, String>,
+    /// Account games not on a wishlist, by the game they are linked to and by title.
+    accounts: HashMap<i64, Platform>,
+    account_titles: HashMap<String, Platform>,
+}
+
+impl Owned {
+    fn of(library: &Library) -> Self {
+        let finished: HashSet<i64> = (library.finished.iter())
+            .map(|entry| entry.data.game_id)
+            .collect();
+        let mut owned = Self {
+            games: HashMap::new(),
+            titles: HashMap::new(),
+            accounts: HashMap::new(),
+            account_titles: HashMap::new(),
+        };
+        for game in &library.games {
+            // A game only wished for, or in the catalogue with no shelf and never finished, is not
+            // one the user has.
+            let has = match game.data.status {
+                Some(GameStatus::Wishlist) | None => finished.contains(&game.id),
+                Some(_) => true,
+            };
+            if !has {
+                continue;
+            }
+            let on = (game.data.platform.as_deref())
+                .map(|code| crate::systems::label(&code.to_owned().into()).to_string())
+                .unwrap_or_else(|| "no catálogo".to_owned());
+            owned.games.insert(game.id, on.clone());
+            owned.titles.insert(format::fold(&game.data.title), on);
+        }
+        for copy in &library.platform_games {
+            if copy.list == AccountList::Wishlist || copy.hidden {
+                continue;
+            }
+            if let Some(id) = copy.game_id {
+                owned.accounts.insert(id, copy.platform);
+            }
+            owned
+                .account_titles
+                .insert(format::fold(&copy.name), copy.platform);
+        }
+        owned
+    }
+
+    fn find(&self, wish: &Wish) -> Option<String> {
+        let title = format::fold(wish.title());
+        let game = wish.game.map(|game| game.id);
+        if let Some(on) = game.and_then(|id| self.games.get(&id)) {
+            return Some(on.clone());
+        }
+        // An account the game is not wished on: owning it on Steam says nothing of a Steam wish.
+        let elsewhere =
+            |platform: &&Platform| !wish.copies.iter().any(|c| c.platform == **platform);
+        let account = (game.and_then(|id| self.accounts.get(&id)))
+            .filter(elsewhere)
+            .or_else(|| self.account_titles.get(&title).filter(elsewhere));
+        account
+            .map(|platform| format::platform(*platform).to_owned())
+            .or_else(|| self.titles.get(&title).cloned())
+    }
 }
 
 pub fn today() -> NaiveDate {
@@ -212,6 +292,105 @@ fn upcoming<'w, 'a: 'w>(
         )
     });
     coming
+}
+
+/// What the wishes Steam prices add up to, in the currency most of them are in.
+#[derive(Debug, Clone, PartialEq)]
+struct Total {
+    currency: String,
+    /// With the discounts of today, and without any.
+    now: i64,
+    usual: i64,
+    /// How many wishes it counts.
+    priced: usize,
+}
+
+fn total<'p>(prices: impl Iterator<Item = &'p StorePrice>) -> Option<Total> {
+    let prices: Vec<&StorePrice> = prices.collect();
+    let mut by_currency: HashMap<&str, usize> = HashMap::new();
+    for price in &prices {
+        *by_currency.entry(price.currency.as_str()).or_default() += 1;
+    }
+    let currency = (by_currency.into_iter())
+        .max_by(|(a, x), (b, y)| x.cmp(y).then(b.cmp(a)))?
+        .0
+        .to_owned();
+    let counted: Vec<_> = (prices.into_iter())
+        .filter(|price| price.currency == currency)
+        .collect();
+    Some(Total {
+        now: counted.iter().map(|price| price.current).sum(),
+        usual: counted.iter().map(|price| price.initial).sum(),
+        priced: counted.len(),
+        currency,
+    })
+}
+
+/// The total on the right of the head: what the wishes cost, and what the sales of today save.
+fn total_block(total: &Total, wishes: usize) -> Div {
+    let saved = total.usual - total.now;
+    let detail = match saved {
+        0 => format!("valor total · {} de {wishes} com preço", total.priced),
+        _ => format!(
+            "sem as promoções, {}",
+            format::money(total.usual, &total.currency)
+        ),
+    };
+    v_flex()
+        .flex_none()
+        .items_end()
+        .justify_center()
+        .h(page_head::SUMMARY)
+        .child(
+            div()
+                .text_step(theme::LEAD)
+                .font_weight(FontWeight::BOLD)
+                .text_color(color(theme::STRONG))
+                .child(format::money(total.now, &total.currency)),
+        )
+        .child(
+            div()
+                .id("wish-total")
+                .text_step(theme::CAPTION)
+                .text_color(color(theme::MUTED))
+                .child(detail)
+                .hint(format!(
+                    "O que a Steam cobra hoje por {} de {wishes} desejados. As outras lojas não \
+                     dizem o preço.",
+                    total.priced
+                )),
+        )
+}
+
+/// The part of the calendar a release falls in, as the title of its group in "Lançamentos": its
+/// month, or the quarter or the year when the store says no more.
+fn calendar_group(release: Release) -> String {
+    const MONTHS: [&str; 12] = [
+        "Janeiro",
+        "Fevereiro",
+        "Março",
+        "Abril",
+        "Maio",
+        "Junho",
+        "Julho",
+        "Agosto",
+        "Setembro",
+        "Outubro",
+        "Novembro",
+        "Dezembro",
+    ];
+    let Some(date) = release.date else {
+        return "Sem data".to_owned();
+    };
+    match release.precision {
+        DatePrecision::Day | DatePrecision::Month => {
+            format!("{} de {}", MONTHS[date.month0() as usize], date.year())
+        }
+        DatePrecision::Quarter => {
+            format!("{}º trimestre de {}", date.month0() / 3 + 1, date.year())
+        }
+        DatePrecision::Year => date.year().to_string(),
+    }
 }
 
 /// The next game to come out, for the line under the name of the page.
@@ -313,7 +492,8 @@ pub struct WishlistView {
 
 /// What one tab shows.
 struct Contents {
-    tiles: Vec<Tile>,
+    /// One for the whole tab, but in "Lançamentos", one for each part of the calendar.
+    groups: Vec<Group>,
     /// How many each tab has with the filters.
     counts: [(Wishes, usize); Wishes::ALL.len()],
     /// Whatever the filters.
@@ -322,6 +502,8 @@ struct Contents {
     lists: Vec<List>,
     /// The tab has wishes, though the filters may leave none.
     has_any: bool,
+    /// Of the wishes the filters leave, and how many they are.
+    total: Option<(Total, usize)>,
 }
 
 impl WishlistView {
@@ -387,31 +569,50 @@ impl WishlistView {
             (tab, count)
         });
         let next_out = next_out(&upcoming(every.iter(), today), today);
+        let total = total(found.iter().filter_map(|wish| wish.price(state)))
+            .map(|total| (total, found.len()));
         let lists = (List::ALL.into_iter())
             // The one being shown stays, even if a sync has just emptied it.
             .filter(|list| self.list == Some(*list) || every.iter().any(|wish| wish.is_on(*list)))
             .collect();
 
-        let wishes: Vec<&Wish> = match sorts_of(shown) {
-            None => (upcoming(found.into_iter(), today).into_iter())
-                .map(|(wish, _)| wish)
-                .collect(),
+        let groups = match sorts_of(shown) {
+            // Sorted by when they come out, so each part of the calendar is in one piece.
+            None => {
+                let mut groups: Vec<Group> = Vec::new();
+                for (wish, release) in upcoming(found.into_iter(), today) {
+                    let title = SharedString::from(calendar_group(release));
+                    let tile = Tile::wished(wish, today, state);
+                    match groups.last_mut() {
+                        Some(group) if group.title.as_ref() == Some(&title) => {
+                            group.tiles.push(tile)
+                        }
+                        _ => groups.push(Group {
+                            title: Some(title),
+                            tiles: vec![tile],
+                        }),
+                    }
+                }
+                groups
+            }
             Some(sorts) => {
                 let mut wishes: Vec<&Wish> = (found.into_iter())
                     .filter(|wish| holds(shown, wish))
                     .collect();
                 sort_wishes(&mut wishes, self.sort_of(shown, sorts), state);
-                wishes
+                let tiles = (wishes.into_iter())
+                    .map(|wish| Tile::wished(wish, today, state))
+                    .collect();
+                vec![Group::untitled(tiles)]
             }
         };
         Contents {
-            tiles: (wishes.into_iter())
-                .map(|wish| Tile::wished(wish, today, state))
-                .collect(),
+            groups,
             counts,
             next_out,
             lists,
             has_any: every.iter().any(|wish| holds(shown, wish)),
+            total,
         }
     }
 
@@ -421,13 +622,16 @@ impl WishlistView {
         counts: &[(Wishes, usize)],
         next_out: Option<String>,
         lists: &[List],
+        total: Option<&(Total, usize)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let details =
             next_out.unwrap_or_else(|| "As wishlists das suas contas em um lugar só".to_owned());
         let summary = h_flex()
             .h(page_head::SUMMARY)
-            .child(page_head::names("Wishlist", details));
+            .gap_6()
+            .child(page_head::names("Wishlist", details))
+            .children(total.map(|(total, wishes)| total_block(total, *wishes)));
         let tabs = tab_bar(
             counts.iter().position(|(v, _)| *v == shown),
             counts.iter().map(|&(target, count)| {
@@ -549,14 +753,15 @@ impl Render for WishlistView {
             self.scroll.set_offset(Point::default());
         }
         let Contents {
-            tiles,
+            groups,
             counts,
             next_out,
             lists,
             has_any,
+            total,
         } = self.contents(shown, cx);
-        if tiles.is_empty() {
-            let head = self.head(shown, &counts, next_out, &lists, cx);
+        if groups.iter().all(|group| group.tiles.is_empty()) {
+            let head = self.head(shown, &counts, next_out, &lists, total.as_ref(), cx);
             return v_flex()
                 .size_full()
                 .child(div().flex_none().px(PAGE_PADDING).child(head))
@@ -568,10 +773,9 @@ impl Render for WishlistView {
             height: page_head::height(1),
             gap: page_head::END,
             draw: Box::new(move |this: &mut Self, cx| {
-                this.head(shown, &counts, next_out.clone(), &lists, cx)
+                this.head(shown, &counts, next_out.clone(), &lists, total.as_ref(), cx)
             }),
         };
-        let groups = vec![Group::untitled(tiles)];
         tiles::wall(cx.entity(), head, groups, &self.scroll, window, cx).into_any_element()
     }
 }
@@ -584,7 +788,7 @@ mod tests {
         Release,
     };
 
-    use super::{Wish, next_out, upcoming, wishes};
+    use super::{Total, Wish, calendar_group, next_out, total, upcoming, wishes};
 
     fn day(text: &str) -> NaiveDate {
         text.parse().unwrap()
@@ -718,5 +922,97 @@ mod tests {
             Some("Próximo lançamento: Linked, em 28 dias")
         );
         assert_eq!(next_out(&found[5..], today), None);
+    }
+
+    #[test]
+    fn a_wish_owned_elsewhere_says_where() {
+        use Platform::{Playstation, Steam};
+        let mut on_ps5 = game(1, "Owned Game", GameStatus::Backlog);
+        on_ps5.data.platform = Some("PS5".into());
+        let mut played = PlatformGame::new(Playstation, "PPSA1".into(), "Elsewhere".into());
+        played.list = AccountList::Library;
+        let library = Library {
+            games: vec![on_ps5, game(2, "Only Wished", GameStatus::Wishlist)],
+            platform_games: vec![
+                wished(Steam, "Owned Game", None),
+                wished(Steam, "Elsewhere", None),
+                wished(Steam, "Only Wished", Some(2)),
+                wished(Playstation, "Same Store", None),
+                PlatformGame {
+                    list: AccountList::Library,
+                    ..PlatformGame::new(Playstation, "PPSA2".into(), "Same Store".into())
+                },
+                played,
+            ],
+            ..Library::default()
+        };
+        let wishes = wishes(&library);
+        let owned: Vec<_> = (wishes.iter())
+            .map(|wish| (wish.title(), wish.owned.as_deref()))
+            .collect();
+        assert!(owned.contains(&("Owned Game", Some("PlayStation 5"))));
+        assert!(owned.contains(&("Elsewhere", Some("PlayStation"))));
+        assert!(owned.contains(&("Only Wished", None)));
+        // Having it on the store it is wished on says nothing new.
+        assert!(owned.contains(&("Same Store", None)));
+    }
+
+    #[test]
+    fn the_total_counts_the_currency_most_wishes_are_in() {
+        let price = |currency: &str, initial, current| uroboros_shared::StorePrice {
+            steam_app_id: 1,
+            currency: currency.into(),
+            initial,
+            current,
+            discount_percent: 0,
+            initial_formatted: String::new(),
+            current_formatted: String::new(),
+        };
+        let prices = [
+            price("BRL", 19990, 9995),
+            price("BRL", 4990, 4990),
+            price("USD", 1999, 1999),
+        ];
+        assert_eq!(
+            total(prices.iter()),
+            Some(Total {
+                currency: "BRL".into(),
+                now: 14985,
+                usual: 24980,
+                priced: 2,
+            })
+        );
+        assert_eq!(total(std::iter::empty()), None);
+    }
+
+    #[test]
+    fn a_release_falls_in_its_month_or_the_period_the_store_gives() {
+        let release = |date: &str, precision| Release {
+            date: Some(day(date)),
+            precision,
+        };
+        assert_eq!(
+            calendar_group(release("2027-03-14", DatePrecision::Day)),
+            "Março de 2027"
+        );
+        assert_eq!(
+            calendar_group(release("2027-03-01", DatePrecision::Month)),
+            "Março de 2027"
+        );
+        assert_eq!(
+            calendar_group(release("2027-04-01", DatePrecision::Quarter)),
+            "2º trimestre de 2027"
+        );
+        assert_eq!(
+            calendar_group(release("2027-01-01", DatePrecision::Year)),
+            "2027"
+        );
+        assert_eq!(
+            calendar_group(Release {
+                date: None,
+                precision: DatePrecision::Day
+            }),
+            "Sem data"
+        );
     }
 }
