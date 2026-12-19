@@ -322,7 +322,7 @@ fn html(backup: &Backup) -> String {
         }
     }
     for (std::cmp::Reverse(year), mut cards) in years {
-        cards.sort_by(|a, b| b.0.cmp(&a.0));
+        cards.sort_by_key(|card| std::cmp::Reverse(card.0));
         section(
             &format!("Zerados em {year}"),
             cards.into_iter().map(|(_, card)| card).collect(),
