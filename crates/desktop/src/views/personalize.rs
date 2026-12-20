@@ -92,7 +92,12 @@ impl Personalize {
                 // The cover of the store the game is linked to, as Steam goes back to its own.
                 let store = (state.platform_games_of(id))
                     .find_map(|game| Some((game.cover()?.to_owned(), game.cover_explicit())))
-                    .filter(|(url, _)| data.cover_url.as_deref() != Some(url.as_str()));
+                    .filter(|(url, _)| {
+                        !data
+                            .cover_url
+                            .as_deref()
+                            .is_some_and(|cover| same_art(cover, url))
+                    });
                 Art {
                     url: data.cover_url.clone(),
                     explicit: data.cover_explicit,
@@ -310,4 +315,33 @@ fn update(id: i64, data: GameInput, edit: impl Fn(&mut GameInput) + 'static) -> 
         edit(&mut input);
         change_game(id, input, CHANGED, window, cx);
     })
+}
+
+/// Whether two addresses are the same picture of a store: Steam serves one at twice the size under
+/// `_2x`, and marks the version of its art in the query.
+fn same_art(a: &str, b: &str) -> bool {
+    let plain = |url: &str| {
+        let url = url.split('?').next().unwrap_or(url);
+        url.replace("_2x.", ".")
+    };
+    plain(a) == plain(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_art;
+
+    #[test]
+    fn the_sizes_and_versions_of_a_store_picture_are_the_same_art() {
+        let base = "https://cdn/steam/apps/10/library_600x900";
+        assert!(same_art(
+            &format!("{base}.jpg?t=1"),
+            &format!("{base}_2x.jpg?t=2")
+        ));
+        assert!(same_art(&format!("{base}.jpg"), &format!("{base}.jpg")));
+        assert!(!same_art(
+            &format!("{base}.jpg"),
+            "https://cdn/steam/apps/10/header.jpg"
+        ));
+    }
 }
