@@ -804,6 +804,9 @@ async fn add_platform_game(
     let game = match request.game_id {
         Some(id) => state.db.game(id).await?,
         None => {
+            // The cover the account shows, which is also the one "Redefinir" goes back to.
+            let cover = found.cover().map(str::to_owned);
+            let cover_explicit = found.cover_explicit();
             let mut input = GameInput {
                 title: found.name,
                 status: request.status,
@@ -824,10 +827,10 @@ async fn add_platform_game(
                         details.apply_to(&mut input);
                     }
                 }
-                Platform::Playstation => input.cover_url = found.image_url,
+                Platform::Playstation => input.cover_url = cover,
                 Platform::Vndb => {
-                    input.cover_url = found.image_url;
-                    input.cover_explicit = found.image_explicit;
+                    input.cover_url = cover;
+                    input.cover_explicit = cover_explicit;
                     input.vndb_id = Some(request.external_id.clone());
                     if let Ok(Some(details)) = state
                         .integrations()
