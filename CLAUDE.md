@@ -110,21 +110,21 @@ backend's to use: the desktop only stores them (Credential Manager) and hands th
 The desktop is divided as Steam is: the tab at the top decides what the page shows. The wishes and
 the diary take the whole window; the accounts and the settings have a sidebar. A new page goes in
 `nav::Route`, with its tab. The title bar has, beside the tabs, a "+" that adds a game to what is in
-sight (the wishes on Wishlist, else the shelf of the diary open, else the backlog), the friends,
-the accounts and the settings.
+sight (the wishes on Lista de desejos, else the shelf of the diary open, else the backlog), the
+friends, the accounts and the settings.
 
-- **Backlog** (`Tab::Diary`): the catalogue, on one page without a sidebar (`views/diary.rs`), as
+- **Biblioteca** (`Tab::Diary`): the catalogue, on one page without a sidebar (`views/diary.rs`), as
   Backloggd shows the games of a profile: who it is of, a tab for each shelf (`Route::Shelf`) beside
   "Todos", the filters and a wall of covers, which all scroll together. A cover has only the rating
   or where the game stands under it; its name shows under the pointer. "Zerados" is one of the tabs,
   with a cover for each time a game was finished, by year. There is no page for the log nor for
   statistics.
-- **Wishlist** (`Tab::Wishes`): the wishlists of every account and the wishes of the catalogue, on
-  one page without a sidebar (`views/wishlist.rs`), laid out as the diary: the tabs "Todos", "Em
-  promoção" and "Lançamentos" (`Route::Wishlist`), the filters and a wall of covers. A game is there
-  once, with the logos of the wishlists it is on, and when it comes out or what it costs. One of the
-  catalogue opens its page in this tab (`Route::Wished`); any other, the dialog of its account
-  (`views/wish_dialog.rs`).
+- **Lista de desejos** (`Tab::Wishes`): the wishlists of every account and the wishes of the
+  catalogue, on one page without a sidebar (`views/wishlist.rs`), laid out as the diary: the tabs
+  "Todos", "Em promoção" and "Lançamentos" (`Route::Wishlist`), the filters and a wall of covers. A
+  game is there once, with the logos of the wishlists it is on, and when it comes out or what it
+  costs. One of the catalogue opens its page in this tab (`Route::Wished`); any other, the dialog of
+  its account (`views/wish_dialog.rs`).
 - **Galeria** (`Tab::Gallery`): every screenshot the user added, on one page without a sidebar
   (`views/gallery_page.rs`): the latest first, by month, with a game to narrow them down to. One
   opens in the viewer, and a click on it there shows it alone over the whole window.
