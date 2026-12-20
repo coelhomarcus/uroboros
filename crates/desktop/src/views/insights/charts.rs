@@ -1,14 +1,14 @@
 //! Annual summaries, with current backlog coverage kept separate from dated playthroughs.
-use super::{CARD, Stats, card, detail, goal_editor};
+use super::{CARD, Stats, card, detail};
 use crate::{
     format,
     hint::Hint as _,
     motion, systems,
     theme::{self, TypeScale as _, color},
-    widgets::{self, Button, Glassy as _, section_title},
+    widgets::{self, section_title},
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, progress::ProgressCircle, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
 const MONTHS: [&str; 12] = [
@@ -25,89 +25,17 @@ pub(super) fn heading(icon: IconName, title: impl Into<SharedString>, tint: Hsla
         .child(section_title(title))
 }
 
-pub(super) fn goal(s: &Stats, year: i32, goal: Option<u32>, width: Pixels) -> Div {
-    let n = s.finished.iter().sum::<usize>();
-    let goal = goal.filter(|&n| n > 0);
-    let done = goal.is_some_and(|g| n >= g as usize);
-    let tint = color(if done { theme::GOLD } else { theme::SUCCESS });
-    let percent = goal.map_or(0, |g| (n * 100 / g as usize).min(100));
-    let message = match goal {
-        Some(_) if done => "Meta alcançada".to_owned(),
-        Some(g) => format!("{} para atingir a meta", g as usize - n),
-        None => "Defina sua meta de zerados.".into(),
-    };
-    let ring = ProgressCircle::new("year-goal")
-        .size(px(92.))
-        .color(tint)
-        .value(percent as f32)
-        .accessibility_label(format!("Meta de {year}"))
-        .child(
-            div()
-                .id("progress-text")
-                .text_step(theme::SUBHEADING)
-                .font_weight(FontWeight::BOLD)
-                .when_some(goal, |el, _| {
-                    el.child(motion::counter(format!("{percent}%")))
-                })
-                .when(goal.is_none(), |el| {
-                    el.child(Icon::new(IconName::Trophy).size(px(29.)).text_color(tint))
-                }),
-        );
-    card(width, CARD)
-        .gap_2()
-        .child(
-            h_flex()
-                .justify_between()
-                .child(heading(IconName::Trophy, "Meta anual", tint))
-                .child(
-                    Button::new("target")
-                        .glassy()
-                        .icon(if goal.is_some() {
-                            IconName::Pencil
-                        } else {
-                            IconName::Plus
-                        })
-                        .label(if goal.is_some() {
-                            "Editar"
-                        } else {
-                            "Definir meta"
-                        })
-                        .on_click(move |_, w, cx| goal_editor(year, goal, w, cx)),
-                ),
-        )
-        .child(
-            h_flex()
-                .flex_1()
-                .gap_5()
-                .child(div().flex_none().size(px(92.)).child(ring))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .gap_1()
-                        .child(
-                            div()
-                                .id("finished-number")
-                                .text_step(theme::HEADING)
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(color(theme::STRONG))
-                                .child(motion::counter(
-                                    goal.map_or_else(|| n.to_string(), |g| format!("{n} / {g}")),
-                                )),
-                        )
-                        .child(detail(message).when(done, |el| el.text_color(tint))),
-                ),
-        )
-        .child(detail(format!(
-            "{} · {}",
-            format::count(s.titles, "jogo diferente", "jogos diferentes"),
-            format::count(n.saturating_sub(s.titles), "rejogada", "rejogadas")
-        )))
-}
-
-fn bar(id: &'static str, n: usize, peak: usize, tint: Hsla, plot: Pixels) -> impl IntoElement {
+fn bar(
+    id: &'static str,
+    n: usize,
+    peak: usize,
+    tint: Hsla,
+    plot: Pixels,
+    width: Pixels,
+) -> impl IntoElement {
     div()
         .id(id)
-        .w(px(10.))
+        .w(width)
         .flex_none()
         .child(motion::draw(move |w, cx| {
             let ratio = motion::value(
@@ -139,6 +67,9 @@ pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
     let step = high.div_ceil(4).max(1);
     let tint = color(theme::SUCCESS);
     let axis = px(22.);
+    // The card is two columns wide when there is room: the bars and the names of the months widen.
+    let wide = width > px(480.);
+    let thickness = if wide { px(20.) } else { px(10.) };
     let grid = v_flex()
         .absolute()
         .inset_0()
@@ -168,9 +99,9 @@ pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
                 .justify_center()
                 .rounded(theme::RADIUS_XS)
                 .hover(|el| el.bg(widgets::sheen()))
-                .child(bar("finished", f, step * 4, tint, PLOT))
+                .child(bar("finished", f, step * 4, tint, PLOT, thickness))
                 .child(
-                    detail(&m[..1])
+                    detail(if wide { m } else { &m[..1] })
                         .text_step(theme::LABEL)
                         .absolute()
                         .top(PLOT + px(6.))
@@ -224,7 +155,7 @@ pub(super) fn ratings(s: &Stats, width: Pixels) -> Div {
                                 String::new()
                             }),
                     )
-                    .child(bar("count", count, peak, gold, NOTES_PLOT))
+                    .child(bar("count", count, peak, gold, NOTES_PLOT, px(10.)))
                     .child(detail((i + 1).to_string()))
                     .hint(format!(
                         "Nota {} · {}",

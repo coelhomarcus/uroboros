@@ -1,7 +1,8 @@
-//! The personal page. Targets belong to the local profile, counts to the live catalogue.
+//! The personal page. Choices belong to the local profile, counts to the live catalogue.
 //!
-//! It is laid on three columns at every width the window allows, and each card takes one, two or
-//! all of them, so that cards of a row line up and none stretches across the page alone.
+//! It is laid on three columns at every width the window allows, and each card takes one or two of
+//! them, or half the page beside another half, so that cards of a row line up and none stretches
+//! across the page alone.
 mod charts;
 mod highlights;
 mod screenshots;
@@ -9,86 +10,18 @@ mod showcase;
 mod stats;
 use chrono::{Datelike as _, Local};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Disableable as _, WindowExt as _, h_flex, input::Input, scroll::ScrollableElement as _, v_flex,
-};
+use gpui_kit::component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
 
-use super::{game_form::text_input, profile_settings::change};
+use super::profile_settings::change;
 use crate::{
     format, motion, profile,
-    state::{AppState, notify_error},
+    state::AppState,
     theme::{self, TypeScale as _, color},
     widgets::{self, Button, Glassy as _, panel, section_title},
 };
 use stats::Stats;
 use std::rc::Rc;
-
-fn goal_editor(year: i32, goal: Option<u32>, w: &mut Window, cx: &mut App) {
-    let input = text_input(
-        &goal.map(|n| n.to_string()).unwrap_or_default(),
-        "Quantidade de zerados",
-        w,
-        cx,
-    );
-    widgets::open_dialog(w, cx, move |dialog, _, _| {
-        let input = input.clone();
-        dialog
-            .title(format!("Meta de {year}"))
-            .centered()
-            .w(px(380.))
-            .child(
-                v_flex()
-                    .gap_3()
-                    .child(format!("Quantos zerados você quer registrar em {year}?"))
-                    .child(Input::new(&input))
-                    .child(
-                        h_flex()
-                            .justify_end()
-                            .gap_2()
-                            .when(goal.is_some(), |el| {
-                                el.child(
-                                    Button::new("remove-goal")
-                                        .glassy()
-                                        .label("Remover meta")
-                                        .on_click(move |_, w, cx| {
-                                            change(w, cx, |p| {
-                                                p.goals.remove(&year);
-                                            });
-                                            w.close_dialog(cx);
-                                        }),
-                                )
-                            })
-                            .child(
-                                Button::new("save-goal")
-                                    .accented()
-                                    .label("Salvar meta")
-                                    .on_click(move |_, w, cx| {
-                                        let Some(n) = input
-                                            .read(cx)
-                                            .value()
-                                            .trim()
-                                            .parse::<u32>()
-                                            .ok()
-                                            .filter(|n| *n > 0)
-                                        else {
-                                            notify_error(
-                                                "Informe um número inteiro maior que zero.",
-                                                w,
-                                                cx,
-                                            );
-                                            return;
-                                        };
-                                        change(w, cx, |p| {
-                                            p.goals.insert(year, n);
-                                        });
-                                        w.close_dialog(cx);
-                                    }),
-                            ),
-                    ),
-            )
-    });
-}
 
 fn detail(s: impl Into<SharedString>) -> Div {
     div()
@@ -122,6 +55,11 @@ impl Grid {
     fn span(self, n: u8) -> Pixels {
         self.column * f32::from(n) + GUTTER * f32::from(n.saturating_sub(1))
     }
+
+    /// Of one of two cards that share a row.
+    fn half(self) -> Pixels {
+        ((self.span(3) - GUTTER) / 2.).floor()
+    }
 }
 
 fn row(cards: impl IntoIterator<Item = impl IntoElement>) -> Div {
@@ -134,13 +72,7 @@ fn row(cards: impl IntoIterator<Item = impl IntoElement>) -> Div {
 
 /// A card of the profile: tighter than a panel elsewhere, since three sit side by side.
 fn card(width: Pixels, height: Pixels) -> Div {
-    panel()
-        .flex_none()
-        .w(width)
-        .h(height)
-        .p_4()
-        .gap_3()
-        .rounded(showcase::ROUND)
+    panel().flex_none().w(width).h(height).p_4().gap_3()
 }
 
 /// What sets a part of the page apart from the one above it: its title over a rule.
@@ -171,17 +103,17 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
             .w(width)
             .h(height)
     };
-    let cards = |spans: &[u8]| row(spans.iter().map(|&n| block(grid.span(n), CARD)));
+    let cards = |widths: &[Pixels]| row(widths.iter().map(|&width| block(width, CARD)));
     centred(
         page(grid)
             .child(showcase::header(&me, None, cx))
-            .child(block(grid.span(3), showcase::NOW_PLAYING))
+            .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(block(grid.span(3), screenshots::SECTION_HEIGHT))
             .child(divider("Meu ano"))
-            .child(cards(&[1, 1, 1]))
-            .child(cards(&[1, 1, 1]))
-            .child(cards(&[1, 1, 1])),
+            .child(cards(&[grid.span(1), grid.span(1), grid.span(1)]))
+            .child(cards(&[grid.span(2), grid.span(1)]))
+            .child(cards(&[grid.half(), grid.half()])),
     )
 }
 
@@ -226,48 +158,37 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
         Rc::new(Stats::new(&AppState::get(cx).library, year))
     });
     let s = stats.read(cx).clone();
-    let key = SharedString::from(format!("annual-{revision}-{}", year - 1));
-    let before = w.use_keyed_state(key, cx, |_, cx| {
-        Rc::new(Stats::new(&AppState::get(cx).library, year - 1))
-    });
-    let before = before.read(cx).clone();
     let grid = Grid::new(w);
     let one = grid.span(1);
     let body = page(grid)
         .child(showcase::header(&me, Some(&s), cx))
-        .child(showcase::now_playing(&s, grid.span(3), cx))
-        .child(
-            super::up_next::section(cx)
-                .w(grid.span(3))
-                .rounded(showcase::ROUND),
-        )
+        .child(showcase::now_playing(&s, cx).w(grid.span(3)))
+        .child(super::up_next::section(cx).w(grid.span(3)))
         .child(screenshots::section(cx))
         .child(divider("Meu ano").child(year_selector(selected, year, today)))
         .child(row([
             highlights::game_of_the_year(&s, year, one, cx),
-            highlights::compare(&s, &before, year, one),
             highlights::genres(&s, one),
+            charts::ratings(&s, one),
         ]))
         .child(row([
-            charts::goal(&s, year, me.goals.get(&year).copied(), one),
-            charts::ratings(&s, one),
+            charts::monthly(&s, grid.span(2)),
             charts::backlog(&s, one),
         ]))
         .child(row([
-            charts::monthly(&s, one),
             charts::ranking(
                 IconName::Layers,
                 "Zerados por sistema",
                 &s.platforms,
                 true,
-                one,
+                grid.half(),
             ),
             charts::ranking(
                 IconName::Wrench,
                 "Desenvolvedoras",
                 &s.developers,
                 false,
-                one,
+                grid.half(),
             ),
         ]))
         .when(s.undated > 0, |el| {

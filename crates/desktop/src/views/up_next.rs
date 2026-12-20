@@ -16,12 +16,12 @@ use crate::{
 };
 
 /// Of a cover in the row.
-const COVER: Pixels = px(104.);
-const GAP: Pixels = px(12.);
+pub const COVER: Pixels = px(104.);
+pub const GAP: Pixels = px(12.);
 /// Of the arrows and the × over a cover.
 const CONTROL: f32 = 22.;
 /// Of the row of covers, as tall as one of them.
-const ROW: Pixels = px(104. * 4. / 3.);
+pub const ROW: Pixels = px(104. * 4. / 3.);
 /// Of the whole panel, for the block that holds its place while the profile loads: its padding and
 /// edge, its title, the gap under it and the row.
 pub const SECTION_HEIGHT: Pixels = px(16. * 2. + 2. + 28. + 12. + 104. * 4. / 3.);

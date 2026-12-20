@@ -22,7 +22,6 @@ pub struct Profile {
     pub name: String,
     pub bio: String,
     pub picture: Picture,
-    pub goals: std::collections::BTreeMap<i32, u32>,
     /// The game the user chose as the best of each year. With the date it entered the catalogue, so
     /// that a catalogue restored from elsewhere cannot hand the choice to another game with its id.
     pub game_of_the_year: std::collections::BTreeMap<i32, (i64, chrono::DateTime<Utc>)>,
@@ -167,18 +166,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_profiles_acquire_independent_goals_and_drop_old_favorites() {
-        let mut me: Profile =
-            serde_json::from_str(r#"{"name":"Test","favorites":[[9,"2026-01-01T00:00:00Z"]]}"#)
-                .unwrap();
+    fn legacy_profiles_drop_old_favorites_and_goals() {
+        let mut me: Profile = serde_json::from_str(
+            r#"{"name":"Test","favorites":[[9,"2026-01-01T00:00:00Z"]],"goals":{"2026":12}}"#,
+        )
+        .unwrap();
         assert!(me.bio.is_empty());
         me.bio = "Test bio".into();
-        assert!(me.goals.is_empty());
-        me.goals.insert(2026, 12);
-        me.goals.insert(2027, 15);
         me.game_of_the_year.insert(2026, (9, Utc::now()));
         let saved = serde_json::to_string(&me).unwrap();
-        assert!(!saved.contains("favorites"));
+        assert!(!saved.contains("favorites") && !saved.contains("goals"));
         assert_eq!(serde_json::from_str::<Profile>(&saved).unwrap(), me);
     }
 

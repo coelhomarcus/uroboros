@@ -270,7 +270,7 @@ mod tests {
         };
         crate::profile::update(&mut config, |profile| {
             profile.name = "Alex".into();
-            profile.goals.insert(2026, 30);
+            profile.bio = "Plays at night".into();
             profile.picture = Picture::File("C:/Users/old/profile/picture-1.png".into());
         });
         let full = complete(catalogue, &config).unwrap();
@@ -286,7 +286,10 @@ mod tests {
         assert_eq!(back.theme, config::Scheme::Purple);
         assert!(back.hide_app_name);
         assert_eq!(back.friends_window, here.friends_window);
-        assert_eq!((me.name.as_str(), me.goals.get(&2026)), ("Alex", Some(&30)));
+        assert_eq!(
+            (me.name.as_str(), me.bio.as_str()),
+            ("Alex", "Plays at night")
+        );
         assert_eq!(me.picture, Picture::File(dir.join("picture-1.png")));
 
         // Without the file, the profile falls back to its accounts; without a section, nothing.
