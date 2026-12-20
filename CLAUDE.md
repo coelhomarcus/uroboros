@@ -209,7 +209,7 @@ set by each theme, since white lets the text be read only when faint.
   as text.
 - Data comes and goes as backups (`GET /api/backup`, `POST /api/restore`), JSON in the shape of
   `uroboros_shared::Backup`. That is also how the catalogue of GameLog, its old server, came over.
-  The desktop adds its `desktop` section, the config (profile, goals, games of the year,
+  The desktop adds its `desktop` section, the config (profile, games of the year,
   settings), which the backend neither writes nor reads; a zip carries the images of the gallery
   and the picture of the profile.
 - `price_history` and `playstation_price_history` keep what the stores charged, once a day, for the
