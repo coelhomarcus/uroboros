@@ -1,8 +1,7 @@
 //! The personal page. Choices belong to the local profile, counts to the live catalogue.
 //!
 //! It is laid on three columns at every width the window allows, and each card takes one or two of
-//! them, or half the page beside another half, so that cards of a row line up and none stretches
-//! across the page alone.
+//! them, so that cards of a row line up and none stretches across the page alone.
 mod charts;
 mod highlights;
 mod screenshots;
@@ -20,6 +19,7 @@ use crate::{
     theme::{self, TypeScale as _, color},
     widgets::{self, Button, Glassy as _, panel, section_title},
 };
+use highlights::Choice;
 use stats::Stats;
 use std::rc::Rc;
 
@@ -54,11 +54,6 @@ impl Grid {
     /// The width of a card over `n` columns, the gutters between them included.
     fn span(self, n: u8) -> Pixels {
         self.column * f32::from(n) + GUTTER * f32::from(n.saturating_sub(1))
-    }
-
-    /// Of one of two cards that share a row.
-    fn half(self) -> Pixels {
-        ((self.span(3) - GUTTER) / 2.).floor()
     }
 }
 
@@ -113,16 +108,26 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
             .child(divider("Meu ano"))
             .child(cards(&[grid.span(1), grid.span(1), grid.span(1)]))
             .child(cards(&[grid.span(2), grid.span(1)]))
-            .child(cards(&[grid.half(), grid.half()])),
+            .child(cards(&[grid.span(1), grid.span(1), grid.span(1)])),
     )
 }
 
-fn year_selector(selected: Entity<i32>, year: i32, today: i32) -> Div {
+/// The years that have something to show: from the first one a game was finished in to this one,
+/// or a later one a playthrough was dated in.
+fn years(library: &uroboros_shared::Library, today: i32) -> std::ops::RangeInclusive<i32> {
+    let dated = (library.finished.iter()).filter_map(|entry| entry.data.finished_on);
+    let (first, last) = dated.fold((today, today), |(first, last), date| {
+        (first.min(date.year()), last.max(date.year()))
+    });
+    first..=last
+}
+
+fn year_selector(selected: Entity<i32>, year: i32, years: std::ops::RangeInclusive<i32>) -> Div {
     let arrow = |step: i32, icon, label: &'static str| {
         let selected = selected.clone();
         widgets::icon_only(Button::new(label).glassy(), icon, 28.)
             .tooltip(label)
-            .disabled(!(1..=today + 1).contains(&(year + step)))
+            .disabled(!years.contains(&(year + step)))
             .on_click(move |_, _, cx| {
                 selected.update(cx, |y, cx| {
                     *y = year + step;
@@ -148,8 +153,10 @@ fn year_selector(selected: Entity<i32>, year: i32, today: i32) -> Div {
 pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
     let today = Local::now().year();
     let selected = w.use_keyed_state("stats-year", cx, |_, _| today);
-    let year = *selected.read(cx);
     let state = AppState::get(cx);
+    let years = years(&state.library, today);
+    // A year whose playthroughs were all taken away is out of reach: the nearest one is shown.
+    let year = (*selected.read(cx)).clamp(*years.start(), *years.end());
     let me = profile::current(&state.config);
     // Do not rescan the library on every frame of an animation.
     let revision = state.revision;
@@ -165,30 +172,31 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
         .child(showcase::now_playing(&s, cx).w(grid.span(3)))
         .child(super::up_next::section(cx).w(grid.span(3)))
         .child(screenshots::section(cx))
-        .child(divider("Meu ano").child(year_selector(selected, year, today)))
+        .child(divider("Meu ano").child(year_selector(selected, year, years)))
         .child(row([
-            highlights::game_of_the_year(&s, year, one, cx),
+            highlights::game_of_the_year(Choice::Released, &s, year, one, cx),
+            highlights::game_of_the_year(Choice::Mine, &s, year, one, cx),
             highlights::genres(&s, one),
-            charts::ratings(&s, one),
         ]))
         .child(row([
             charts::monthly(&s, grid.span(2)),
-            charts::backlog(&s, one),
+            charts::ratings(&s, one),
         ]))
         .child(row([
+            charts::backlog(&s, one),
             charts::ranking(
                 IconName::Layers,
                 "Zerados por sistema",
                 &s.platforms,
                 true,
-                grid.half(),
+                one,
             ),
             charts::ranking(
                 IconName::Wrench,
                 "Desenvolvedoras",
                 &s.developers,
                 false,
-                grid.half(),
+                one,
             ),
         ]))
         .when(s.undated > 0, |el| {

@@ -1,4 +1,4 @@
-//! What the user makes of a year: the game they chose as its best and the genres they played.
+//! What the user makes of a year: the games they chose as its best and the genres they played.
 use super::{CARD, Stats, card, change, charts::heading, detail, stats::rating};
 use crate::{
     format,
@@ -9,6 +9,7 @@ use crate::{
     views::link::{names, result_list, result_row},
     widgets::{self, Button, Glassy as _},
 };
+use chrono::Datelike as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
@@ -19,10 +20,91 @@ const COVER: Pixels = px(96.);
 /// Genres listed; the rest are counted.
 const GENRES: usize = 3;
 
+/// The two games a year is remembered by.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Choice {
+    /// "Jogo do ano": among the games finished in the year, one that also came out in it.
+    Released,
+    /// "Meu jogo do ano": any game finished in the year, whenever it came out.
+    Mine,
+}
+
+impl Choice {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Released => "Jogo do ano",
+            Self::Mine => "Meu jogo do ano",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Released => IconName::Award,
+            Self::Mine => IconName::Heart,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Released => "goty",
+            Self::Mine => "my-goty",
+        }
+    }
+
+    fn choices(self, profile: &mut crate::profile::Profile) -> &mut crate::profile::Choices {
+        match self {
+            Self::Released => &mut profile.game_of_the_year,
+            Self::Mine => &mut profile.my_game_of_the_year,
+        }
+    }
+
+    /// The games of `year` it may be, the best rated first.
+    fn candidates(self, s: &Stats, year: i32, cx: &App) -> Vec<(i64, Option<u8>)> {
+        let state = AppState::get(cx);
+        (s.finished_games.iter().copied())
+            .filter(|(id, _)| {
+                self == Self::Mine
+                    || (state.game(*id))
+                        .and_then(|game| game.data.release_date)
+                        .is_some_and(|date| date.year() == year)
+            })
+            .collect()
+    }
+
+    fn none_yet(self, year: i32) -> String {
+        match self {
+            Self::Released => format!("Nenhum jogo lançado em {year} foi zerado ainda."),
+            Self::Mine => format!("Nenhum zerado em {year} ainda."),
+        }
+    }
+
+    fn invitation(self, year: i32) -> String {
+        match self {
+            Self::Released => format!("Escolha o melhor jogo de {year} que você zerou."),
+            Self::Mine => format!("Escolha o melhor jogo que você zerou em {year}."),
+        }
+    }
+
+    fn about(self, year: i32) -> String {
+        match self {
+            Self::Released => {
+                format!(
+                    "Os jogos lançados em {year} que você zerou, os de nota mais alta primeiro."
+                )
+            }
+            Self::Mine => format!(
+                "Todos os jogos que você zerou em {year}, de qualquer ano, os de nota mais alta \
+                 primeiro."
+            ),
+        }
+    }
+}
+
 /// The game chosen for `year`, while the catalogue still has it.
-fn chosen(year: i32, cx: &App) -> Option<Game> {
+fn chosen(choice: Choice, year: i32, cx: &App) -> Option<Game> {
     let state = AppState::get(cx);
-    let (id, added) = *profile_of(cx).game_of_the_year.get(&year)?;
+    let mut profile = profile_of(cx);
+    let (id, added) = *choice.choices(&mut profile).get(&year)?;
     state
         .game(id)
         .filter(|game| game.created_at == added)
@@ -33,14 +115,20 @@ fn profile_of(cx: &App) -> crate::profile::Profile {
     crate::profile::current(&AppState::get(cx).config)
 }
 
-pub(super) fn game_of_the_year(s: &Stats, year: i32, width: Pixels, cx: &mut App) -> Div {
+pub(super) fn game_of_the_year(
+    choice: Choice,
+    s: &Stats,
+    year: i32,
+    width: Pixels,
+    cx: &mut App,
+) -> Div {
     let tint = color(theme::GOLD);
-    let game = chosen(year, cx);
+    let game = chosen(choice, year, cx);
     let has_choice = game.is_some();
-    let finished = s.finished_games.clone();
+    let finished = choice.candidates(s, year, cx);
     let can_choose = !finished.is_empty() || game.is_some();
     let rating = game.as_ref().and_then(|game| {
-        (finished.iter())
+        (s.finished_games.iter())
             .find(|(id, _)| *id == game.id)
             .and_then(|(_, rating)| *rating)
     });
@@ -49,7 +137,7 @@ pub(super) fn game_of_the_year(s: &Stats, year: i32, width: Pixels, cx: &mut App
             let id = game.id;
             let cover = widgets::cover(&game.data, COVER, cx);
             h_flex()
-                .id("game-of-the-year")
+                .id(choice.key())
                 .flex_1()
                 .min_h_0()
                 .gap_4()
@@ -81,21 +169,24 @@ pub(super) fn game_of_the_year(s: &Stats, year: i32, width: Pixels, cx: &mut App
             .items_center()
             .justify_center()
             .gap_2()
-            .child(Icon::new(IconName::Award).size(px(30.)).text_color(tint))
-            .child(detail(if finished.is_empty() {
-                format!("Nenhum zerado em {year} ainda.")
-            } else {
-                format!("Escolha o melhor jogo que você zerou em {year}.")
-            }))
+            .child(Icon::new(choice.icon()).size(px(30.)).text_color(tint))
+            .child(
+                detail(if finished.is_empty() {
+                    choice.none_yet(year)
+                } else {
+                    choice.invitation(year)
+                })
+                .text_center(),
+            )
             .into_any_element(),
     };
     card(width, CARD)
         .child(
             h_flex()
                 .justify_between()
-                .child(heading(IconName::Award, "Jogo do ano", tint))
+                .child(heading(choice.icon(), choice.title(), tint))
                 .child(
-                    Button::new("choose-goty")
+                    Button::new(SharedString::from(format!("choose-{}", choice.key())))
                         .glassy()
                         .icon(if has_choice {
                             IconName::Pencil
@@ -104,16 +195,22 @@ pub(super) fn game_of_the_year(s: &Stats, year: i32, width: Pixels, cx: &mut App
                         })
                         .label(if has_choice { "Trocar" } else { "Escolher" })
                         .disabled(!can_choose)
-                        .on_click(move |_, w, cx| picker(year, finished.clone(), w, cx)),
+                        .on_click(move |_, w, cx| picker(choice, year, finished.clone(), w, cx)),
                 ),
         )
         .child(body)
 }
 
-/// The games finished in `year`, the best rated first, to choose one from.
-fn picker(year: i32, finished: Vec<(i64, Option<u8>)>, w: &mut Window, cx: &mut App) {
+/// The games it may be for `year`, the best rated first, to choose one from.
+fn picker(
+    choice: Choice,
+    year: i32,
+    finished: Vec<(i64, Option<u8>)>,
+    w: &mut Window,
+    cx: &mut App,
+) {
     widgets::open_dialog(w, cx, move |dialog, _, cx| {
-        let current = chosen(year, cx).map(|game| game.id);
+        let current = chosen(choice, year, cx).map(|game| game.id);
         let rows = (finished.iter())
             .filter_map(|&(id, rating)| {
                 let game = AppState::get(cx).game(id)?.clone();
@@ -123,25 +220,27 @@ fn picker(year: i32, finished: Vec<(i64, Option<u8>)>, w: &mut Window, cx: &mut 
                     .platform
                     .clone()
                     .map(|s| systems::label(&s.into()));
+                let released = game.data.release_date.map(|date| date.year().to_string());
                 let details = (rating.map(|r| format!("Nota {r}")).into_iter())
                     .chain(system.map(|s| s.to_string()))
+                    .chain(released.filter(|_| choice == Choice::Mine))
                     .collect::<Vec<_>>()
                     .join(" · ");
                 let is_current = current == Some(id);
                 Some(
-                    result_row(("goty-choice", id as u64))
+                    result_row((choice.key(), id as u64))
                         .child(widgets::cover(&game.data, px(32.), cx))
                         .child(names(game.data.title.clone(), details))
                         .when(is_current, |row| {
                             row.child(
-                                Icon::new(IconName::Award)
+                                Icon::new(choice.icon())
                                     .size_5()
                                     .text_color(color(theme::GOLD)),
                             )
                         })
                         .on_click(move |_, w, cx| {
                             change(w, cx, |p| {
-                                p.game_of_the_year.insert(year, (id, added));
+                                choice.choices(p).insert(year, (id, added));
                             });
                             w.close_dialog(cx);
                         })
@@ -151,7 +250,7 @@ fn picker(year: i32, finished: Vec<(i64, Option<u8>)>, w: &mut Window, cx: &mut 
             .collect();
         dialog
             .title(widgets::dialog_title(
-                format!("Jogo do ano de {year}"),
+                format!("{} de {year}", choice.title()),
                 None,
             ))
             .centered()
@@ -159,19 +258,17 @@ fn picker(year: i32, finished: Vec<(i64, Option<u8>)>, w: &mut Window, cx: &mut 
             .child(
                 v_flex()
                     .gap_3()
-                    .child(detail(format!(
-                        "Os jogos que você zerou em {year}, os de nota mais alta primeiro."
-                    )))
+                    .child(detail(choice.about(year)))
                     .child(result_list(rows, false))
                     .when(current.is_some(), |el| {
                         el.child(
                             h_flex().justify_end().child(
-                                Button::new("clear-goty")
+                                Button::new("clear-choice")
                                     .glassy()
                                     .label("Remover escolha")
                                     .on_click(move |_, w, cx| {
                                         change(w, cx, |p| {
-                                            p.game_of_the_year.remove(&year);
+                                            choice.choices(p).remove(&year);
                                         });
                                         w.close_dialog(cx);
                                     }),

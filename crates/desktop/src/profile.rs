@@ -13,6 +13,9 @@ use uroboros_shared::{AccountProfile, Platform};
 
 use crate::config::{self, Config};
 
+/// A game chosen for each year, with the date it entered the catalogue.
+pub type Choices = std::collections::BTreeMap<i32, (i64, chrono::DateTime<Utc>)>;
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
@@ -22,9 +25,15 @@ pub struct Profile {
     pub name: String,
     pub bio: String,
     pub picture: Picture,
-    /// The game the user chose as the best of each year. With the date it entered the catalogue, so
-    /// that a catalogue restored from elsewhere cannot hand the choice to another game with its id.
-    pub game_of_the_year: std::collections::BTreeMap<i32, (i64, chrono::DateTime<Utc>)>,
+    /// "Jogo do ano": the best game that came out in each year, among those finished in it. With
+    /// the date it entered the catalogue, so that a catalogue restored from elsewhere cannot hand the
+    /// choice to another game with its id.
+    #[serde(rename = "released_game_of_the_year")]
+    pub game_of_the_year: Choices,
+    /// "Meu jogo do ano": the best of all the games finished in each year, whenever they came out.
+    /// It keeps the key of the one choice there used to be, which meant the same.
+    #[serde(rename = "game_of_the_year")]
+    pub my_game_of_the_year: Choices,
 }
 
 /// Where the picture of a profile comes from.
@@ -174,9 +183,23 @@ mod tests {
         assert!(me.bio.is_empty());
         me.bio = "Test bio".into();
         me.game_of_the_year.insert(2026, (9, Utc::now()));
+        me.my_game_of_the_year.insert(2025, (3, Utc::now()));
         let saved = serde_json::to_string(&me).unwrap();
         assert!(!saved.contains("favorites") && !saved.contains("goals"));
         assert_eq!(serde_json::from_str::<Profile>(&saved).unwrap(), me);
+    }
+
+    #[test]
+    fn a_game_of_the_year_chosen_before_becomes_my_game_of_the_year() {
+        let me: Profile = serde_json::from_str(
+            r#"{"name":"Test","game_of_the_year":{"2025":[9,"2025-01-01T00:00:00Z"]}}"#,
+        )
+        .unwrap();
+        assert!(me.game_of_the_year.is_empty());
+        assert_eq!(
+            me.my_game_of_the_year.get(&2025).map(|(id, _)| *id),
+            Some(9)
+        );
     }
 
     fn account(platform: Platform, name: &str, avatar: Option<&str>) -> AccountProfile {
