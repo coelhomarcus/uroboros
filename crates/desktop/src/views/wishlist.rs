@@ -547,7 +547,7 @@ impl WishlistView {
             search,
             list: None,
             sorts: Vec::new(),
-            scroll: VirtualListScrollHandle::new(),
+            scroll: crate::nav::scroll_of(Route::Wishlist(Wishes::All), cx).into(),
             shown: Wishes::All,
         }
     }

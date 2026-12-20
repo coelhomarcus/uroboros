@@ -197,10 +197,18 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
                 format::count(s.undated, "registro", "registros")
             )))
         });
-    v_flex()
-        .id("profile-page")
+    let scroll = crate::nav::scroll_of(crate::nav::Route::Profile, cx);
+    div()
+        .relative()
         .size_full()
-        .overflow_y_scrollbar()
-        .child(centred(body))
+        .child(
+            v_flex()
+                .id("profile-page")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .child(centred(body)),
+        )
+        .vertical_scrollbar(&scroll)
         .into_any_element()
 }

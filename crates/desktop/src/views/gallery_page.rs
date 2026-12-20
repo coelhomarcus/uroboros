@@ -79,18 +79,26 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
             .child(widgets::group_heading(None, month, count))
             .child(v_flex().gap(GAP).children(rows))
     });
-    v_flex()
-        .id("gallery-page")
+    let scroll = crate::nav::scroll_of(crate::nav::Route::Gallery, cx);
+    div()
+        .relative()
         .size_full()
-        .overflow_y_scrollbar()
         .child(
             v_flex()
-                .px(PAGE_PADDING)
-                .pb_8()
-                .gap_6()
-                .child(head)
-                .children(sections),
+                .id("gallery-page")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .child(
+                    v_flex()
+                        .px(PAGE_PADDING)
+                        .pb_8()
+                        .gap_6()
+                        .child(head)
+                        .children(sections),
+                ),
         )
+        .vertical_scrollbar(&scroll)
         .into_any_element()
 }
 

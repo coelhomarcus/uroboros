@@ -266,7 +266,7 @@ impl DiaryView {
             only_on_sale: false,
             period: None,
             sorts: Vec::new(),
-            scroll: VirtualListScrollHandle::new(),
+            scroll: crate::nav::scroll_of(Route::Catalogue, cx).into(),
             shown: None,
             _filter_asked: asked,
         }

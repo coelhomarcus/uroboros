@@ -384,7 +384,15 @@ fn tab_button(tab: Tab, current: Route) -> Stateful<Div> {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(if active { theme::STRONG } else { theme::MUTED }))
         .hover(|this| this.text_color(color(theme::STRONG)))
-        .on_click(move |_, _, cx| AppState::open_tab(tab, cx))
+        .on_click(move |_, window, cx| {
+            // On the first page of the tab already, the click goes back to its top.
+            if AppState::get(cx).route == tab.start() {
+                let scroll = crate::nav::scroll_of(tab.start(), cx);
+                crate::motion::to_top(scroll, window, cx);
+            } else {
+                AppState::open_tab(tab, cx);
+            }
+        })
         .child(tab.label())
 }
 

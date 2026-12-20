@@ -1,9 +1,28 @@
 //! Where the user is: the pages, the tabs at the top of the window that group them, and the way
 //! back through them.
 
+use gpui_kit::{App, Global, ScrollHandle};
 use uroboros_shared::{Game, GameStatus, Platform};
 
 use crate::format;
+
+/// How far down the first page of each tab is, so that a click on the tab that shows it can bring
+/// it back to the top.
+#[derive(Default)]
+struct Scrolls(Vec<(Route, ScrollHandle)>);
+
+impl Global for Scrolls {}
+
+/// The scroll of the page `route`, the same every time it is asked for.
+pub fn scroll_of(route: Route, cx: &mut App) -> ScrollHandle {
+    let scrolls = &mut cx.default_global::<Scrolls>().0;
+    if let Some((_, scroll)) = scrolls.iter().find(|(other, _)| *other == route) {
+        return scroll.clone();
+    }
+    let scroll = ScrollHandle::new();
+    scrolls.push((route, scroll.clone()));
+    scroll
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
