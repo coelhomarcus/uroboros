@@ -86,7 +86,8 @@ crates/
                          `game_box.rs` its box, to turn around, and `box_picker.rs` the editions of it,
                          `settings/` the settings, one file per tab (`catalogue.rs` what games miss
                          and `duplicates.rs` the copies to merge), `activity.rs` what runs now,
-                         `insights/` the profile on three columns.
+                         `insights/` the profile on three columns, laid out as a console's user
+                         page, `gallery_page.rs` the gallery and `gallery.rs` its viewer.
     assets/              `logo.svg` and `logo_24.svg` (pixel art of 16 and 24 pixels) and the
                          `icon.ico` made from them by `examples/render_icon.rs`; `systems/` the icons
                          we drew for the consoles; `platforms/` the logos of the accounts, one colour
@@ -124,6 +125,9 @@ the accounts and the settings.
   once, with the logos of the wishlists it is on, and when it comes out or what it costs. One of the
   catalogue opens its page in this tab (`Route::Wished`); any other, the dialog of its account
   (`views/wish_dialog.rs`).
+- **Galeria** (`Tab::Gallery`): every screenshot the user added, on one page without a sidebar
+  (`views/gallery_page.rs`): the latest first, by month, with a game to narrow them down to. One
+  opens in the viewer, and a click on it there shows it alone over the whole window.
 - **Contas**: the games of each account, ready to add.
 
 A game opens in the tab it was clicked in. Its page has no button back: the arrows of the title bar
