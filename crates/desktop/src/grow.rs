@@ -8,12 +8,15 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::v_flex;
+#[cfg(test)]
+use gpui_kit::size;
 use gpui_kit::{
     App, Div, ElementId, IntoElement, ParentElement as _, Pixels, Size, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    prelude::FluentBuilder as _, px,
 };
-#[cfg(test)]
-use gpui_kit::{px, size};
+
+/// How far outside its border a field paints its focus ring (`FOCUS_RING_WIDTH` of the kit).
+const FOCUS_RING: Pixels = px(3.);
 
 const DURATION: Duration = crate::motion::MEDIUM;
 
@@ -86,9 +89,13 @@ pub fn grow(
     }
     let shown = height.shown(now);
     let still = cx.reduce_motion();
+    // It clips what it holds while it eases. The matching padding and negative margin leave room
+    // for the focus ring of a field, which is painted outside its border, without moving anything.
     v_flex()
         .overflow_hidden()
-        .when_some(shown, |this, height| this.h(height))
+        .p(FOCUS_RING)
+        .m(-FOCUS_RING)
+        .when_some(shown, |this, height| this.h(height + FOCUS_RING * 2.))
         .on_children_prepainted(move |bounds, window, cx| {
             let Some(content) = bounds.first() else {
                 return;
