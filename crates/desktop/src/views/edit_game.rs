@@ -73,8 +73,9 @@ impl EditGame {
         open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
             let dialog = dialog
                 .title(GameForm::title(&form, cx))
+                // Its tabs differ in height: held by its top, it grows and shrinks below them
+                // instead of moving them up and down to stay centred.
                 .w(theme::DIALOG_MD)
-                .centered()
                 .child(view.clone());
             match view.read(cx).tab {
                 Tab::Details => {

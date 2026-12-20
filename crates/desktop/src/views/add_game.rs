@@ -100,8 +100,9 @@ impl AddGame {
                     Some(form) => GameForm::title(form, cx),
                     None => dialog_title(purpose.action(), None),
                 })
+                // The search gives way to the form, of another height: held by its top, the
+                // dialog does not move under the pointer.
                 .w(theme::DIALOG_MD)
-                .centered()
                 .footer(Self::footer(&view, cx))
                 .on_ok(move |_, window, cx| {
                     // During the search, the field itself answers to Enter.
