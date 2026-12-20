@@ -104,8 +104,6 @@ const MARGIN: Pixels = px(32.);
 const MAX_WIDTH: Pixels = px(1600.);
 /// Of every card of the year, so that the rows line up whatever each one holds.
 const CARD: Pixels = px(204.);
-/// Of the games in play and of the queue beside them.
-const NOW: Pixels = px(220.);
 
 #[derive(Clone, Copy)]
 struct Grid {
@@ -136,7 +134,13 @@ fn row(cards: impl IntoIterator<Item = impl IntoElement>) -> Div {
 
 /// A card of the profile: tighter than a panel elsewhere, since three sit side by side.
 fn card(width: Pixels, height: Pixels) -> Div {
-    panel().flex_none().w(width).h(height).p_4().gap_3()
+    panel()
+        .flex_none()
+        .w(width)
+        .h(height)
+        .p_4()
+        .gap_3()
+        .rounded(showcase::ROUND)
 }
 
 /// What sets a part of the page apart from the one above it: its title over a rule.
@@ -171,7 +175,8 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
     centred(
         page(grid)
             .child(showcase::header(&me, None, cx))
-            .child(row([block(grid.span(1), NOW), block(grid.span(2), NOW)]))
+            .child(block(grid.span(3), showcase::NOW_PLAYING))
+            .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(block(grid.span(3), screenshots::SECTION_HEIGHT))
             .child(divider("Meu ano"))
             .child(cards(&[1, 1, 1]))
@@ -228,13 +233,14 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
     let before = before.read(cx).clone();
     let grid = Grid::new(w);
     let one = grid.span(1);
-    let two = grid.span(2);
     let body = page(grid)
         .child(showcase::header(&me, Some(&s), cx))
-        .child(row([
-            showcase::playing(&s, one, cx),
-            super::up_next::section(cx).w(two).h(NOW),
-        ]))
+        .child(showcase::now_playing(&s, grid.span(3), cx))
+        .child(
+            super::up_next::section(cx)
+                .w(grid.span(3))
+                .rounded(showcase::ROUND),
+        )
         .child(screenshots::section(cx))
         .child(divider("Meu ano").child(year_selector(selected, year, today)))
         .child(row([
