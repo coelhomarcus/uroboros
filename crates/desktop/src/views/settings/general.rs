@@ -2,7 +2,8 @@
 //! are missing is in the catalogue tab.
 
 use crate::widgets::Button;
-use gpui_kit::component::{link::Link, switch::Switch};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::{prelude::*, *};
 use uroboros_backend::sync::BoxPhase;
 
@@ -74,9 +75,11 @@ pub(super) fn updates(cx: &App) -> Div {
         return section("Atualizações").child(setting_row(
             "Uroboros",
             description,
-            Link::new("releases")
-                .href(update::RELEASES)
-                .child("Ver versões"),
+            Button::new("releases")
+                .glassy()
+                .icon(IconName::ExternalLink)
+                .label("Ver versões")
+                .on_click(|_, _, cx| cx.open_url(update::RELEASES)),
         ));
     }
     let status = match &phase {
