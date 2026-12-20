@@ -32,6 +32,8 @@ const MAX_WIDTH: Pixels = px(420.);
 const PADDING: Pixels = px(4.);
 
 type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Draws what stands in place of the icon of a line.
+type Picture = Rc<dyn Fn(&mut App) -> AnyElement>;
 type Build = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 /// Where an element keeps its bounds as it is drawn.
 pub type Measured = Rc<Cell<Bounds<Pixels>>>;
@@ -137,6 +139,8 @@ impl FluentBuilder for Menu {}
 pub struct MenuItem {
     label: SharedString,
     icon: Box<Icon>,
+    /// Drawn in place of the icon, such as the icon of a game.
+    picture: Option<Picture>,
     checked: bool,
     action: Option<Action>,
 }
@@ -146,9 +150,16 @@ impl MenuItem {
         Self {
             label: label.into(),
             icon: Box::new(icon.into()),
+            picture: None,
             checked: false,
             action: None,
         }
+    }
+
+    /// Shows a picture of 16 points where the icon would be.
+    pub fn picture(mut self, picture: impl Fn(&mut App) -> AnyElement + 'static) -> Self {
+        self.picture = Some(Rc::new(picture));
+        self
     }
 
     /// The option in use, among others of its kind.
@@ -670,9 +681,14 @@ impl MenuView {
     fn line(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let entry = &self.menu.entries[index];
         let is_lit = self.hovered == Some(index);
-        let (label, icon, checked) = match entry {
-            Entry::Item(item) => (&item.label, item.icon.as_ref().clone(), item.checked),
-            Entry::Submenu { icon, label, .. } => (label, Icon::new(*icon), false),
+        let (label, icon, picture, checked) = match entry {
+            Entry::Item(item) => (
+                &item.label,
+                item.icon.as_ref().clone(),
+                item.picture.clone(),
+                item.checked,
+            ),
+            Entry::Submenu { icon, label, .. } => (label, Icon::new(*icon), None, false),
             Entry::Separator => {
                 return div()
                     .flex_none()
@@ -767,7 +783,14 @@ impl MenuView {
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
-            .child(icon.size(px(16.)).flex_none().text_color(color(tint)))
+            .child(match picture {
+                Some(picture) => picture(cx),
+                None => icon
+                    .size(px(16.))
+                    .flex_none()
+                    .text_color(color(tint))
+                    .into_any_element(),
+            })
             .child(div().flex_1().min_w_0().truncate().child(label.clone()))
             .when(checked, |row| {
                 row.child(

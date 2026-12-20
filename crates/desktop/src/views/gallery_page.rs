@@ -154,10 +154,12 @@ fn head(count: usize, game: Option<i64>, filter: Entity<Option<i64>>, cx: &mut A
                 .on_click(pick(None));
             let menu = Menu::new().min_w(px(240.)).item(every).separator();
             named.iter().fold(menu, |menu, (id, title)| {
+                let game_id = *id;
                 menu.item(
                     MenuItem::new(title.clone(), IconName::Gamepad2)
-                        .checked(game == Some(*id))
-                        .on_click(pick(Some(*id))),
+                        .picture(move |cx| widgets::game_icon(game_id, px(16.), cx))
+                        .checked(game == Some(game_id))
+                        .on_click(pick(Some(game_id))),
                 )
             })
         },
