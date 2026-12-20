@@ -33,7 +33,7 @@ pub fn gear(items: impl Fn(Menu, &App) -> Menu + 'static) -> impl IntoElement {
         move |is_open| {
             icon_only(Button::new("manage"), IconName::Settings, GEAR)
                 .glassy_open(is_open)
-                .tooltip("Gerenciar")
+                .when(!is_open, |button| button.tooltip("Gerenciar"))
         },
         move |_, cx| items(Menu::new().min_w(px(240.)), cx),
     )

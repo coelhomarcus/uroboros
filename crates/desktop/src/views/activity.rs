@@ -101,7 +101,7 @@ pub fn button(cx: &App) -> Option<impl IntoElement + use<>> {
             |is_open| {
                 bar_activity_button()
                     .glassy_open(is_open)
-                    .tooltip("Em andamento")
+                    .when(!is_open, |button| button.tooltip("Em andamento"))
             },
             |_, cx| {
                 let lines = running(cx);

@@ -143,7 +143,7 @@ fn account_row(index: usize, account: &PlatformGame, title: &str) -> impl IntoEl
                 .glassy_open(is_open)
                 .compact()
                 .icon(IconName::Ellipsis)
-                .tooltip("Mais")
+                .when(!is_open, |button| button.tooltip("Mais"))
         },
         move |_, _| {
             let item = item.clone();
@@ -242,7 +242,7 @@ fn playthrough(
                 .glassy_open(is_open)
                 .compact()
                 .icon(IconName::Ellipsis)
-                .tooltip("Mais")
+                .when(!is_open, |button| button.tooltip("Mais"))
         },
         move |_, _| {
             let title = title.clone();

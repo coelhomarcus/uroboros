@@ -372,7 +372,7 @@ impl WishDialog {
                 |is_open| {
                     Button::new("more")
                         .icon(IconName::Ellipsis)
-                        .tooltip("Mais opções")
+                        .when(!is_open, |button| button.tooltip("Mais opções"))
                         .glassy_open(is_open)
                 },
                 move |_, _| more(Menu::new().min_w(px(240.))),
