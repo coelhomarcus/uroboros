@@ -243,7 +243,7 @@ pub fn sync_account(
                 if let Some(error) = &report.wishlist_error {
                     let message = match platform {
                         Platform::Steam => "A lista de desejos da Steam não foi atualizada. Confira se o perfil e os detalhes dos jogos estão públicos.".into(),
-                        _ => format!("A wishlist não foi atualizada. {error}"),
+                        _ => format!("A lista de desejos não foi atualizada. {error}"),
                     };
                     toast::warning(message, window, cx);
                 }

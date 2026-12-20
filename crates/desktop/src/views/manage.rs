@@ -78,7 +78,7 @@ pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
             }),
         )
         .item(
-            item("Adicionar screenshots…", IconName::ImagePlus)
+            item("Adicionar capturas…", IconName::ImagePlus)
                 .on_click(move |window, cx| game_page::album::choose(id, window, cx)),
         )
         .when_some(

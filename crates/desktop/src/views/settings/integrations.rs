@@ -346,7 +346,7 @@ pub(super) const INTEGRATIONS: [Integration; 9] = [
         logo: Some(Logo::Playstation),
         group: Group::Accounts,
         is_recommended: false,
-        purpose: "Seus jogos, horas, troféus, wishlist e amigos.",
+        purpose: "Seus jogos, horas, troféus, lista de desejos e amigos.",
         setup: "Entre em playstation.com, abra a página do npsso e copie o valor dele.",
         link: Some(("Página do npsso", NPSSO_PAGE)),
         fields: &[
@@ -361,7 +361,7 @@ pub(super) const INTEGRATIONS: [Integration; 9] = [
         logo: Some(Logo::Vndb),
         group: Group::Accounts,
         is_recommended: false,
-        purpose: "Sua lista de visual novels, progresso e wishlist. A busca funciona sem configurar.",
+        purpose: "Sua lista de visual novels, progresso e lista de desejos. A busca funciona sem configurar.",
         setup: "Seu nome de usuário ou id. Uma lista privada pede também um token, criado no seu \
                 perfil, em Applications.",
         link: Some(("Abrir o VNDB", "https://vndb.org")),

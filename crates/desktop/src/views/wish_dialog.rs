@@ -330,10 +330,9 @@ impl WishDialog {
             _ if !wished => account_details(game).join(" · "),
             Platform::Steam => "Sem preço na Steam agora".to_owned(),
             // Not for sale, but perhaps in a catalogue of PlayStation Plus.
-            Platform::Playstation => {
-                (lowest.clone()).unwrap_or_else(|| "Na sua wishlist da PlayStation".to_owned())
-            }
-            Platform::Vndb => "Na sua wishlist do VNDB".to_owned(),
+            Platform::Playstation => (lowest.clone())
+                .unwrap_or_else(|| "Na sua lista de desejos da PlayStation".to_owned()),
+            Platform::Vndb => "Na sua lista de desejos do VNDB".to_owned(),
         };
         let standing = h_flex()
             .flex_1()
@@ -431,7 +430,7 @@ fn account_actions(game: &PlatformGame, same_title: bool) -> (Vec<AnyElement>, O
         let link = link(game);
         Button::new("link")
             .icon(IconName::Link)
-            .label("Vincular ao Backlog")
+            .label("Vincular à Biblioteca")
             .on_click(move |_, window, cx| link(window, cx))
     } else {
         into_diary(game)
@@ -458,7 +457,7 @@ fn account_actions(game: &PlatformGame, same_title: bool) -> (Vec<AnyElement>, O
                 _ => ("Adicionar sem situação", None),
             };
             menu.item(MenuItem::new(label, IconName::Plus).on_click(join(&game, status)))
-                .item(MenuItem::new("Já está no Backlog…", IconName::Link).on_click(link(&game)))
+                .item(MenuItem::new("Já está na Biblioteca…", IconName::Link).on_click(link(&game)))
                 .separator()
         };
         let hide = game.clone();

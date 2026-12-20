@@ -1,5 +1,5 @@
-//! "Wishlist": everything the user wants to have one day, whichever wishlist it is on. One page,
-//! as a wall of covers, where what is on sale and what is not out yet are tabs.
+//! "Lista de desejos": everything the user wants to have one day, whichever wishlist it is on. One
+//! page, as a wall of covers, where what is on sale and what is not out yet are tabs.
 
 use crate::widgets::Button;
 use std::{
@@ -537,7 +537,7 @@ struct Contents {
 
 impl WishlistView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = text_input("", "Buscar na Wishlist", window, cx);
+        let search = text_input("", "Buscar na Lista de desejos", window, cx);
         Self {
             _search_changed: cx.subscribe(&search, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -654,12 +654,12 @@ impl WishlistView {
         total: Option<&(Total, usize)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let details =
-            next_out.unwrap_or_else(|| "As wishlists das suas contas em um lugar só".to_owned());
+        let details = next_out
+            .unwrap_or_else(|| "As listas de desejos das suas contas em um lugar só".to_owned());
         let summary = h_flex()
             .h(page_head::SUMMARY)
             .gap_6()
-            .child(page_head::names("Wishlist", details))
+            .child(page_head::names("Lista de desejos", details))
             .children(total.map(|(total, wishes)| total_block(total, *wishes)));
         let tabs = tab_bar(
             counts.iter().position(|(v, _)| *v == shown),

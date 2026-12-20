@@ -221,9 +221,9 @@ impl Shell {
             let wishes = route.tab() == Some(Tab::Wishes);
             bar_button("add-game", bar_icons::ADD)
                 .tooltip(if wishes {
-                    "Adicionar à Wishlist"
+                    "Adicionar à Lista de desejos"
                 } else {
-                    "Adicionar ao Backlog"
+                    "Adicionar à Biblioteca"
                 })
                 .on_click(move |_, window, cx| add_game(wishes, window, cx))
         });

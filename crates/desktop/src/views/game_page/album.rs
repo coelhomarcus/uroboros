@@ -1,4 +1,4 @@
-//! "Screenshots": the user's own screenshots and images of a game, above the images of the stores. They
+//! "Capturas": the user's own screenshots and images of a game, above the images of the stores. They
 //! come from a file picker or are dropped on the page from the file manager, and open in the same
 //! viewer as the screenshots. The files are kept by [`crate::album`].
 
@@ -86,7 +86,7 @@ pub(super) fn my_images(game: i64, text_width: Pixels, cx: &mut App) -> Option<D
                                 IconName::Trash,
                                 24.,
                             )
-                            .tooltip("Remover screenshot")
+                            .tooltip("Remover captura")
                             .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 remove(id, window, cx);
@@ -115,7 +115,7 @@ pub(super) fn my_images(game: i64, text_width: Pixels, cx: &mut App) -> Option<D
     Some(
         v_flex()
             .gap_3()
-            .child(section_row(section_title("Screenshots"), Some(actions)))
+            .child(section_row(section_title("Capturas"), Some(actions)))
             .child(
                 div()
                     .grid()
@@ -178,8 +178,8 @@ pub fn add(game: i64, paths: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
                 return;
             };
             let message = match added.len() {
-                1 => "Screenshot adicionada".to_owned(),
-                count => format!("{count} screenshots adicionadas"),
+                1 => "Captura adicionada".to_owned(),
+                count => format!("{count} capturas adicionadas"),
             };
             toast::success(message, window, cx);
             if !refused.is_empty() {
@@ -198,12 +198,12 @@ pub fn add(game: i64, paths: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
 /// Asks first. The file stays on disk while a copy of the catalogue still names it.
 fn remove(id: i64, window: &mut Window, cx: &mut App) {
     confirm_removal(
-        "Remover screenshot?",
+        "Remover captura?",
         "Ela sai da galeria do jogo. As cópias automáticas do catálogo ainda a guardam por alguns dias.",
         window,
         cx,
         move |window, cx| {
-            crate::state::change(window, cx, "Screenshot removida", move |api| async move {
+            crate::state::change(window, cx, "Captura removida", move |api| async move {
                 api.delete_gallery_image(id)
                     .await
                     .map(|()| Edit::GalleryImageRemoved(id))

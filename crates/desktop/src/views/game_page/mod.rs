@@ -270,7 +270,7 @@ fn rows(game: &Game, cx: &App) -> Vec<(&'static str, AnyElement)> {
                 .id(("genre", index))
                 .cursor_pointer()
                 .hover(|this| this.text_color(color(theme::STRONG)))
-                .hint("Ver no Backlog")
+                .hint("Ver na Biblioteca")
                 .on_click(move |_, _, cx| show_genre(shown.clone(), cx))
         })
         .collect();
@@ -283,7 +283,7 @@ fn rows(game: &Game, cx: &App) -> Vec<(&'static str, AnyElement)> {
                 .id(("collection", id as u64))
                 .cursor_pointer()
                 .hover(|this| this.text_color(color(theme::STRONG)))
-                .hint("Ver a coleção no Backlog")
+                .hint("Ver a coleção na Biblioteca")
                 .on_click(move |_, _, cx| show_collection(id, cx))
         })
         .collect();

@@ -76,7 +76,7 @@ impl AddGame {
                         .asking("Que jogo você quer ter?")
                         .when_known("Já está no catálogo", open_known),
                     Purpose::Diary | Purpose::Edit => panel
-                        .asking("Que jogo entra no Backlog?")
+                        .asking("Que jogo entra na Biblioteca?")
                         .when_known("Já está no catálogo", open_known),
                 }
             });

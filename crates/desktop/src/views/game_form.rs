@@ -70,27 +70,27 @@ impl Purpose {
     pub fn action(self) -> &'static str {
         match self {
             Self::Edit => "Editar jogo",
-            Self::Diary => "Adicionar ao Backlog",
+            Self::Diary => "Adicionar à Biblioteca",
             Self::Finished => "Registrar jogo zerado",
-            Self::Wish => "Adicionar à Wishlist",
+            Self::Wish => "Adicionar à Lista de desejos",
         }
     }
 
     fn save_label(self) -> &'static str {
         match self {
             Self::Edit => "Salvar",
-            Self::Diary => "Adicionar ao Backlog",
+            Self::Diary => "Adicionar à Biblioteca",
             Self::Finished => "Registrar zerado",
-            Self::Wish => "Adicionar à Wishlist",
+            Self::Wish => "Adicionar à Lista de desejos",
         }
     }
 
     fn saved(self, title: &str) -> String {
         match self {
             Self::Edit => format!("{title} salvo"),
-            Self::Diary => format!("{title} entrou no Backlog"),
+            Self::Diary => format!("{title} entrou na Biblioteca"),
             Self::Finished => format!("{title} entrou nos zerados"),
-            Self::Wish => format!("{title} entrou na Wishlist"),
+            Self::Wish => format!("{title} entrou na Lista de desejos"),
         }
     }
 

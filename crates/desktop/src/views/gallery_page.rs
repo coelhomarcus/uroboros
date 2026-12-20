@@ -50,7 +50,7 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
             .child(div().px(PAGE_PADDING).child(head))
             .child(empty_state(
                 IconName::Camera,
-                "Nenhuma screenshot ainda",
+                "Nenhuma captura ainda",
                 "Elas entram pela engrenagem da página de um jogo, ou arrastando imagens até ela.",
             ))
             .into_any_element();
@@ -114,10 +114,10 @@ fn head(count: usize, game: Option<i64>, filter: Entity<Option<i64>>, cx: &mut A
         .and_then(|id| state.game(id))
         .map_or_else(|| "Todos os jogos".to_owned(), |g| g.data.title.clone());
     let details = match game {
-        Some(_) => format::count(count, "screenshot", "screenshots"),
+        Some(_) => format::count(count, "captura", "capturas"),
         None => format!(
             "{} de {}",
-            format::count(count, "screenshot", "screenshots"),
+            format::count(count, "captura", "capturas"),
             format::count(named.len(), "jogo", "jogos")
         ),
     };

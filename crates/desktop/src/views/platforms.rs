@@ -573,8 +573,11 @@ pub fn account_details(game: &PlatformGame) -> Vec<String> {
             AccountList::Paused => "Pausado".to_owned(),
             AccountList::Dropped => "Largado".to_owned(),
             AccountList::Wishlist => match game.added_at {
-                Some(date) => format!("Na wishlist desde {}", format::date(date.date_naive())),
-                None => "Na wishlist".to_owned(),
+                Some(date) => format!(
+                    "Na lista de desejos desde {}",
+                    format::date(date.date_naive())
+                ),
+                None => "Na lista de desejos".to_owned(),
             },
         });
     } else {

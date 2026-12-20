@@ -49,8 +49,8 @@ impl Source {
     fn title(&self) -> &'static str {
         match self {
             Self::Store(_) => "Imagens da Loja",
-            Self::Album(_) => "Screenshots",
-            Self::Everything => "Todas as screenshots",
+            Self::Album(_) => "Capturas",
+            Self::Everything => "Todas as capturas",
         }
     }
 
@@ -523,7 +523,7 @@ impl Gallery {
         let subject = match &self.source {
             Source::Album(_) | Source::Everything => {
                 let shots = album_shots(self.source.album().flatten(), cx);
-                return (shots, 0, Some(("Sem screenshots.", None)));
+                return (shots, 0, Some(("Sem capturas.", None)));
             }
             Source::Store(subject) => subject,
         };

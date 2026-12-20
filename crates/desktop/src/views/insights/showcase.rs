@@ -268,7 +268,7 @@ pub(super) fn now_playing(stats: &Stats, cx: &mut App) -> Div {
             el.child(
                 Button::new("all-playing")
                     .glassy()
-                    .label("Ver no Backlog")
+                    .label("Ver na Biblioteca")
                     .on_click(|_, _, cx| crate::views::diary::show_playing(cx)),
             )
         });

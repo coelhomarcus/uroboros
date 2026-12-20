@@ -139,8 +139,8 @@ impl Tab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Profile => "Perfil",
-            Self::Wishes => "Wishlist",
-            Self::Diary => "Backlog",
+            Self::Wishes => "Lista de desejos",
+            Self::Diary => "Biblioteca",
             Self::Gallery => "Galeria",
             Self::Accounts => "Contas",
         }

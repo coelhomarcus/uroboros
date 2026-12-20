@@ -44,7 +44,7 @@ pub fn section(cx: &mut App) -> Div {
                     .size(px(30.))
                     .text_color(color(theme::ACCENT)),
             )
-            .child(widgets::block_title("Nenhuma screenshot ainda"))
+            .child(widgets::block_title("Nenhuma captura ainda"))
             .child(
                 div()
                     .text_step(theme::CAPTION)
@@ -75,7 +75,7 @@ pub fn section(cx: &mut App) -> Div {
                         .size(px(17.))
                         .text_color(color(theme::ACCENT)),
                 )
-                .child(section_title("Screenshots"))
+                .child(section_title("Capturas"))
                 .child(
                     div()
                         .text_step(theme::CAPTION)

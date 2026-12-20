@@ -243,7 +243,7 @@ pub(super) fn show_playing(cx: &mut App) {
 
 impl DiaryView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = text_input("", "Buscar no Backlog", window, cx);
+        let search = text_input("", "Buscar na Biblioteca", window, cx);
         let asked = cx.subscribe_in(
             &AppState::global(cx),
             window,
@@ -706,7 +706,7 @@ impl DiaryView {
             ),
             None => empty_state(
                 IconName::LibraryBig,
-                "Seu Backlog está vazio",
+                "Sua Biblioteca está vazia",
                 "O primeiro jogo entra pelo + da barra do topo.",
             ),
         }

@@ -80,7 +80,7 @@ pub fn account_list(platform: Platform, list: AccountList) -> &'static str {
         AccountList::Finished => "Terminados",
         AccountList::Paused => "Pausados",
         AccountList::Dropped => "Largados",
-        AccountList::Wishlist => "Wishlist",
+        AccountList::Wishlist => "Lista de desejos",
     }
 }
 
