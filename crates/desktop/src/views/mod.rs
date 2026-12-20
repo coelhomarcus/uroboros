@@ -10,6 +10,7 @@ pub mod finish_picker;
 pub mod finished_form;
 pub mod friends;
 pub mod gallery;
+pub mod gallery_page;
 pub mod game_box;
 pub mod game_form;
 pub mod game_page;

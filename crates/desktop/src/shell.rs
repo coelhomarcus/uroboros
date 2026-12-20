@@ -338,6 +338,7 @@ impl Shell {
             }
             Phase::Ready => match route {
                 Route::Profile => crate::views::insights::render(window, cx),
+                Route::Gallery => crate::views::gallery_page::render(window, cx),
                 Route::Catalogue | Route::Shelf(_) => self.diary.clone().into_any_element(),
                 Route::Wishlist(_) => self.wishlist.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),

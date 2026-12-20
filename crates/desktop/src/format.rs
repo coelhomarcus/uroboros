@@ -112,6 +112,25 @@ pub fn plus_tier(tier: uroboros_shared::PlusTier) -> &'static str {
     }
 }
 
+/// "Dezembro de 2026", for a title over what came in a month.
+pub fn month_and_year(date: NaiveDate) -> String {
+    const MONTHS: [&str; 12] = [
+        "Janeiro",
+        "Fevereiro",
+        "Março",
+        "Abril",
+        "Maio",
+        "Junho",
+        "Julho",
+        "Agosto",
+        "Setembro",
+        "Outubro",
+        "Novembro",
+        "Dezembro",
+    ];
+    format!("{} de {}", MONTHS[date.month0() as usize], date.year())
+}
+
 pub fn date(date: NaiveDate) -> String {
     date.format("%d/%m/%Y").to_string()
 }

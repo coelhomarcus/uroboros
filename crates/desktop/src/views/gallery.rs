@@ -140,6 +140,8 @@ pub struct Gallery {
     direction: f32,
     /// Fills the window, instead of a part of a dialog.
     is_viewer: bool,
+    /// The picture alone over the whole window, which a click on it in the viewer opens.
+    is_whole: bool,
     /// Set by the owner. The viewer decides its own.
     width: Pixels,
     strip: ScrollHandle,
@@ -156,6 +158,7 @@ impl Gallery {
             selected,
             direction: 1.,
             is_viewer,
+            is_whole: false,
             width: px(640.),
             strip,
             focus_handle: cx.focus_handle(),
@@ -264,6 +267,7 @@ impl Gallery {
         let selected = self.selected;
         let label = format!("{} / {count}", self.selected + 1);
         let view = cx.entity();
+        let whole_view = view.clone();
         div()
             .id("stage")
             .relative()
@@ -335,11 +339,20 @@ impl Gallery {
                     .children(previous.map(|frame| picture(frame.0, 1. - t, -shift * t)))
                     .children(current.map(|frame| picture(frame.0, t, shift * (1. - t))))
             }))
+            .cursor_pointer()
             .when(!self.is_viewer, |this| {
-                this.cursor_pointer().on_click(move |_, window, cx| {
+                this.on_click(move |_, window, cx| {
                     let gallery = view.read(cx);
                     let (source, index) = (gallery.source.clone(), gallery.selected);
                     open_viewer(source, index, window, cx);
+                })
+            })
+            .when(self.is_viewer, |this| {
+                this.hint("Ver a imagem inteira").on_click(move |_, _, cx| {
+                    whole_view.update(cx, |gallery, cx| {
+                        gallery.is_whole = true;
+                        cx.notify();
+                    })
                 })
             })
             .when(count > 1, |this| {
@@ -359,6 +372,61 @@ impl Gallery {
                     .bg(color(theme::BACKGROUND).opacity(0.7))
                     .child(crate::motion::counter(label)),
             )
+    }
+
+    /// The picture as large as the window, over a dark veil, with the arrows to go on. A click or
+    /// Esc puts it back in the viewer.
+    fn whole(
+        &self,
+        shots: &[Screenshot],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let viewport = window.viewport_size();
+        let picture = images::picture_transient(&shots[self.selected].url, ImageSize::Hero, cx);
+        let image = match picture {
+            Picture::Ready(image) => Some(image),
+            _ => Cache::Screenshots.load(&shots[self.selected].thumb_url, ImageSize::Cover, cx),
+        };
+        let count = shots.len();
+        deferred(
+            anchored().position(Point::default()).child(
+                div()
+                    .id("whole-picture")
+                    .relative()
+                    .occlude()
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .p_6()
+                    .bg(color(theme::BACKGROUND).opacity(0.96))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.is_whole = false;
+                        cx.notify();
+                    }))
+                    .children(
+                        image.map(|image| img(image).size_full().object_fit(ObjectFit::Contain)),
+                    )
+                    .when(count > 1, |this| {
+                        this.child(self.arrow(false, cx))
+                            .child(self.arrow(true, cx))
+                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .right_6()
+                            .bottom_6()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_full()
+                            .text_step(theme::LABEL)
+                            .text_color(color(theme::STRONG))
+                            .bg(color(theme::BACKGROUND).opacity(0.7))
+                            .child(format!("{} / {count} · Esc para voltar", self.selected + 1)),
+                    ),
+            ),
+        )
+        .with_priority(10)
     }
 
     fn strip(
@@ -496,6 +564,10 @@ impl Render for Gallery {
                 match event.keystroke.key.as_str() {
                     "left" => this.advance(false, cx),
                     "right" => this.advance(true, cx),
+                    "escape" if this.is_whole => {
+                        this.is_whole = false;
+                        cx.notify();
+                    }
                     _ => return,
                 }
                 cx.stop_propagation();
@@ -541,7 +613,9 @@ impl Render for Gallery {
         }
         // The setting that hides explicit ones may have changed meanwhile.
         self.selected = self.selected.min(shots.len() - 1);
+        let whole = (self.is_viewer && self.is_whole).then(|| self.whole(&shots, window, cx));
         frame
+            .children(whole)
             .child(self.stage(&shots, width, cx))
             .when(shots.len() > 1, |this| {
                 this.child(self.strip(&shots, width, cx))

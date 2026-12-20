@@ -87,9 +87,9 @@ pub fn section(cx: &mut App) -> Div {
                     this.child(
                         Button::new("every-screenshot")
                             .glassy()
-                            .label("Ver todas")
-                            .on_click(|_, window, cx| {
-                                gallery::open_viewer(Source::Everything, 0, window, cx);
+                            .label("Abrir a galeria")
+                            .on_click(|_, _, cx| {
+                                AppState::navigate(crate::nav::Route::Gallery, cx)
                             }),
                     )
                 }),

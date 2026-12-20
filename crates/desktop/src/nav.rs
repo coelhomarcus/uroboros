@@ -16,6 +16,8 @@ pub enum Route {
     /// The whole catalogue, but for what is only wished for.
     Catalogue,
     Profile,
+    /// Every screenshot the user added, of every game.
+    Gallery,
     /// The same page on one of its tabs.
     Shelf(Shelf),
     Game(i64),
@@ -109,6 +111,7 @@ impl Shelf {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Profile,
+    Gallery,
     Wishes,
     Diary,
     Accounts,
@@ -116,11 +119,17 @@ pub enum Tab {
 
 impl Tab {
     #[cfg(test)]
-    pub const ALL: [Self; 4] = [Self::Profile, Self::Diary, Self::Wishes, Self::Accounts];
+    pub const ALL: [Self; 5] = [
+        Self::Profile,
+        Self::Diary,
+        Self::Wishes,
+        Self::Gallery,
+        Self::Accounts,
+    ];
 
     /// Those named at the top. The accounts are looked at now and then, so they open from an icon
     /// beside the gear instead.
-    pub const NAMED: [Self; 3] = [Self::Profile, Self::Diary, Self::Wishes];
+    pub const NAMED: [Self; 4] = [Self::Profile, Self::Diary, Self::Wishes, Self::Gallery];
 
     /// The wishes and the diary are walls of covers, and have the whole window.
     pub fn has_sidebar(self) -> bool {
@@ -132,6 +141,7 @@ impl Tab {
             Self::Profile => "Perfil",
             Self::Wishes => "Wishlist",
             Self::Diary => "Backlog",
+            Self::Gallery => "Galeria",
             Self::Accounts => "Contas",
         }
     }
@@ -140,6 +150,7 @@ impl Tab {
     pub fn start(self) -> Route {
         match self {
             Self::Profile => Route::Profile,
+            Self::Gallery => Route::Gallery,
             Self::Wishes => Route::Wishlist(Wishes::All),
             Self::Diary => Route::Catalogue,
             Self::Accounts => Route::Platform(Platform::Steam),
@@ -152,6 +163,7 @@ impl Route {
         Some(match self {
             Self::Wishlist(_) | Self::Wished(_) => Tab::Wishes,
             Self::Profile => Tab::Profile,
+            Self::Gallery => Tab::Gallery,
             Self::Catalogue | Self::Shelf(_) | Self::Game(_) => Tab::Diary,
             Self::Platform(_) => Tab::Accounts,
             Self::Settings => return None,
@@ -292,7 +304,11 @@ mod tests {
 
     #[test]
     fn profile_keeps_its_own_place_beside_the_diary() {
-        assert_eq!(Tab::NAMED, [Tab::Profile, Tab::Diary, Tab::Wishes]);
+        assert_eq!(
+            Tab::NAMED,
+            [Tab::Profile, Tab::Diary, Tab::Wishes, Tab::Gallery]
+        );
+        assert!(!Tab::Gallery.has_sidebar());
         let mut history = History::default();
         let shelf = Route::Shelf(super::Shelf::Playing);
         history.leave(shelf);
