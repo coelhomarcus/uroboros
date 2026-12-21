@@ -8,7 +8,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
-    AddPlatformGame, FinishedEntry, FinishedInput, LinkPlatformGame, Platform, PlatformGame,
+    AddPlatformGame, Completion, FinishedEntry, FinishedInput, LinkPlatformGame, Platform,
+    PlatformGame,
 };
 
 use crate::{
@@ -19,7 +20,7 @@ use crate::{
     views::{
         date_field::DateField,
         game_form::{COVER_WIDTH, date_input},
-        playthrough_fields::{RatingPicker, playthrough_dates},
+        playthrough_fields::{CompletionPicker, RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_select, version_fields},
     },
     widgets::{
@@ -35,7 +36,12 @@ enum Subject {
 }
 
 /// Everything the user can change in the form.
-type Fields = ([SharedString; 3], [Option<String>; 2], Option<u8>);
+type Fields = (
+    [SharedString; 3],
+    [Option<String>; 2],
+    Option<u8>,
+    Option<Completion>,
+);
 
 pub struct FinishedForm {
     game: Subject,
@@ -48,6 +54,7 @@ pub struct FinishedForm {
     played_on: Entity<SystemSelect>,
     notes: Entity<TextareaState>,
     rating: Entity<RatingPicker>,
+    completion: Entity<CompletionPicker>,
     saving: bool,
     /// The fields as the form opened, to tell whether anything was changed.
     opened: Option<Fields>,
@@ -156,6 +163,7 @@ impl FinishedForm {
                     .default_value(input.notes)
             }),
             rating: cx.new(|_| RatingPicker::new(input.rating)),
+            completion: cx.new(|_| CompletionPicker::new(input.completion)),
             saving: false,
             opened: None,
         };
@@ -172,6 +180,7 @@ impl FinishedForm {
             ],
             [&self.system, &self.played_on].map(|system| chosen_system(system, cx)),
             self.rating.read(cx).rating,
+            self.completion.read(cx).completion,
         )
     }
 
@@ -208,6 +217,7 @@ impl FinishedForm {
             played_on: chosen_system(&self.played_on, cx),
             notes: self.notes.read(cx).value().trim().to_owned(),
             rating: self.rating.read(cx).rating,
+            completion: self.completion.read(cx).completion,
         };
 
         let to_add = match &self.game {
@@ -338,6 +348,7 @@ impl Render for FinishedForm {
             .min_w_0()
             .gap_5()
             .child(self.rating.clone())
+            .child(self.completion.clone())
             .child(playthrough_dates(&self.started_on, &self.finished_on))
             .child(version_fields(&self.system, &self.played_on))
             .child(field("Avaliação", Textarea::new(&self.notes)));

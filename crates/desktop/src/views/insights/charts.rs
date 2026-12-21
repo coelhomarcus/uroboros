@@ -5,11 +5,13 @@ use crate::{
     hint::Hint as _,
     motion, systems,
     theme::{self, TypeScale as _, color},
+    views::playthrough_fields::completion_label,
     widgets::{self, section_title},
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::Completion;
 
 const MONTHS: [&str; 12] = [
     "Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez",
@@ -230,6 +232,60 @@ pub(super) fn ranking(
                     color(theme::ACCENT).opacity(0.65),
                 ))
         }))
+}
+
+/// How far the playthroughs of the year went. Those that do not say are counted apart, so that a
+/// year recorded before it could be said does not read as a year of stories alone.
+pub(super) fn completion(s: &Stats, width: Pixels) -> Div {
+    let total: usize = s.finished.iter().sum();
+    let said: usize = s.completion.iter().sum();
+    let most = s
+        .completion
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or_default()
+        .max(1);
+    let tint = color(theme::GOLD);
+    let rows = Completion::ALL
+        .into_iter()
+        .zip(s.completion)
+        .map(|(level, n)| {
+            let label = completion_label(level);
+            v_flex()
+                .id(("completion", level as usize))
+                .gap_1()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().truncate().child(label))
+                        .child(detail(n.to_string())),
+                )
+                .child(widgets::meter(n as f32 / most as f32, tint.opacity(0.65)))
+                .hint(format!(
+                    "{label} · {}",
+                    format::count(n, "zerado", "zerados")
+                ))
+        });
+    card(width, CARD)
+        .child(heading(IconName::Trophy, "Até onde foi", tint))
+        .when(said == 0, |el| {
+            el.child(
+                v_flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .child(detail("Os zerados do ano não dizem até onde foram.").text_center()),
+            )
+        })
+        .when(said > 0, |el| el.child(v_flex().gap_1p5().children(rows)))
+        .child(div().flex_1())
+        .when(said > 0 && said < total, |el| {
+            el.child(detail(format!(
+                "{} sem dizer",
+                format::count(total - said, "zerado", "zerados")
+            )))
+        })
 }
 
 /// What is left to play now, whatever the year: it stands beside the year as the other side of it.

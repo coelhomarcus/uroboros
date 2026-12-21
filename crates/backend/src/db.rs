@@ -17,9 +17,9 @@ use sqlx::{
 };
 use uroboros_shared::{
     AccountArtwork, AccountList, ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork,
-    Collection, FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game, GameInput,
-    GameStatus, HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace,
-    OfferPrice, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Release,
+    Collection, Completion, FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game,
+    GameInput, GameStatus, HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame,
+    LogoPlace, OfferPrice, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Release,
     RemovedGame, StorePrice, TimeToBeat,
 };
 
@@ -148,6 +148,7 @@ struct FinishedRow {
     played_on: Option<String>,
     notes: String,
     rating: Option<i16>,
+    completion: Option<String>,
 }
 
 impl From<FinishedRow> for FinishedEntry {
@@ -162,6 +163,7 @@ impl From<FinishedRow> for FinishedEntry {
                 played_on: row.played_on,
                 notes: row.notes,
                 rating: row.rating.and_then(|rating| rating.try_into().ok()),
+                completion: row.completion.as_deref().and_then(Completion::parse),
             },
         }
     }
@@ -931,8 +933,8 @@ impl Db {
         let result = sqlx::query(
             "UPDATE finished_entries
              SET game_id = $1, started_on = $2, finished_on = $3, platform = $4, notes = $5, rating = $6,
-                 played_on = $7
-             WHERE id = $8",
+                 played_on = $7, completion = $8
+             WHERE id = $9",
         )
         .bind(input.game_id)
         .bind(input.started_on)
@@ -941,6 +943,7 @@ impl Db {
         .bind(&input.notes)
         .bind(input.rating.map(i16::from))
         .bind(&input.played_on)
+        .bind(input.completion.map(Completion::as_str))
         .bind(id)
         .execute(&self.pool)
         .await?;
@@ -1692,7 +1695,7 @@ async fn insert_finished_entries(
     for chunk in entries.chunks(INSERT_CHUNK) {
         let mut insert = QueryBuilder::new(
             "INSERT INTO finished_entries (id, game_id, started_on, finished_on, platform,
-                     notes, rating, played_on) ",
+                     notes, rating, played_on, completion) ",
         );
         insert.push_values(chunk, |mut row, entry| {
             let data = &entry.data;
@@ -1703,7 +1706,8 @@ async fn insert_finished_entries(
                 .push_bind(&data.platform)
                 .push_bind(&data.notes)
                 .push_bind(data.rating.map(i16::from))
-                .push_bind(&data.played_on);
+                .push_bind(&data.played_on)
+                .push_bind(data.completion.map(Completion::as_str));
         });
         insert.build().execute(&mut *connection).await?;
     }
@@ -1859,8 +1863,8 @@ async fn insert_game(connection: &mut SqliteConnection, input: &GameInput) -> Re
 async fn insert_finished(connection: &mut SqliteConnection, input: &FinishedInput) -> Result<i64> {
     let id = sqlx::query_scalar(
         "INSERT INTO finished_entries (game_id, started_on, finished_on, platform, notes, rating,
-             played_on)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+             played_on, completion)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING id",
     )
     .bind(input.game_id)
@@ -1870,6 +1874,7 @@ async fn insert_finished(connection: &mut SqliteConnection, input: &FinishedInpu
     .bind(&input.notes)
     .bind(input.rating.map(i16::from))
     .bind(&input.played_on)
+    .bind(input.completion.map(Completion::as_str))
     .fetch_one(connection)
     .await?;
     Ok(id)

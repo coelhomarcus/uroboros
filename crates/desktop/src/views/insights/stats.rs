@@ -1,7 +1,7 @@
 //! One playthrough per finish, just as in the diary. Only dated finishes belong to a year.
 use chrono::Datelike as _;
 use std::collections::{HashMap, HashSet};
-use uroboros_shared::{GameStatus, Library};
+use uroboros_shared::{Completion, GameStatus, Library};
 
 #[derive(Default)]
 pub(super) struct Stats {
@@ -16,6 +16,8 @@ pub(super) struct Stats {
     pub developers: Vec<(String, usize)>,
     /// Every genre of the games finished in the year, the most played first.
     pub genres: Vec<Genre>,
+    /// The playthroughs of the year by how far they went, in the order of [`Completion::ALL`].
+    pub completion: [usize; 3],
     pub backlog: usize,
     pub timed: usize,
     pub seconds: u64,
@@ -121,6 +123,11 @@ impl Stats {
             }
             titles.insert(f.game_id);
             stats.finished[date.month0() as usize] += 1;
+            if let Some(i) =
+                (f.completion).and_then(|c| Completion::ALL.iter().position(|&o| o == c))
+            {
+                stats.completion[i] += 1;
+            }
             let rating = f.rating.filter(|r| (1..=10).contains(r));
             if let Some(r) = rating {
                 stats.ratings[usize::from(r - 1)] += 1;

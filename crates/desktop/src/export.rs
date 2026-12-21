@@ -9,7 +9,7 @@ use chrono::NaiveDate;
 use serde::Serialize;
 use uroboros_shared::{Backup, Game};
 
-use crate::{format, systems};
+use crate::{format, systems, views::playthrough_fields::completion_label};
 
 /// The kinds of file the list is saved as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +59,8 @@ pub struct Row {
     /// Out of five stars, in halves, as the app shows it.
     #[serde(rename = "nota")]
     pub stars: Option<f32>,
+    #[serde(rename = "ate_onde_foi")]
+    pub completion: Option<&'static str>,
     /// Of every session of the game, not only of this time it was finished.
     #[serde(rename = "horas_jogadas")]
     pub hours: Option<f32>,
@@ -72,7 +74,7 @@ pub struct Row {
     pub notes: String,
 }
 
-const HEADER: [&str; 12] = [
+const HEADER: [&str; 13] = [
     "Jogo",
     "Estante",
     "Plataforma",
@@ -80,6 +82,7 @@ const HEADER: [&str; 12] = [
     "Início",
     "Término",
     "Nota",
+    "Até onde foi",
     "Horas jogadas",
     "Desenvolvedora",
     "Lançamento",
@@ -104,6 +107,7 @@ pub fn rows(backup: &Backup) -> Vec<Row> {
         started_on: game.data.started_on,
         finished_on: None,
         stars: None,
+        completion: None,
         hours: (minutes.get(&game.id).copied())
             .filter(|minutes| *minutes > 0)
             .map(|minutes| (minutes as f32 / 6.).round() / 10.),
@@ -125,6 +129,7 @@ pub fn rows(backup: &Backup) -> Vec<Row> {
             started_on: finished.started_on.or(base.started_on),
             finished_on: finished.finished_on,
             stars: finished.rating.map(|rating| f32::from(rating) / 2.),
+            completion: finished.completion.map(completion_label),
             notes: [finished.notes.trim(), &base.notes]
                 .into_iter()
                 .filter(|notes| !notes.is_empty())
@@ -180,6 +185,7 @@ fn csv(rows: &[Row]) -> String {
             date(row.started_on),
             date(row.finished_on),
             number(row.stars),
+            row.completion.unwrap_or_default().to_owned(),
             number(row.hours),
             row.developer.clone().unwrap_or_default(),
             date(row.release_date),
@@ -464,7 +470,7 @@ mod tests {
         let lines: Vec<_> = text.split("\r\n").collect();
         assert!(lines[0].starts_with("\u{feff}Jogo;Estante;Plataforma;Onde jogou;Início"));
         assert!(lines[1].starts_with("Outer Wilds;;"));
-        assert!(lines[1].contains(";2024-03-10;4,5;2,5;"));
+        assert!(lines[1].contains(";2024-03-10;4,5;;2,5;"));
         assert!(lines[2].contains(";5;"));
         assert!(text.contains("\"Zelda; \"\"Breath\"\"\";Jogando;"));
     }

@@ -128,6 +128,36 @@ pub struct FinishedInput {
     pub notes: String,
     /// 1 to 10.
     pub rating: Option<u8>,
+    /// How far it went. `None` when the user did not say. Missing from backups older than version 5.
+    pub completion: Option<Completion>,
+}
+
+/// How far a playthrough went: the story, more than it, or everything there was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Completion {
+    /// The story to its end.
+    Story,
+    /// The story and part of the rest.
+    Extras,
+    /// Everything: 100%, every achievement or the platinum.
+    Full,
+}
+
+impl Completion {
+    pub const ALL: [Self; 3] = [Self::Story, Self::Extras, Self::Full];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Story => "story",
+            Self::Extras => "extras",
+            Self::Full => "full",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.as_str() == value)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1098,7 +1128,7 @@ pub struct MatchReport {
 
 /// Version of [`Backup`] this build writes. Raise it when a change would make an older
 /// server read a backup wrongly; a server refuses backups newer than it knows.
-pub const BACKUP_VERSION: u32 = 4;
+pub const BACKUP_VERSION: u32 = 5;
 
 /// Everything the database holds, as `GET /api/backup` returns it and `POST /api/restore`
 /// takes it back. Ids are kept, so the links between games, playthroughs and account games

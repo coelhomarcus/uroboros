@@ -3840,9 +3840,14 @@ async fn clears_only_what_was_written() {
     let game: Game = app.ok(Method::POST, "/api/games", game).await;
     let entry = json!({
         "game_id": game.id, "platform": "PS2", "played_on": " PC ", "notes": "Bom", "rating": 9,
+        "completion": "full",
     });
     let entry: FinishedEntry = app.ok(Method::POST, "/api/finished", entry).await;
     assert_eq!(entry.data.played_on.as_deref(), Some("PC"));
+    assert_eq!(
+        entry.data.completion,
+        Some(uroboros_shared::Completion::Full)
+    );
 
     let clear = async |uri| {
         let (status, _) = app.send(Method::DELETE, uri, Body::empty()).await;

@@ -12,7 +12,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{FinishedInput, GameInput, GameStatus};
+use uroboros_shared::{Completion, FinishedInput, GameInput, GameStatus};
 
 use crate::{
     edit::Edit,
@@ -24,7 +24,7 @@ use crate::{
         date_field::DateField,
         finished_form::FinishedForm,
         game_page::status_icon,
-        playthrough_fields::{RatingPicker, playthrough_dates},
+        playthrough_fields::{CompletionPicker, RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select, version_fields},
     },
     widgets::{Glassy as _, cover, dialog_title, field, form_footer, tag},
@@ -40,6 +40,7 @@ type Fields = (
     [SharedString; 5],
     Option<String>,
     Option<u8>,
+    Option<Completion>,
     Option<GameStatus>,
     bool,
 );
@@ -138,6 +139,7 @@ pub struct GameForm {
     started_on: Entity<DateField>,
     finished_on: Entity<DateField>,
     rating: Entity<RatingPicker>,
+    completion: Entity<CompletionPicker>,
     cover_url: Entity<InputState>,
     notes: Entity<TextareaState>,
     /// Offered beside the other buttons when there is somewhere to go back to.
@@ -191,6 +193,7 @@ impl GameForm {
             started_on: date_input(game.started_on, window, cx),
             finished_on: date_input(Some(Local::now().date_naive()), window, cx),
             rating: cx.new(|_| RatingPicker::new(None)),
+            completion: cx.new(|_| CompletionPicker::new(None)),
             cover_url,
             notes: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -222,6 +225,7 @@ impl GameForm {
             ],
             chosen_system(&self.system, cx),
             self.rating.read(cx).rating,
+            self.completion.read(cx).completion,
             self.game.status,
             self.is_finished,
         )
@@ -293,6 +297,7 @@ impl GameForm {
             played_on: chosen_system(&self.played_on, cx),
             notes: std::mem::take(&mut game.notes),
             rating: self.rating.read(cx).rating,
+            completion: self.completion.read(cx).completion,
             ..Default::default()
         };
         Ok((game, Some(playthrough)))
@@ -502,6 +507,7 @@ impl Render for GameForm {
             })
             .when(self.is_finished, |this| {
                 this.child(self.rating.clone())
+                    .child(self.completion.clone())
                     .child(playthrough_dates(&self.started_on, &self.finished_on))
             })
             .child(match self.is_finished {

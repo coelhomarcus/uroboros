@@ -106,7 +106,7 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
             .child(divider("Meu ano"))
             .child(cards(&[grid.span(3)]))
             .child(cards(&[grid.span(1), grid.span(1), grid.span(1)]))
-            .child(cards(&[grid.span(1), grid.span(1)])),
+            .child(cards(&[grid.span(1), grid.span(1), grid.span(1)])),
     )
 }
 
@@ -192,6 +192,7 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
                 false,
                 one,
             ),
+            charts::completion(&s, one),
         ]))
         .when(s.undated > 0, |el| {
             el.child(detail(format!(

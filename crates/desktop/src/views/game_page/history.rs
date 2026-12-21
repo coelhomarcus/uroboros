@@ -18,6 +18,7 @@ use crate::{
         finished_form::FinishedForm,
         link::{AccountPicker, LinkDialog},
         platforms::account_details,
+        playthrough_fields::completion_label,
     },
     widgets::{
         Glassy as _, accent_edge, accent_sheen, confirm_removal, panel, platform_logo,
@@ -298,6 +299,7 @@ fn playthrough(
                 )
                 .when(
                     !played_on.is_empty()
+                        || data.completion.is_some()
                         || took.is_some()
                         || data.platform.is_some()
                         || elsewhere.is_some(),
@@ -321,6 +323,7 @@ fn playthrough(
                                         px(15.),
                                     )
                                 }))
+                                .children(data.completion.map(completion_label))
                                 .children(took.clone()),
                         )
                     },
