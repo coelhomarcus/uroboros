@@ -65,6 +65,12 @@ struct Node {
     nsfw: Option<String>,
 }
 
+/// What is asked of one whose cover alone is wanted.
+#[derive(Deserialize)]
+struct Pictured {
+    main_picture: Option<Picture>,
+}
+
 #[derive(Deserialize)]
 struct Picture {
     large: Option<String>,
@@ -145,6 +151,13 @@ impl Mal {
     pub async fn manga(&self, id: i64) -> Result<Option<MangaResult>> {
         let node: Option<Node> = self.one("manga", id, MANGA_FIELDS).await?;
         Ok(node.map(Node::into_manga))
+    }
+
+    /// The cover of an anime or a manga, as it was published, and nothing else of it.
+    pub async fn cover(&self, kind: MediaKind, id: i64) -> Result<Option<String>> {
+        let pictured: Option<Pictured> = self.one(kind.as_str(), id, "main_picture").await?;
+        Ok((pictured.and_then(|pictured| pictured.main_picture))
+            .and_then(|picture| picture.large.or(picture.medium)))
     }
 
     /// How the users of MyAnimeList rate an anime or a manga now.

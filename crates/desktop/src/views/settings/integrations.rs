@@ -579,7 +579,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         logo: Some(Logo::MyAnimeList),
         group: Group::Media,
         is_recommended: false,
-        purpose: "Segunda fonte, com a nota e o ranking, e a busca quando o AniList falha.",
+        purpose: "As capas como foram publicadas, a nota e o ranking, e a busca quando o AniList falha.",
         setup: "Entre no MyAnimeList, abra a página da API e crie um app. Copie o Client ID dele: \
                 o Client secret não é preciso. É gratuito.",
         link: Some(("Página da API", "https://myanimelist.net/apiconfig")),

@@ -19,6 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures_util::StreamExt as _;
 use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect};
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
@@ -349,6 +350,13 @@ impl Integrations {
             MediaSource::Mal => self.noted(Service::Mal, self.mal.search_anime(query).await),
             MediaSource::Anilist => {
                 match self.noted(Service::Anilist, self.anilist.search(query).await) {
+                    Ok(mut found) => {
+                        let covers = (found.iter_mut())
+                            .filter_map(|anime| Some((anime.mal_id?, &mut anime.cover_url)))
+                            .collect();
+                        self.prefer_mal_covers(MediaKind::Anime, covers).await;
+                        Ok(found)
+                    }
                     Err(error) if self.falls_back(query) => {
                         tracing::warn!(%error, "AniList failed, searching MyAnimeList instead");
                         let mal = self.noted(Service::Mal, self.mal.search_anime(query).await);
@@ -381,7 +389,14 @@ impl Integrations {
 
     /// What AniList says of one anime now, to bring one of the catalogue up to date.
     pub async fn anime(&self, anilist_id: i64) -> Result<Option<AnimeResult>> {
-        self.noted(Service::Anilist, self.anilist.anime(anilist_id).await)
+        let mut found = self.noted(Service::Anilist, self.anilist.anime(anilist_id).await)?;
+        if let Some(anime) = found.as_mut()
+            && let Some(mal_id) = anime.mal_id
+        {
+            let covers = vec![(mal_id, &mut anime.cover_url)];
+            self.prefer_mal_covers(MediaKind::Anime, covers).await;
+        }
+        Ok(found)
     }
 
     /// The manga of `source`, light novels included, that may be the one searched for. MyAnimeList
@@ -391,6 +406,13 @@ impl Integrations {
             MediaSource::Mal => self.noted(Service::Mal, self.mal.search_manga(query).await),
             MediaSource::Anilist => {
                 match self.noted(Service::Anilist, self.anilist.search_manga(query).await) {
+                    Ok(mut found) => {
+                        let covers = (found.iter_mut())
+                            .filter_map(|manga| Some((manga.mal_id?, &mut manga.cover_url)))
+                            .collect();
+                        self.prefer_mal_covers(MediaKind::Manga, covers).await;
+                        Ok(found)
+                    }
                     Err(error) if self.falls_back(query) => {
                         tracing::warn!(%error, "AniList failed, searching MyAnimeList instead");
                         let mal = self.noted(Service::Mal, self.mal.search_manga(query).await);
@@ -412,7 +434,38 @@ impl Integrations {
 
     /// What AniList says of one manga now.
     pub async fn manga(&self, anilist_id: i64) -> Result<Option<MangaResult>> {
-        self.noted(Service::Anilist, self.anilist.manga(anilist_id).await)
+        let mut found = self.noted(Service::Anilist, self.anilist.manga(anilist_id).await)?;
+        if let Some(manga) = found.as_mut()
+            && let Some(mal_id) = manga.mal_id
+        {
+            let covers = vec![(mal_id, &mut manga.cover_url)];
+            self.prefer_mal_covers(MediaKind::Manga, covers).await;
+        }
+        Ok(found)
+    }
+
+    /// AniList crops and tints the covers its own way; MyAnimeList has them as they were published.
+    /// With a Client ID of MyAnimeList, its cover stands in for AniList's wherever it has one, each
+    /// `(MyAnimeList id, cover)`. AniList's stays where MyAnimeList has none or does not answer.
+    async fn prefer_mal_covers(&self, kind: MediaKind, covers: Vec<(i64, &mut Option<String>)>) {
+        /// Asked at once, so that a page of results comes in the time of a few requests.
+        const AT_ONCE: usize = 6;
+        if !self.mal.is_configured() || covers.is_empty() {
+            return;
+        }
+        let ids: Vec<i64> = covers.iter().map(|(id, _)| *id).collect();
+        let found: Vec<Result<Option<String>>> = futures_util::stream::iter(ids)
+            .map(|id| async move { self.noted(Service::Mal, self.mal.cover(kind, id).await) })
+            .buffered(AT_ONCE)
+            .collect()
+            .await;
+        for ((id, cover), found) in covers.into_iter().zip(found) {
+            match found {
+                Ok(Some(url)) => *cover = Some(url),
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%error, mal_id = id, "no cover from MyAnimeList"),
+            }
+        }
     }
 
     /// Everything the account reports, wishlist included.

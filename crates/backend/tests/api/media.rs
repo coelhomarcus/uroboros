@@ -385,6 +385,75 @@ fn mal_node(id: i64, title: &str, english: &str) -> Value {
     }})
 }
 
+/// AniList's covers are its own crops: with a Client ID of MyAnimeList, the published one stands in
+/// wherever MyAnimeList has it, in a search as in the details of one.
+#[tokio::test]
+async fn the_cover_of_myanimelist_stands_in_for_the_one_of_anilist() {
+    let app = TestApp::new().await;
+    let frieren = anilist_media(154587, Some("Frieren"), "Sousou no Frieren");
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_string_contains("Page"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "Page": { "media": [frieren.clone(), anilist_media(1, None, "Only Romaji")] } }
+        })))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_partial_json(json!({ "variables": { "id": 154587 } })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "data": { "Media": frieren } })),
+        )
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mal/anime/155587"))
+        .and(query_param("fields", "main_picture"))
+        .and(has_header("x-mal-client-id", "mal-client"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 155587, "title": "Sousou no Frieren",
+            "main_picture": { "medium": "https://cdn.myanimelist.net/m.jpg",
+                              "large": "https://cdn.myanimelist.net/l.jpg" }
+        })))
+        .expect(2)
+        .mount(&app.providers)
+        .await;
+    // MyAnimeList does not have the second: AniList's cover stays.
+    Mock::given(method("GET"))
+        .and(path("/mal/anime/1001"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&app.providers)
+        .await;
+
+    let found: Vec<AnimeResult> = app
+        .ok(Method::GET, "/api/anime/search?q=frieren", Value::Null)
+        .await;
+    let covers: Vec<Option<&str>> = (found.iter())
+        .map(|anime| anime.cover_url.as_deref())
+        .collect();
+    assert_eq!(
+        covers,
+        [
+            Some("https://cdn.myanimelist.net/l.jpg"),
+            Some("https://s4.anilist.co/xl.jpg")
+        ]
+    );
+    let one: AnimeResult = app
+        .ok(Method::GET, "/api/anime/anilist/154587", Value::Null)
+        .await;
+    assert_eq!(
+        one.cover_url.as_deref(),
+        Some("https://cdn.myanimelist.net/l.jpg")
+    );
+    // The rest is still what AniList says.
+    assert_eq!(one.source, MediaSource::Anilist);
+    assert_eq!(
+        one.banner_url.as_deref(),
+        Some("https://s4.anilist.co/banner.jpg")
+    );
+}
+
 #[tokio::test]
 async fn myanimelist_is_a_second_source_and_answers_when_anilist_fails() {
     let app = TestApp::new().await;
