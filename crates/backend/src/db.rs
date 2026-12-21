@@ -19,9 +19,10 @@ use uroboros_shared::{
     AccountArtwork, AccountList, Anime, AnimeFormat, AnimeInput, AnimeSeason, AnimeStatus,
     ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork, Collection, Completion,
     FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game, GameInput, GameStatus,
-    HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace, Medium, OfferPrice,
-    PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Release, RemovedGame,
-    StorePrice, Tier, TimeToBeat, WatchEntry, WatchInput,
+    HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace, Manga, MangaFormat,
+    MangaInput, MangaStatus, Medium, OfferPrice, PageArt, Platform, PlatformGame, PlayStationOffer,
+    PricePoint, ReadEntry, ReadInput, Release, RemovedGame, StorePrice, Tier, TimeToBeat,
+    WatchEntry, WatchInput,
 };
 
 use crate::{
@@ -257,6 +258,90 @@ impl From<WatchRow> for WatchEntry {
 }
 
 #[derive(FromRow)]
+struct MangaRow {
+    id: i64,
+    title: String,
+    title_romaji: Option<String>,
+    title_native: Option<String>,
+    status: Option<String>,
+    format: Option<String>,
+    country: Option<String>,
+    chapters: Option<i64>,
+    volumes: Option<i64>,
+    progress: i64,
+    started_on: Option<NaiveDate>,
+    notes: String,
+    cover_url: Option<String>,
+    cover_explicit: bool,
+    banner_url: Option<String>,
+    summary: Option<String>,
+    published_on: Option<NaiveDate>,
+    authors: Option<String>,
+    genres: Json<Vec<String>>,
+    anilist_id: Option<i64>,
+    mal_id: Option<i64>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl From<MangaRow> for Manga {
+    fn from(row: MangaRow) -> Self {
+        Self {
+            id: row.id,
+            data: MangaInput {
+                title: row.title,
+                title_romaji: row.title_romaji,
+                title_native: row.title_native,
+                status: row.status.as_deref().and_then(MangaStatus::parse),
+                format: row.format.as_deref().and_then(MangaFormat::parse),
+                country: row.country,
+                chapters: row.chapters.and_then(|count| count.try_into().ok()),
+                volumes: row.volumes.and_then(|count| count.try_into().ok()),
+                progress: row.progress.try_into().unwrap_or(0),
+                started_on: row.started_on,
+                notes: row.notes,
+                cover_url: row.cover_url,
+                cover_explicit: row.cover_explicit,
+                banner_url: row.banner_url,
+                summary: row.summary,
+                published_on: row.published_on,
+                authors: row.authors,
+                genres: row.genres.0,
+                anilist_id: row.anilist_id,
+                mal_id: row.mal_id,
+            },
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+struct ReadRow {
+    id: i64,
+    manga_id: i64,
+    started_on: Option<NaiveDate>,
+    finished_on: Option<NaiveDate>,
+    notes: String,
+    rating: Option<i16>,
+}
+
+impl From<ReadRow> for ReadEntry {
+    fn from(row: ReadRow) -> Self {
+        Self {
+            id: row.id,
+            data: ReadInput {
+                manga_id: row.manga_id,
+                started_on: row.started_on,
+                finished_on: row.finished_on,
+                notes: row.notes,
+                rating: row.rating.and_then(|rating| rating.try_into().ok()),
+            },
+        }
+    }
+}
+
+#[derive(FromRow)]
 struct ArtworkRow {
     platform: String,
     external_id: String,
@@ -429,6 +514,15 @@ impl Db {
         )
         .fetch_all(&mut *connection)
         .await?;
+        let manga: Vec<MangaRow> = sqlx::query_as("SELECT * FROM manga ORDER BY lower(title), id")
+            .fetch_all(&mut *connection)
+            .await?;
+        let read: Vec<ReadRow> = sqlx::query_as(
+            "SELECT * FROM manga_reads
+             ORDER BY finished_on DESC NULLS LAST, started_on DESC NULLS LAST, id DESC",
+        )
+        .fetch_all(&mut *connection)
+        .await?;
         Ok(Library {
             games: games.into_iter().map(Game::from).collect(),
             finished: finished.into_iter().map(FinishedEntry::from).collect(),
@@ -441,7 +535,126 @@ impl Db {
             gallery,
             anime: anime.into_iter().map(Anime::from).collect(),
             watched: watched.into_iter().map(WatchEntry::from).collect(),
+            manga: manga.into_iter().map(Manga::from).collect(),
+            read: read.into_iter().map(ReadEntry::from).collect(),
         })
+    }
+
+    pub async fn manga(&self, id: i64) -> Result<Manga> {
+        let mut connection = self.pool.acquire().await?;
+        fetch_manga(&mut connection, id).await
+    }
+
+    pub async fn create_manga(&self, input: &MangaInput) -> Result<Manga> {
+        let mut transaction = self.write().await?;
+        refuse_added_manga(&mut transaction, input, None).await?;
+        let insert = sqlx::query(
+            "INSERT INTO manga (title, title_romaji, title_native, status, format, country,
+                 chapters, volumes, progress, started_on, notes, cover_url, cover_explicit,
+                 banner_url, summary, published_on, authors, genres, anilist_id, mal_id,
+                 created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                 $18, $19, $20, $21, $21)",
+        );
+        let id = bind_manga(insert, input)
+            .bind(Utc::now())
+            .execute(&mut *transaction)
+            .await?
+            .last_insert_rowid();
+        let manga = fetch_manga(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(manga)
+    }
+
+    pub async fn update_manga(&self, id: i64, input: &MangaInput) -> Result<Manga> {
+        let mut transaction = self.write().await?;
+        refuse_added_manga(&mut transaction, input, Some(id)).await?;
+        let update = sqlx::query(
+            "UPDATE manga SET title = $1, title_romaji = $2, title_native = $3, status = $4,
+                 format = $5, country = $6, chapters = $7, volumes = $8, progress = $9,
+                 started_on = $10, notes = $11, cover_url = $12, cover_explicit = $13,
+                 banner_url = $14, summary = $15, published_on = $16, authors = $17, genres = $18,
+                 anilist_id = $19, mal_id = $20, updated_at = $21
+             WHERE id = $22",
+        );
+        let result = bind_manga(update, input)
+            .bind(Utc::now())
+            .bind(id)
+            .execute(&mut *transaction)
+            .await?;
+        found(result.rows_affected(), "manga")?;
+        let manga = fetch_manga(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(manga)
+    }
+
+    /// Its reads go with it.
+    pub async fn delete_manga(&self, id: i64) -> Result<()> {
+        let result = sqlx::query("DELETE FROM manga WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        found(result.rows_affected(), "manga")
+    }
+
+    /// Records that the user read a manga to its end. It leaves where it stood and its count starts
+    /// over, because the user has just said they are done with it.
+    pub async fn create_read(&self, input: &ReadInput) -> Result<ReadEntry> {
+        let mut transaction = self.write().await?;
+        let cleared = sqlx::query(
+            "UPDATE manga SET status = NULL, started_on = NULL, progress = 0 WHERE id = $1",
+        )
+        .bind(input.manga_id)
+        .execute(&mut *transaction)
+        .await?;
+        found(cleared.rows_affected(), "manga")?;
+        let id = sqlx::query_scalar(
+            "INSERT INTO manga_reads (manga_id, started_on, finished_on, notes, rating)
+             VALUES ($1, $2, $3, $4, $5)
+             RETURNING id",
+        )
+        .bind(input.manga_id)
+        .bind(input.started_on)
+        .bind(input.finished_on)
+        .bind(&input.notes)
+        .bind(input.rating.map(i16::from))
+        .fetch_one(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(ReadEntry {
+            id,
+            data: input.clone(),
+        })
+    }
+
+    pub async fn update_read(&self, id: i64, input: &ReadInput) -> Result<ReadEntry> {
+        self.manga(input.manga_id).await?;
+        let result = sqlx::query(
+            "UPDATE manga_reads
+             SET manga_id = $1, started_on = $2, finished_on = $3, notes = $4, rating = $5
+             WHERE id = $6",
+        )
+        .bind(input.manga_id)
+        .bind(input.started_on)
+        .bind(input.finished_on)
+        .bind(&input.notes)
+        .bind(input.rating.map(i16::from))
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        found(result.rows_affected(), "read")?;
+        Ok(ReadEntry {
+            id,
+            data: input.clone(),
+        })
+    }
+
+    pub async fn delete_read(&self, id: i64) -> Result<()> {
+        let result = sqlx::query("DELETE FROM manga_reads WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        found(result.rows_affected(), "read")
     }
 
     pub async fn anime(&self, id: i64) -> Result<Anime> {
@@ -451,7 +664,7 @@ impl Db {
 
     pub async fn create_anime(&self, input: &AnimeInput) -> Result<Anime> {
         let mut transaction = self.write().await?;
-        refuse_added_anime(&mut transaction, input.anilist_id, None).await?;
+        refuse_added_anime(&mut transaction, input, None).await?;
         let insert = sqlx::query(
             "INSERT INTO anime (title, title_romaji, title_native, status, format, episodes,
                  progress, started_on, notes, cover_url, cover_explicit, banner_url, summary, season,
@@ -471,7 +684,7 @@ impl Db {
 
     pub async fn update_anime(&self, id: i64, input: &AnimeInput) -> Result<Anime> {
         let mut transaction = self.write().await?;
-        refuse_added_anime(&mut transaction, input.anilist_id, Some(id)).await?;
+        refuse_added_anime(&mut transaction, input, Some(id)).await?;
         let update = sqlx::query(
             "UPDATE anime SET title = $1, title_romaji = $2, title_native = $3, status = $4,
                  format = $5, episodes = $6, progress = $7, started_on = $8, notes = $9,
@@ -1546,6 +1759,12 @@ impl Db {
         let watched: Vec<WatchRow> = sqlx::query_as("SELECT * FROM anime_watches ORDER BY id")
             .fetch_all(&mut *transaction)
             .await?;
+        let manga: Vec<MangaRow> = sqlx::query_as("SELECT * FROM manga ORDER BY id")
+            .fetch_all(&mut *transaction)
+            .await?;
+        let read: Vec<ReadRow> = sqlx::query_as("SELECT * FROM manga_reads ORDER BY id")
+            .fetch_all(&mut *transaction)
+            .await?;
         transaction.commit().await?;
         Ok(Backup {
             desktop: None,
@@ -1576,6 +1795,8 @@ impl Db {
             gallery,
             anime: anime.into_iter().map(Anime::from).collect(),
             watched: watched.into_iter().map(WatchEntry::from).collect(),
+            manga: manga.into_iter().map(Manga::from).collect(),
+            read: read.into_iter().map(ReadEntry::from).collect(),
         })
     }
 
@@ -1698,6 +1919,8 @@ impl Db {
     pub async fn restore(&self, backup: &Backup) -> Result<()> {
         let mut transaction = self.write().await?;
         for delete in [
+            "DELETE FROM manga_reads",
+            "DELETE FROM manga",
             "DELETE FROM anime_watches",
             "DELETE FROM anime",
             "DELETE FROM gallery_images",
@@ -1809,6 +2032,8 @@ impl Db {
 
         insert_anime(&mut transaction, &backup.anime).await?;
         insert_watches(&mut transaction, &backup.watched).await?;
+        insert_manga(&mut transaction, &backup.manga).await?;
+        insert_reads(&mut transaction, &backup.read).await?;
 
         transaction.commit().await?;
         Ok(())
@@ -2174,21 +2399,24 @@ async fn fetch_anime(connection: &mut SqliteConnection, id: i64) -> Result<Anime
     row.map(Anime::from).ok_or(Error::NotFound("anime"))
 }
 
-/// An AniList anime is in the catalogue once: adding it again would split its watches in two.
+/// An anime of AniList or of MyAnimeList is in the catalogue once: adding it again would split its
+/// watches in two.
 async fn refuse_added_anime(
     connection: &mut SqliteConnection,
-    anilist_id: Option<i64>,
+    input: &AnimeInput,
     except: Option<i64>,
 ) -> Result<()> {
-    let Some(anilist_id) = anilist_id else {
+    if input.anilist_id.is_none() && input.mal_id.is_none() {
         return Ok(());
-    };
-    let added: Option<String> =
-        sqlx::query_scalar("SELECT title FROM anime WHERE anilist_id = $1 AND id IS NOT $2")
-            .bind(anilist_id)
-            .bind(except)
-            .fetch_optional(connection)
-            .await?;
+    }
+    let added: Option<String> = sqlx::query_scalar(
+        "SELECT title FROM anime WHERE (anilist_id = $1 OR mal_id = $2) AND id IS NOT $3",
+    )
+    .bind(input.anilist_id)
+    .bind(input.mal_id)
+    .bind(except)
+    .fetch_optional(connection)
+    .await?;
     match added {
         Some(title) => Err(Error::Invalid(format!(
             "{title} is already in the catalogue"
@@ -2291,6 +2519,128 @@ async fn insert_watches(connection: &mut SqliteConnection, watches: &[WatchEntry
             let data = &entry.data;
             row.push_bind(entry.id)
                 .push_bind(data.anime_id)
+                .push_bind(data.started_on)
+                .push_bind(data.finished_on)
+                .push_bind(&data.notes)
+                .push_bind(data.rating.map(i16::from));
+        });
+        insert.build().execute(&mut *connection).await?;
+    }
+    Ok(())
+}
+
+async fn fetch_manga(connection: &mut SqliteConnection, id: i64) -> Result<Manga> {
+    let row: Option<MangaRow> = sqlx::query_as("SELECT * FROM manga WHERE id = $1")
+        .bind(id)
+        .fetch_optional(connection)
+        .await?;
+    row.map(Manga::from).ok_or(Error::NotFound("manga"))
+}
+
+/// An manga of AniList or of MyAnimeList is in the catalogue once: adding it again would split its
+/// reads in two.
+async fn refuse_added_manga(
+    connection: &mut SqliteConnection,
+    input: &MangaInput,
+    except: Option<i64>,
+) -> Result<()> {
+    if input.anilist_id.is_none() && input.mal_id.is_none() {
+        return Ok(());
+    }
+    let added: Option<String> = sqlx::query_scalar(
+        "SELECT title FROM manga WHERE (anilist_id = $1 OR mal_id = $2) AND id IS NOT $3",
+    )
+    .bind(input.anilist_id)
+    .bind(input.mal_id)
+    .bind(except)
+    .fetch_optional(connection)
+    .await?;
+    match added {
+        Some(title) => Err(Error::Invalid(format!(
+            "{title} is already in the catalogue"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The fields of a manga, as `$1` to `$20` of an insert or an update.
+fn bind_manga<'q>(
+    query: sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments>,
+    input: &'q MangaInput,
+) -> sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments> {
+    query
+        .bind(&input.title)
+        .bind(&input.title_romaji)
+        .bind(&input.title_native)
+        .bind(input.status.map(MangaStatus::as_str))
+        .bind(input.format.map(MangaFormat::as_str))
+        .bind(&input.country)
+        .bind(input.chapters.map(i64::from))
+        .bind(input.volumes.map(i64::from))
+        .bind(i64::from(input.progress))
+        .bind(input.started_on)
+        .bind(&input.notes)
+        .bind(&input.cover_url)
+        .bind(input.cover_explicit)
+        .bind(&input.banner_url)
+        .bind(&input.summary)
+        .bind(input.published_on)
+        .bind(&input.authors)
+        .bind(Json(&input.genres))
+        .bind(input.anilist_id)
+        .bind(input.mal_id)
+}
+
+/// Manga with the ids they had, as a restore puts them back.
+async fn insert_manga(connection: &mut SqliteConnection, manga: &[Manga]) -> Result<()> {
+    for chunk in manga.chunks(INSERT_CHUNK) {
+        let mut insert = QueryBuilder::new(
+            "INSERT INTO manga (id, title, title_romaji, title_native, status, format, country,
+                 chapters, volumes, progress, started_on, notes, cover_url, cover_explicit,
+                 banner_url, summary, published_on, authors, genres, anilist_id, mal_id,
+                 created_at, updated_at) ",
+        );
+        insert.push_values(chunk, |mut row, manga| {
+            let data = &manga.data;
+            row.push_bind(manga.id)
+                .push_bind(&data.title)
+                .push_bind(&data.title_romaji)
+                .push_bind(&data.title_native)
+                .push_bind(data.status.map(MangaStatus::as_str))
+                .push_bind(data.format.map(MangaFormat::as_str))
+                .push_bind(&data.country)
+                .push_bind(data.chapters.map(i64::from))
+                .push_bind(data.volumes.map(i64::from))
+                .push_bind(i64::from(data.progress))
+                .push_bind(data.started_on)
+                .push_bind(&data.notes)
+                .push_bind(&data.cover_url)
+                .push_bind(data.cover_explicit)
+                .push_bind(&data.banner_url)
+                .push_bind(&data.summary)
+                .push_bind(data.published_on)
+                .push_bind(&data.authors)
+                .push_bind(Json(&data.genres))
+                .push_bind(data.anilist_id)
+                .push_bind(data.mal_id)
+                .push_bind(manga.created_at)
+                .push_bind(manga.updated_at);
+        });
+        insert.build().execute(&mut *connection).await?;
+    }
+    Ok(())
+}
+
+/// Reads with the ids they had.
+async fn insert_reads(connection: &mut SqliteConnection, reads: &[ReadEntry]) -> Result<()> {
+    for chunk in reads.chunks(INSERT_CHUNK) {
+        let mut insert = QueryBuilder::new(
+            "INSERT INTO manga_reads (id, manga_id, started_on, finished_on, notes, rating) ",
+        );
+        insert.push_values(chunk, |mut row, entry| {
+            let data = &entry.data;
+            row.push_bind(entry.id)
+                .push_bind(data.manga_id)
                 .push_bind(data.started_on)
                 .push_bind(data.finished_on)
                 .push_bind(&data.notes)

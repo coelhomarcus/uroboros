@@ -27,6 +27,8 @@ pub struct TileMenu {
     collection: Option<i64>,
     /// The anime the tile shows, and the watch of it when the tile is of one.
     anime: Option<(i64, Option<i64>)>,
+    /// The same for a manga and a read of it.
+    manga: Option<(i64, Option<i64>)>,
 }
 
 impl TileMenu {
@@ -40,6 +42,13 @@ impl TileMenu {
     pub fn anime(anime: i64, watch: Option<i64>) -> Self {
         Self {
             anime: Some((anime, watch)),
+            ..Self::default()
+        }
+    }
+
+    pub fn manga(manga: i64, read: Option<i64>) -> Self {
+        Self {
+            manga: Some((manga, read)),
             ..Self::default()
         }
     }
@@ -71,7 +80,10 @@ impl TileMenu {
     }
 
     fn is_empty(&self) -> bool {
-        self.game.is_none() && self.account.is_none() && self.anime.is_none()
+        self.game.is_none()
+            && self.account.is_none()
+            && self.anime.is_none()
+            && self.manga.is_none()
     }
 
     /// Gives the menu to an element, if there is anything to offer. `build` is told whether the menu
@@ -91,6 +103,9 @@ impl TileMenu {
     pub fn build(&self, cx: &App) -> Menu {
         if let Some((anime, watch)) = self.anime {
             return crate::views::anime::tile_menu(anime, watch, cx);
+        }
+        if let Some((manga, read)) = self.manga {
+            return crate::views::manga::tile_menu(manga, read, cx);
         }
         let state = AppState::get(cx);
         let game = self.game.and_then(|id| state.game(id)).cloned();

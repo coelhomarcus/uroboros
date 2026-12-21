@@ -32,6 +32,16 @@ use crate::{
     },
 };
 
+/// The shelf of an anime as its cover shows it.
+pub fn shelf(status: AnimeStatus) -> tiles::Shelf {
+    tiles::Shelf {
+        icon: status_icon(status),
+        tint: crate::theme::anime_status_color(status),
+        label: format::anime_status(status),
+        is_current: status == AnimeStatus::Watching,
+    }
+}
+
 pub fn status_icon(status: AnimeStatus) -> IconName {
     match status {
         AnimeStatus::Watching => IconName::Play,
@@ -186,7 +196,7 @@ impl AnimeView {
         (groups, counts)
     }
 
-    /// Who the anime are of and what they add up to, then their shelves and what orders them.
+    /// The shelves of the anime and what orders them.
     fn head(
         &self,
         shelf: Option<AnimeShelf>,

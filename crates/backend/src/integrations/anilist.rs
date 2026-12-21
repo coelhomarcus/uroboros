@@ -1,11 +1,14 @@
-//! AniList: what describes an anime, by its GraphQL API. Reading it is public, so it needs no key and
-//! no account is ever read: the catalogue of anime is filled by hand.
+//! AniList: what describes an anime or a manga, by its GraphQL API. Reading it is public, so it needs
+//! no key and no account is ever read: the catalogue of both is filled by hand.
 
 use chrono::{DateTime, NaiveDate};
 use reqwest::Client;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use uroboros_shared::{AnimeFormat, AnimeResult, AnimeSeason, NextEpisode};
+use uroboros_shared::{
+    AnimeFormat, AnimeResult, AnimeSeason, MangaFormat, MangaResult, MediaSource, NextEpisode,
+};
 
 use super::{fetch_json, fetch_known};
 use crate::error::{Error, Result};
@@ -13,6 +16,17 @@ use crate::error::{Error, Result};
 const NAME: &str = "AniList";
 /// One page of results is all a search shows.
 const SEARCH_SIZE: u32 = 20;
+
+/// The fields of a manga the catalogue keeps, in every query. Of the people who made it, those who
+/// matter most come first: the authors are among them.
+const MANGA_FIELDS: &str = "
+    id idMal format chapters volumes countryOfOrigin genres isAdult bannerImage
+    title { romaji english native }
+    startDate { year month day }
+    staff(perPage: 6, sort: RELEVANCE) { edges { role node { name { full } } } }
+    description(asHtml: false)
+    coverImage { extraLarge large }
+";
 
 /// The fields of an anime the catalogue keeps, in every query.
 const MEDIA_FIELDS: &str = "
@@ -82,6 +96,32 @@ struct Media {
     #[serde(default)]
     is_adult: bool,
     next_airing_episode: Option<Airing>,
+    chapters: Option<u32>,
+    volumes: Option<u32>,
+    country_of_origin: Option<String>,
+    staff: Option<Staff>,
+}
+
+#[derive(Deserialize)]
+struct Staff {
+    #[serde(default)]
+    edges: Vec<Credit>,
+}
+
+#[derive(Deserialize)]
+struct Credit {
+    role: Option<String>,
+    node: Person,
+}
+
+#[derive(Deserialize)]
+struct Person {
+    name: PersonName,
+}
+
+#[derive(Deserialize)]
+struct PersonName {
+    full: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -132,34 +172,53 @@ impl AniList {
 
     /// The anime that may be the one searched for, the closest first.
     pub async fn search(&self, query: &str) -> Result<Vec<AnimeResult>> {
-        let graph = format!(
-            "query ($search: String, $size: Int) {{
-                Page(perPage: $size) {{
-                    media(search: $search, type: ANIME, sort: SEARCH_MATCH) {{ {MEDIA_FIELDS} }}
-                }}
-            }}"
-        );
-        let variables = json!({ "search": query, "size": SEARCH_SIZE });
-        let reply: Reply<SearchData> = fetch_json(NAME, self.request(&graph, variables)).await?;
-        let data = answer(reply)?;
-        Ok(data
-            .page
-            .media
-            .into_iter()
-            .map(Media::into_result)
-            .collect())
+        let found = self.search_media("ANIME", MEDIA_FIELDS, query).await?;
+        Ok(found.into_iter().map(Media::into_result).collect())
     }
 
     /// One anime by its id. `None` when AniList has none of that id.
     pub async fn anime(&self, id: i64) -> Result<Option<AnimeResult>> {
-        let graph =
-            format!("query ($id: Int) {{ Media(id: $id, type: ANIME) {{ {MEDIA_FIELDS} }} }}");
+        let found = self.one_media("ANIME", MEDIA_FIELDS, id).await?;
+        Ok(found.map(Media::into_result))
+    }
+
+    /// The manga, light novels included, that may be the one searched for, the closest first.
+    pub async fn search_manga(&self, query: &str) -> Result<Vec<MangaResult>> {
+        let found = self.search_media("MANGA", MANGA_FIELDS, query).await?;
+        Ok(found.into_iter().map(Media::into_manga).collect())
+    }
+
+    /// One manga by its id. `None` when AniList has none of that id.
+    pub async fn manga(&self, id: i64) -> Result<Option<MangaResult>> {
+        let found = self.one_media("MANGA", MANGA_FIELDS, id).await?;
+        Ok(found.map(Media::into_manga))
+    }
+
+    async fn search_media(&self, kind: &str, fields: &str, query: &str) -> Result<Vec<Media>> {
+        let graph = format!(
+            "query ($search: String, $size: Int) {{
+                Page(perPage: $size) {{
+                    media(search: $search, type: {kind}, sort: SEARCH_MATCH) {{ {fields} }}
+                }}
+            }}"
+        );
+        let variables = json!({ "search": query, "size": SEARCH_SIZE });
+        let reply: Reply<SearchData> = self.ask(&graph, variables).await?;
+        Ok(answer(reply)?.page.media)
+    }
+
+    async fn one_media(&self, kind: &str, fields: &str, id: i64) -> Result<Option<Media>> {
+        let graph = format!("query ($id: Int) {{ Media(id: $id, type: {kind}) {{ {fields} }} }}");
         let reply: Option<Reply<OneData>> =
             fetch_known(NAME, self.request(&graph, json!({ "id": id }))).await?;
         let Some(reply) = reply else {
             return Ok(None);
         };
-        Ok(answer(reply)?.media.map(Media::into_result))
+        Ok(answer(reply)?.media)
+    }
+
+    async fn ask<T: DeserializeOwned>(&self, query: &str, variables: Value) -> Result<T> {
+        fetch_json(NAME, self.request(query, variables)).await
     }
 
     fn request(&self, query: &str, variables: Value) -> reqwest::RequestBuilder {
@@ -179,21 +238,69 @@ fn answer<T>(reply: Reply<T>) -> Result<T> {
     }
 }
 
+/// The title to show, the romaji when it is not that one already, and the native one.
+fn titles(titles: Titles, id: i64) -> (String, Option<String>, Option<String>) {
+    let Titles {
+        romaji,
+        english,
+        native,
+    } = titles;
+    let title = (english.or_else(|| romaji.clone()))
+        .or_else(|| native.clone())
+        .unwrap_or_else(|| format!("AniList {id}"));
+    let romaji = romaji.filter(|romaji| *romaji != title);
+    (title, romaji, native)
+}
+
+/// Those who wrote and drew it, as one line. Translators, editors and the rest are left out.
+fn authors(staff: Option<Staff>) -> Option<String> {
+    let mut names: Vec<String> = Vec::new();
+    for credit in staff.map(|staff| staff.edges).unwrap_or_default() {
+        let role = credit.role.unwrap_or_default();
+        let is_author = ["Story", "Art", "Original"]
+            .iter()
+            .any(|kind| role.starts_with(kind));
+        if let Some(name) = credit.node.name.full.filter(|_| is_author)
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
 impl Media {
+    fn into_manga(self) -> MangaResult {
+        let (title, romaji, native) = titles(self.title, self.id);
+        MangaResult {
+            source: MediaSource::Anilist,
+            anilist_id: Some(self.id),
+            mal_id: self.id_mal,
+            title,
+            title_romaji: romaji,
+            title_native: native,
+            format: self.format.as_deref().and_then(manga_format),
+            country: self.country_of_origin,
+            chapters: self.chapters.filter(|count| *count > 0),
+            volumes: self.volumes.filter(|count| *count > 0),
+            published_on: self.start_date.and_then(FuzzyDate::into_date),
+            authors: authors(self.staff),
+            genres: self.genres,
+            summary: (self.description.as_deref())
+                .map(plain)
+                .filter(|text| !text.is_empty()),
+            cover_url: self.cover_image.and_then(|c| c.extra_large.or(c.large)),
+            cover_explicit: self.is_adult,
+            banner_url: self.banner_image,
+        }
+    }
+
     fn into_result(self) -> AnimeResult {
-        let Titles {
-            romaji,
-            english,
-            native,
-        } = self.title;
-        let title = (english.clone().or_else(|| romaji.clone()))
-            .or_else(|| native.clone())
-            .unwrap_or_else(|| format!("AniList {}", self.id));
-        // The romaji is kept apart only when it is not the title already.
-        let romaji = romaji.filter(|romaji| *romaji != title);
+        let (title, romaji, native) = titles(self.title, self.id);
         let cover = self.cover_image.and_then(|c| c.extra_large.or(c.large));
         AnimeResult {
-            anilist_id: self.id,
+            source: MediaSource::Anilist,
+            anilist_id: Some(self.id),
             mal_id: self.id_mal,
             title,
             title_romaji: romaji,
@@ -243,6 +350,15 @@ fn format(value: &str) -> Option<AnimeFormat> {
         "OVA" => AnimeFormat::Ova,
         "ONA" => AnimeFormat::Ona,
         "MUSIC" => AnimeFormat::Music,
+        _ => return None,
+    })
+}
+
+fn manga_format(value: &str) -> Option<MangaFormat> {
+    Some(match value {
+        "MANGA" => MangaFormat::Manga,
+        "NOVEL" => MangaFormat::Novel,
+        "ONE_SHOT" => MangaFormat::OneShot,
         _ => return None,
     })
 }

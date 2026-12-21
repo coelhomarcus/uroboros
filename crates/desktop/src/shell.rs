@@ -24,9 +24,12 @@ use crate::{
     views::{
         add_anime::AddAnime,
         add_game::AddGame,
+        add_manga::AddManga,
         anime::AnimeView,
         diary::DiaryView,
-        friends, game_box, game_page, page_head,
+        friends, game_box, game_page,
+        manga::MangaView,
+        page_head,
         platforms::PlatformView,
         settings::SettingsView,
         sidebar::{self, Sidebar},
@@ -81,6 +84,7 @@ pub struct Shell {
     diary: Entity<DiaryView>,
     wishlist: Entity<WishlistView>,
     anime: Entity<AnimeView>,
+    manga: Entity<MangaView>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
     vndb: Entity<PlatformView>,
@@ -136,6 +140,7 @@ impl Shell {
             diary: cx.new(|cx| DiaryView::new(window, cx)),
             wishlist: cx.new(|cx| WishlistView::new(window, cx)),
             anime: cx.new(|cx| AnimeView::new(window, cx)),
+            manga: cx.new(|cx| MangaView::new(window, cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
             playstation: cx.new(|cx| PlatformView::new(Platform::Playstation, window, cx)),
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
@@ -224,18 +229,18 @@ impl Shell {
             .on_click(|_, _, cx| AppState::open_tab(Tab::Accounts, cx));
         let add = (state.phase == Phase::Ready).then(|| {
             let wishes = route.section() == Some(Section::Wishes);
-            let anime = route.tab() == Some(Tab::Anime);
+            let tab = route.tab();
             bar_button("add-game", bar_icons::ADD)
-                .tooltip(if anime {
-                    "Adicionar anime"
-                } else if wishes {
-                    "Adicionar à Lista de desejos"
-                } else {
-                    "Adicionar à Biblioteca"
+                .tooltip(match tab {
+                    Some(Tab::Anime) => "Adicionar anime",
+                    Some(Tab::Manga) => "Adicionar mangá",
+                    _ if wishes => "Adicionar à Lista de desejos",
+                    _ => "Adicionar à Biblioteca",
                 })
-                .on_click(move |_, window, cx| match anime {
-                    true => add_anime(window, cx),
-                    false => add_game(wishes, window, cx),
+                .on_click(move |_, window, cx| match tab {
+                    Some(Tab::Anime) => add_anime(window, cx),
+                    Some(Tab::Manga) => add_manga(window, cx),
+                    _ => add_game(wishes, window, cx),
                 })
         });
         let reload = bar_reload_button(self.reloading)
@@ -325,7 +330,7 @@ impl Shell {
                 (Some(Tab::Profile), _) => {
                     crate::views::insights::loading(window, cx).into_any_element()
                 }
-                (_, Some(Section::Diary)) | (Some(Tab::Anime), _) => {
+                (_, Some(Section::Diary)) | (Some(Tab::Anime | Tab::Manga), _) => {
                     page_head::skeleton(Shape::Portrait, window).into_any_element()
                 }
                 (_, Some(Section::Wishes)) => {
@@ -349,6 +354,8 @@ impl Shell {
                 Route::Gallery => crate::views::gallery_page::render(window, cx),
                 Route::Anime | Route::AnimeShelf(_) => self.anime.clone().into_any_element(),
                 Route::AnimePage(id) => crate::views::anime_page::render(id, window, cx),
+                Route::Manga | Route::MangaShelf(_) => self.manga.clone().into_any_element(),
+                Route::MangaPage(id) => crate::views::manga_page::render(id, window, cx),
                 Route::Catalogue | Route::Shelf(_) => self.diary.clone().into_any_element(),
                 Route::Wishlist(_) => self.wishlist.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
@@ -386,6 +393,15 @@ fn add_anime(window: &mut Window, cx: &mut App) {
         _ => None,
     };
     AddAnime::open(status, window, cx);
+}
+
+/// Adds a manga to the shelf in sight, else to those meant to be read.
+fn add_manga(window: &mut Window, cx: &mut App) {
+    let status = match AppState::get(cx).route {
+        Route::MangaShelf(shelf) => shelf.status(),
+        _ => None,
+    };
+    AddManga::open(status, window, cx);
 }
 
 /// Side of the arrows, the easiest of the small buttons to miss.

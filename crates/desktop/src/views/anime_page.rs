@@ -23,7 +23,7 @@ use crate::{
     views::{
         anime::{self, status_icon, status_menu},
         game_page::banner,
-        manage,
+        mal, manage,
         tiles::PAGE_PADDING,
         watch_form::WatchForm,
     },
@@ -114,7 +114,12 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .child(synopsis(&anime))
         .child(history(&anime, &watches))
         .children((!anime.data.notes.trim().is_empty()).then(|| notes(&anime)));
-    let side = v_flex().flex_none().w(room.side).child(facts(&anime));
+    let side = v_flex()
+        .flex_none()
+        .w(room.side)
+        .gap_4()
+        .child(facts(&anime))
+        .children(mal::card(false, anime.data.mal_id, cx));
     let columns = if room.is_wide {
         h_flex()
             .items_start()
@@ -372,19 +377,37 @@ fn gear(anime: &Anime) -> impl IntoElement + use<> {
     let anime = anime.clone();
     manage::gear(move |menu, _| {
         let (refreshed, removed) = (anime.clone(), anime.clone());
-        let menu = match anime.data.anilist_id {
-            Some(anilist_id) => menu
-                .item(
-                    MenuItem::new("Atualizar pelo AniList", IconName::RefreshCw)
-                        .on_click(move |window, cx| refresh(&refreshed, window, cx)),
-                )
-                .item(
-                    MenuItem::new("Abrir no AniList", IconName::ExternalLink).on_click(
-                        move |_, cx| cx.open_url(&format!("https://anilist.co/anime/{anilist_id}")),
-                    ),
-                )
-                .separator(),
+        let data = &anime.data;
+        let source = match (data.anilist_id, data.mal_id) {
+            (Some(_), _) => Some("Atualizar pelo AniList"),
+            (None, Some(_)) => Some("Atualizar pelo MyAnimeList"),
+            (None, None) => None,
+        };
+        let menu = match source {
+            Some(label) => menu.item(
+                MenuItem::new(label, IconName::RefreshCw)
+                    .on_click(move |window, cx| refresh(&refreshed, window, cx)),
+            ),
             None => menu,
+        };
+        let menu = match data.anilist_id {
+            Some(anilist_id) => menu.item(
+                MenuItem::new("Abrir no AniList", IconName::ExternalLink).on_click(move |_, cx| {
+                    cx.open_url(&format!("https://anilist.co/anime/{anilist_id}"))
+                }),
+            ),
+            None => menu,
+        };
+        let menu = match data.mal_id {
+            Some(mal_id) => menu.item(
+                MenuItem::new("Abrir no MyAnimeList", IconName::ExternalLink)
+                    .on_click(move |_, cx| cx.open_url(&mal::page("anime", mal_id))),
+            ),
+            None => menu,
+        };
+        let menu = match source.is_some() || data.mal_id.is_some() {
+            true => menu.separator(),
+            false => menu,
         };
         menu.item(
             MenuItem::new("Remover do catálogo", IconName::Trash)
@@ -396,15 +419,21 @@ fn gear(anime: &Anime) -> impl IntoElement + use<> {
 /// Takes what AniList says of the anime now, such as how many episodes there are once it ends. Where
 /// the user stands with it, and what they wrote, stays.
 fn refresh(anime: &Anime, window: &mut Window, cx: &mut App) {
-    let Some(anilist_id) = anime.data.anilist_id else {
+    let (anilist_id, mal_id) = (anime.data.anilist_id, anime.data.mal_id);
+    if anilist_id.is_none() && mal_id.is_none() {
         return;
-    };
+    }
     let (id, mine) = (anime.id, anime.data.clone());
     submit(
         window,
         cx,
         move |api| async move {
-            let found = api.clone().anilist_anime(anilist_id).await?;
+            // From where it came, AniList when it is there too.
+            let found = match (anilist_id, mal_id) {
+                (Some(anilist_id), _) => api.clone().anilist_anime(anilist_id).await?,
+                (None, Some(mal_id)) => api.clone().mal_anime(mal_id).await?,
+                (None, None) => return Err(crate::api::ApiError::NotFound),
+            };
             let mut input = found.input();
             input.status = mine.status;
             input.started_on = mine.started_on;
@@ -417,7 +446,7 @@ fn refresh(anime: &Anime, window: &mut Window, cx: &mut App) {
         },
         |result, window, cx| {
             if let Ok(updated) = result {
-                toast::success("Anime atualizado pelo AniList", window, cx);
+                toast::success("Anime atualizado", window, cx);
                 let edit = crate::edit::Edit::from(updated);
                 AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
             }
@@ -629,12 +658,12 @@ fn facts(anime: &Anime) -> Div {
                 .children(data.genres.iter().cloned().map(tag)),
         ),
     };
-    card.when(data.anilist_id.is_none(), |card| {
+    card.when(data.anilist_id.is_none() && data.mal_id.is_none(), |card| {
         card.child(
             div()
                 .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
-                .child("Adicionado só pelo nome, sem dados do AniList."),
+                .child("Adicionado só pelo nome, sem dados do AniList nem do MyAnimeList."),
         )
     })
 }

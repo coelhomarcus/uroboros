@@ -19,10 +19,11 @@ use uroboros_shared::{
     AnimeInput, AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION,
     Backup, BoxArt, Collection, CollectionInput, CollectionTier, FinishedEntry, FinishedInput,
     FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput, GameStatus,
-    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, LogoPlace, MatchReport,
-    MergeGames, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider,
-    RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
-    WatchEntry, WatchInput,
+    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, LogoPlace, MalStats, Manga,
+    MangaInput, MangaResult, MatchReport, MediaSource, MergeGames, NewsItem, PageArt, Platform,
+    PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput, RemovedGame,
+    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest, WatchEntry,
+    WatchInput,
 };
 
 use crate::{
@@ -125,8 +126,18 @@ pub fn router(state: AppState) -> Router {
         .route("/anime/{id}", put(update_anime).delete(delete_anime))
         .route("/anime/search", get(search_anime))
         .route("/anime/anilist/{anilist_id}", get(anilist_anime))
+        .route("/anime/mal/{mal_id}", get(mal_anime))
+        .route("/anime/mal/{mal_id}/stats", get(mal_anime_stats))
         .route("/watched", post(create_watch))
         .route("/watched/{id}", put(update_watch).delete(delete_watch))
+        .route("/manga", post(create_manga))
+        .route("/manga/{id}", put(update_manga).delete(delete_manga))
+        .route("/manga/search", get(search_manga))
+        .route("/manga/anilist/{anilist_id}", get(anilist_manga))
+        .route("/manga/mal/{mal_id}", get(mal_manga))
+        .route("/manga/mal/{mal_id}/stats", get(mal_manga_stats))
+        .route("/read", post(create_read))
+        .route("/read/{id}", put(update_read).delete(delete_read))
         .route("/integrations", get(integrations))
         .route("/search", get(search))
         .route("/artwork", get(artwork))
@@ -455,19 +466,27 @@ async fn delete_anime(State(state): State<AppState>, Path(id): Path<i64>) -> Res
 }
 
 #[derive(Deserialize)]
-struct AnimeSearchParams {
+struct MediaSearch {
     q: String,
+    /// AniList unless MyAnimeList is asked for.
+    #[serde(default)]
+    source: MediaSource,
 }
 
 async fn search_anime(
     State(state): State<AppState>,
-    Query(params): Query<AnimeSearchParams>,
+    Query(params): Query<MediaSearch>,
 ) -> Result<Json<Vec<AnimeResult>>> {
     let query = params.q.trim();
     if query.is_empty() {
         return Ok(Json(vec![]));
     }
-    Ok(Json(state.integrations().search_anime(query).await?))
+    Ok(Json(
+        state
+            .integrations()
+            .search_anime(params.source, query)
+            .await?,
+    ))
 }
 
 /// What AniList says of one anime now. Nothing is saved: bringing one of the catalogue up to date
@@ -479,6 +498,48 @@ async fn anilist_anime(
     match state.integrations().anime(anilist_id).await? {
         Some(anime) => Ok(Json(anime)),
         None => Err(Error::NotFound("AniList anime")),
+    }
+}
+
+/// What MyAnimeList says of one anime now. Nothing is saved.
+async fn mal_anime(
+    State(state): State<AppState>,
+    Path(mal_id): Path<i64>,
+) -> Result<Json<AnimeResult>> {
+    match state.integrations().mal_anime(mal_id).await? {
+        Some(anime) => Ok(Json(anime)),
+        None => Err(Error::NotFound("MyAnimeList anime")),
+    }
+}
+
+/// How the users of MyAnimeList rate an anime now, for its page. Nothing is kept.
+async fn mal_anime_stats(
+    State(state): State<AppState>,
+    Path(mal_id): Path<i64>,
+) -> Result<Json<MalStats>> {
+    match state.integrations().mal_stats(false, mal_id).await? {
+        Some(stats) => Ok(Json(stats)),
+        None => Err(Error::NotFound("MyAnimeList anime")),
+    }
+}
+
+async fn mal_manga(
+    State(state): State<AppState>,
+    Path(mal_id): Path<i64>,
+) -> Result<Json<MangaResult>> {
+    match state.integrations().mal_manga(mal_id).await? {
+        Some(manga) => Ok(Json(manga)),
+        None => Err(Error::NotFound("MyAnimeList manga")),
+    }
+}
+
+async fn mal_manga_stats(
+    State(state): State<AppState>,
+    Path(mal_id): Path<i64>,
+) -> Result<Json<MalStats>> {
+    match state.integrations().mal_stats(true, mal_id).await? {
+        Some(stats) => Ok(Json(stats)),
+        None => Err(Error::NotFound("MyAnimeList manga")),
     }
 }
 
@@ -500,6 +561,75 @@ async fn update_watch(
 
 async fn delete_watch(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
     state.db.delete_watch(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn create_manga(
+    State(state): State<AppState>,
+    Json(input): Json<MangaInput>,
+) -> Result<(StatusCode, Json<Manga>)> {
+    let manga = state.db.create_manga(&clean_manga(input)?).await?;
+    Ok((StatusCode::CREATED, Json(manga)))
+}
+
+async fn update_manga(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<MangaInput>,
+) -> Result<Json<Manga>> {
+    Ok(Json(state.db.update_manga(id, &clean_manga(input)?).await?))
+}
+
+async fn delete_manga(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
+    state.db.delete_manga(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn search_manga(
+    State(state): State<AppState>,
+    Query(params): Query<MediaSearch>,
+) -> Result<Json<Vec<MangaResult>>> {
+    let query = params.q.trim();
+    if query.is_empty() {
+        return Ok(Json(vec![]));
+    }
+    Ok(Json(
+        state
+            .integrations()
+            .search_manga(params.source, query)
+            .await?,
+    ))
+}
+
+/// What AniList says of one manga now. Nothing is saved.
+async fn anilist_manga(
+    State(state): State<AppState>,
+    Path(anilist_id): Path<i64>,
+) -> Result<Json<MangaResult>> {
+    match state.integrations().manga(anilist_id).await? {
+        Some(manga) => Ok(Json(manga)),
+        None => Err(Error::NotFound("AniList manga")),
+    }
+}
+
+async fn create_read(
+    State(state): State<AppState>,
+    Json(input): Json<ReadInput>,
+) -> Result<(StatusCode, Json<ReadEntry>)> {
+    let entry = state.db.create_read(&clean_read(input)?).await?;
+    Ok((StatusCode::CREATED, Json(entry)))
+}
+
+async fn update_read(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<ReadInput>,
+) -> Result<Json<ReadEntry>> {
+    Ok(Json(state.db.update_read(id, &clean_read(input)?).await?))
+}
+
+async fn delete_read(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
+    state.db.delete_read(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1084,6 +1214,46 @@ fn clean_anime(mut input: AnimeInput) -> Result<AnimeInput> {
     Ok(input)
 }
 
+fn clean_manga(mut input: MangaInput) -> Result<MangaInput> {
+    input.title = input.title.trim().to_owned();
+    if input.title.is_empty() {
+        return Err(Error::Invalid("title must not be empty".into()));
+    }
+    check_images([&input.cover_url, &input.banner_url].map(Option::as_ref))?;
+    if input.chapters == Some(0) || input.volumes == Some(0) {
+        return Err(Error::Invalid("a manga has at least one chapter".into()));
+    }
+    if input
+        .chapters
+        .is_some_and(|chapters| input.progress > chapters)
+    {
+        return Err(Error::Invalid(
+            "the chapters read are more than there are".into(),
+        ));
+    }
+    input.title_romaji = clean_text(input.title_romaji);
+    input.title_native = clean_text(input.title_native);
+    input.authors = clean_text(input.authors);
+    input.summary = clean_text(input.summary);
+    Ok(input)
+}
+
+fn clean_read(input: ReadInput) -> Result<ReadInput> {
+    let watch = clean_watch(WatchInput {
+        anime_id: input.manga_id,
+        started_on: input.started_on,
+        finished_on: input.finished_on,
+        notes: String::new(),
+        rating: input.rating,
+    })?;
+    Ok(ReadInput {
+        started_on: watch.started_on,
+        finished_on: watch.finished_on,
+        rating: watch.rating,
+        ..input
+    })
+}
+
 fn clean_watch(input: WatchInput) -> Result<WatchInput> {
     if let (Some(start), Some(finish)) = (input.started_on, input.finished_on)
         && finish < start
@@ -1266,6 +1436,33 @@ fn check_backup(backup: &Backup) -> Result<()> {
         }
         if !valid_rating(watch.data.rating) {
             return invalid(format!("watch {} has an invalid rating", watch.id));
+        }
+    }
+    let (mut manga, mut on_anilist) = (HashSet::new(), HashSet::new());
+    for one in &backup.manga {
+        if !manga.insert(one.id) {
+            return invalid(format!("manga {} appears twice", one.id));
+        }
+        if one.data.title.trim().is_empty() {
+            return invalid(format!("manga {} has no title", one.id));
+        }
+        if one.data.anilist_id.is_some_and(|id| !on_anilist.insert(id)) {
+            return invalid(format!("manga {} is in the catalogue twice", one.id));
+        }
+        if one.data.chapters == Some(0) || one.data.volumes == Some(0) {
+            return invalid(format!("manga {} has no chapters", one.id));
+        }
+    }
+    let mut reads = HashSet::new();
+    for read in &backup.read {
+        if !reads.insert(read.id) {
+            return invalid(format!("read {} appears twice", read.id));
+        }
+        if !manga.contains(&read.data.manga_id) {
+            return invalid(format!("read {} has no manga", read.id));
+        }
+        if !valid_rating(read.data.rating) {
+            return invalid(format!("read {} has an invalid rating", read.id));
         }
     }
     Ok(())

@@ -159,6 +159,7 @@ impl Render for SettingsView {
                 .integration_group(Group::Accounts, window, cx)
                 .into_iter())
             .chain(self.integration_group(Group::Metadata, window, cx))
+            .chain(self.integration_group(Group::Media, window, cx))
             .chain(self.integration_group(Group::Boxes, window, cx))
             .collect(),
             SettingsTab::Hidden => vec![self.hidden_games(cx).into_any_element()],

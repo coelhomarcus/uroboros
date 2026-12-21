@@ -167,6 +167,9 @@ pub struct AppState {
     /// The logos and banners looked up for the pages opened since the app started, by what they are
     /// looked up by: the title and the Steam app.
     pub page_art: HashMap<(String, Option<i64>), Loaded<PageArt>>,
+    /// How MyAnimeList rates the anime and manga opened since the app started, by whether it is a
+    /// manga and its id there. Never saved: the numbers change.
+    pub mal_stats: HashMap<(bool, i64), Loaded<uroboros_shared::MalStats>>,
     /// The icon of each game asked for, by its id: `None` once looked for and not found.
     pub icons: HashMap<i64, Option<String>>,
     /// How far the check of the art of every page went, while it runs: done and in all.
@@ -227,6 +230,7 @@ impl AppState {
             friends: Friends::Pending,
             achievements: HashMap::new(),
             page_art: HashMap::new(),
+            mal_stats: HashMap::new(),
             icons: HashMap::new(),
             page_art_check: None,
             boxes: HashMap::new(),
@@ -433,6 +437,15 @@ impl AppState {
 
     pub fn game(&self, id: i64) -> Option<&Game> {
         self.index.game(&self.library, id)
+    }
+
+    pub fn manga(&self, id: i64) -> Option<&uroboros_shared::Manga> {
+        self.library.manga.iter().find(|manga| manga.id == id)
+    }
+
+    /// Each time a manga was read to its end, the latest first.
+    pub fn reads_of(&self, manga_id: i64) -> impl Iterator<Item = &uroboros_shared::ReadEntry> {
+        (self.library.read.iter()).filter(move |entry| entry.data.manga_id == manga_id)
     }
 
     pub fn anime(&self, id: i64) -> Option<&uroboros_shared::Anime> {

@@ -26,10 +26,11 @@ use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Anime, AnimeFormat,
     AnimeResult, AnimeSeason, AnimeStatus, Artwork, ArtworkGame, Backup, BoxArt, Collection,
     DatePrecision, FinishedEntry, FoundOffer, FriendOwner, FriendsProblem, GalleryImage, Game,
-    GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport,
-    NewsItem, NewsKind, PageArt, Platform, PlatformGame, PlayStationOffer, PlusTier, Presence,
-    PricePoint, RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, TimeSource,
-    TimeToBeat, Translation, TrophyGrade, WatchEntry,
+    GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MalStats, Manga,
+    MangaFormat, MangaResult, MangaStatus, MatchReport, MediaSource, NewsItem, NewsKind, PageArt,
+    Platform, PlatformGame, PlayStationOffer, PlusTier, Presence, PricePoint, ReadEntry,
+    RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, TimeSource, TimeToBeat,
+    Translation, TrophyGrade, WatchEntry,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -69,6 +70,7 @@ impl TestApp {
             steamgriddb_key: Some("sgdb-key".into()),
             rawg_key: Some("rawg-key".into()),
             deepl_key: Some("deepl-key:fx".into()),
+            mal_client_id: Some("mal-client".into()),
             steam_country: None,
         })
         .await
@@ -4054,7 +4056,11 @@ async fn anime_are_looked_up_on_anilist_without_a_key() {
     let first = &found[0];
     assert_eq!(first.title, "Frieren: Beyond Journey's End");
     assert_eq!(first.title_romaji.as_deref(), Some("Sousou no Frieren"));
-    assert_eq!((first.anilist_id, first.mal_id), (154587, Some(155587)));
+    assert_eq!(
+        (first.anilist_id, first.mal_id),
+        (Some(154587), Some(155587))
+    );
+    assert_eq!(first.source, MediaSource::Anilist);
     assert_eq!(first.format, Some(AnimeFormat::Tv));
     assert_eq!(
         (first.season, first.season_year),
@@ -4244,4 +4250,280 @@ async fn anime_round_trip_through_a_backup() {
     let (status, _) = other.send(Method::POST, "/api/restore", body.into()).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(other.library().await.anime.is_empty());
+}
+
+#[tokio::test]
+async fn manga_are_looked_up_on_anilist_with_their_authors() {
+    let app = TestApp::with_credentials(Credentials::default()).await;
+    let berserk = json!({
+        "id": 30002, "idMal": 2, "format": "MANGA", "chapters": null, "volumes": null,
+        "countryOfOrigin": "JP", "genres": ["Action"], "isAdult": false, "bannerImage": null,
+        "title": { "romaji": "Berserk", "english": "Berserk", "native": "ベルセルク" },
+        "startDate": { "year": 1989, "month": 8, "day": 25 },
+        "staff": { "edges": [
+            { "role": "Story & Art (vols 1-41)", "node": { "name": { "full": "Kentarou Miura" } } },
+            { "role": "Story & Art (vols 41- )", "node": { "name": { "full": "Studio Gaga" } } },
+            { "role": "Translator (Portuguese)", "node": { "name": { "full": "Someone" } } }
+        ] },
+        "description": "Guts, a former mercenary...",
+        "coverImage": { "extraLarge": "https://s4.anilist.co/b.jpg", "large": null }
+    });
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_string_contains("type: MANGA"))
+        .and(body_partial_json(
+            json!({ "variables": { "search": "berserk" } }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "Page": { "media": [berserk.clone()] } }
+        })))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_partial_json(json!({ "variables": { "id": 30002 } })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "data": { "Media": berserk } })),
+        )
+        .mount(&app.providers)
+        .await;
+
+    let found: Vec<MangaResult> = app
+        .ok(Method::GET, "/api/manga/search?q=berserk", Value::Null)
+        .await;
+    let first = &found[0];
+    assert_eq!(
+        (first.anilist_id, first.title.as_str()),
+        (Some(30002), "Berserk")
+    );
+    // The same as the title, so not repeated.
+    assert_eq!(first.title_romaji, None);
+    assert_eq!(first.format, Some(MangaFormat::Manga));
+    assert_eq!(first.country.as_deref(), Some("JP"));
+    assert_eq!((first.chapters, first.volumes), (None, None));
+    assert_eq!(first.published_on, "1989-08-25".parse().ok());
+    assert_eq!(
+        first.authors.as_deref(),
+        Some("Kentarou Miura, Studio Gaga")
+    );
+    let one: MangaResult = app
+        .ok(Method::GET, "/api/manga/anilist/30002", Value::Null)
+        .await;
+    assert_eq!(&one, first);
+}
+
+/// As domain rule 1 for games: reading a manga to its end is recorded only by the user.
+#[tokio::test]
+async fn manga_are_added_by_hand_and_read_ones_are_recorded_explicitly() {
+    let app = TestApp::new().await;
+    let manga: Manga = app
+        .ok(
+            Method::POST,
+            "/api/manga",
+            json!({ "title": "Vagabond", "status": "reading", "chapters": 327, "volumes": 37,
+                    "anilist_id": 30656, "country": "JP" }),
+        )
+        .await;
+    assert_eq!(manga.data.status, Some(MangaStatus::Reading));
+    let uri = format!("/api/manga/{}", manga.id);
+    let mut input = manga.data.clone();
+    input.progress = 120;
+    let counted: Manga = app.ok(Method::PUT, &uri, json!(input)).await;
+    assert_eq!(counted.data.progress, 120);
+
+    let mut too_far = input.clone();
+    too_far.progress = 400;
+    for (verb, uri, body) in [
+        (Method::PUT, uri.as_str(), json!(too_far)),
+        (
+            Method::POST,
+            "/api/manga",
+            json!({ "title": "x", "volumes": 0 }),
+        ),
+        (Method::POST, "/api/manga", json!(input)),
+        (
+            Method::POST,
+            "/api/read",
+            json!({ "manga_id": manga.id, "rating": 11 }),
+        ),
+    ] {
+        let (status, _) = app.send(verb, uri, Body::from(body.to_string())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    let read: ReadEntry = app
+        .ok(
+            Method::POST,
+            "/api/read",
+            json!({ "manga_id": manga.id, "finished_on": "2026-12-01", "rating": 10 }),
+        )
+        .await;
+    let library = app.library().await;
+    assert_eq!(library.read, std::slice::from_ref(&read));
+    let after = &library.manga[0].data;
+    assert_eq!((after.status, after.progress), (None, 0));
+    // Nothing of the anime or the games moved.
+    assert!(library.anime.is_empty() && library.finished.is_empty());
+
+    let backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    assert_eq!((backup.manga.len(), backup.read.len()), (1, 1));
+    let other = TestApp::new().await;
+    let body = serde_json::to_string(&backup).unwrap();
+    let (status, _) = other.send(Method::POST, "/api/restore", body.into()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let mut restored: Backup = other.ok(Method::GET, "/api/backup", Value::Null).await;
+    restored.created_at = backup.created_at;
+    assert_eq!(restored, backup);
+
+    let (status, _) = app.send(Method::DELETE, &uri, Body::empty()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let library = app.library().await;
+    assert!(library.manga.is_empty() && library.read.is_empty());
+}
+
+/// An anime as MyAnimeList's API describes it.
+fn mal_node(id: i64, title: &str, english: &str) -> Value {
+    json!({ "node": {
+        "id": id, "title": title,
+        "main_picture": { "medium": "https://cdn.myanimelist.net/m.jpg",
+                          "large": "https://cdn.myanimelist.net/l.jpg" },
+        "alternative_titles": { "synonyms": [], "en": english, "ja": "葬送のフリーレン" },
+        "start_date": "2023-09-29", "synopsis": "An elf mage.\n\n[Written by MAL Rewrite]",
+        "genres": [{ "id": 2, "name": "Adventure" }], "media_type": "tv", "num_episodes": 28,
+        "start_season": { "year": 2023, "season": "fall" },
+        "studios": [{ "id": 11, "name": "Madhouse" }], "nsfw": "white"
+    }})
+}
+
+#[tokio::test]
+async fn myanimelist_is_a_second_source_and_answers_when_anilist_fails() {
+    let app = TestApp::new().await;
+    Mock::given(method("GET"))
+        .and(path("/mal/anime"))
+        .and(has_header("X-MAL-Client-ID", "mal-client"))
+        .and(query_param("q", "frieren"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [mal_node(52991, "Sousou no Frieren", "Frieren: Beyond Journey's End")]
+        })))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mal/manga"))
+        .and(query_param("q", "berserk"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [{ "node": {
+            "id": 2, "title": "Berserk", "media_type": "manga", "num_chapters": 0,
+            "num_volumes": 0, "nsfw": "gray", "start_date": "1989-08",
+            "alternative_titles": { "en": "Berserk", "ja": "ベルセルク" },
+            "authors": [
+                { "node": { "first_name": "Kentarou", "last_name": "Miura" }, "role": "Story & Art" }
+            ]
+        }}]})))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mal/anime/52991"))
+        .and(query_param_contains("fields", "num_list_users"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 52991, "mean": 9.3, "rank": 1, "popularity": 150, "num_list_users": 1_200_000
+        })))
+        .mount(&app.providers)
+        .await;
+    // AniList is down.
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&app.providers)
+        .await;
+
+    let asked: Vec<AnimeResult> = app
+        .ok(
+            Method::GET,
+            "/api/anime/search?q=frieren&source=mal",
+            Value::Null,
+        )
+        .await;
+    let fallback: Vec<AnimeResult> = app
+        .ok(Method::GET, "/api/anime/search?q=frieren", Value::Null)
+        .await;
+    assert_eq!(asked, fallback);
+    let frieren = &asked[0];
+    assert_eq!(frieren.source, MediaSource::Mal);
+    assert_eq!((frieren.anilist_id, frieren.mal_id), (None, Some(52991)));
+    assert_eq!(frieren.title, "Frieren: Beyond Journey's End");
+    assert_eq!(frieren.title_romaji.as_deref(), Some("Sousou no Frieren"));
+    assert_eq!(
+        (frieren.season, frieren.season_year),
+        (Some(AnimeSeason::Fall), Some(2023))
+    );
+    assert_eq!(frieren.episodes, Some(28));
+    assert_eq!(frieren.summary.as_deref(), Some("An elf mage."));
+    assert_eq!(
+        frieren.cover_url.as_deref(),
+        Some("https://cdn.myanimelist.net/l.jpg")
+    );
+    // Too short for MyAnimeList, which would refuse it.
+    let short: Vec<AnimeResult> = app
+        .ok(
+            Method::GET,
+            "/api/anime/search?q=ab&source=mal",
+            Value::Null,
+        )
+        .await;
+    assert!(short.is_empty());
+
+    let manga: Vec<MangaResult> = app
+        .ok(
+            Method::GET,
+            "/api/manga/search?q=berserk&source=mal",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(manga[0].authors.as_deref(), Some("Kentarou Miura"));
+    assert_eq!((manga[0].chapters, manga[0].volumes), (None, None));
+    assert_eq!(manga[0].published_on, "1989-08-01".parse().ok());
+
+    let stats: MalStats = app
+        .ok(Method::GET, "/api/anime/mal/52991/stats", Value::Null)
+        .await;
+    assert_eq!(
+        (stats.mean, stats.rank, stats.members),
+        (Some(9.3), Some(1), Some(1_200_000))
+    );
+
+    // Added from MyAnimeList, the same anime is refused when it comes again.
+    let input = frieren.input();
+    let _: Anime = app.ok(Method::POST, "/api/anime", json!(input)).await;
+    let (status, _) = app
+        .send(
+            Method::POST,
+            "/api/anime",
+            Body::from(json!(input).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn myanimelist_without_a_client_id_says_so_and_anilist_errors_stay() {
+    let app = TestApp::with_credentials(Credentials::default()).await;
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&app.providers)
+        .await;
+    let (status, _) = app
+        .send(
+            Method::GET,
+            "/api/anime/search?q=frieren&source=mal",
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // With nobody to answer instead, the failure of AniList is what the user sees.
+    let (status, _) = app
+        .send(Method::GET, "/api/anime/search?q=frieren", Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let status: IntegrationStatus = app.ok(Method::GET, "/api/integrations", Value::Null).await;
+    assert!(!status.mal);
 }

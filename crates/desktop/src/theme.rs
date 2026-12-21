@@ -12,7 +12,7 @@ use std::{
 use gpui_kit::base::{ScrollbarStyles, Theme as BaseTheme};
 use gpui_kit::component::{Theme, ThemeMode, ThemeToken};
 use gpui_kit::{App, BoxShadow, Hsla, Pixels, Point, Styled, hsla, px, rgb};
-use uroboros_shared::{AnimeStatus, GameStatus};
+use uroboros_shared::{AnimeStatus, GameStatus, MangaStatus};
 
 use crate::{config::Scheme, widgets::tinted};
 
@@ -461,6 +461,16 @@ pub fn anime_status_color(status: AnimeStatus) -> Hsla {
         AnimeStatus::Planning => status_color(GameStatus::Backlog),
         AnimeStatus::Paused => status_color(GameStatus::Paused),
         AnimeStatus::Dropped => status_color(GameStatus::Dropped),
+    }
+}
+
+/// The colours of the shelves of the manga, those of the anime that mean the same.
+pub fn manga_status_color(status: MangaStatus) -> Hsla {
+    match status {
+        MangaStatus::Reading => anime_status_color(AnimeStatus::Watching),
+        MangaStatus::Planning => anime_status_color(AnimeStatus::Planning),
+        MangaStatus::Paused => anime_status_color(AnimeStatus::Paused),
+        MangaStatus::Dropped => anime_status_color(AnimeStatus::Dropped),
     }
 }
 

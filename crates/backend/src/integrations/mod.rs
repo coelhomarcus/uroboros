@@ -6,6 +6,7 @@ mod gametdb;
 mod hltb;
 mod igdb;
 mod launchbox;
+mod mal;
 mod playstation;
 mod rawg;
 mod steam;
@@ -23,8 +24,9 @@ use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, AnimeResult,
     Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FoundOffer, FriendOwner,
-    FriendsProblem, IntegrationStatus, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer,
-    Provider, SearchResult, Showcase, StorePrice, TimeToBeat,
+    FriendsProblem, IntegrationStatus, MalStats, MangaResult, MediaSource, NewsItem, PageArt,
+    Platform, PlatformGame, PlayStationOffer, Provider, SearchResult, Showcase, StorePrice,
+    TimeToBeat,
 };
 
 use crate::{
@@ -89,6 +91,7 @@ pub struct Endpoints {
     pub gametdb_art: String,
     pub launchbox: String,
     pub anilist: String,
+    pub mal: String,
     /// `None` lets the DeepL key pick between the free and the paid API.
     pub deepl: Option<String>,
 }
@@ -114,6 +117,7 @@ impl Default for Endpoints {
             gametdb_art: "https://art.gametdb.com".into(),
             launchbox: "https://gamesdb.launchbox-app.com".into(),
             anilist: "https://graphql.anilist.co".into(),
+            mal: "https://api.myanimelist.net/v2".into(),
             deepl: None,
         }
     }
@@ -141,6 +145,7 @@ impl Endpoints {
             gametdb_art: format!("{base}/gametdb-art"),
             launchbox: format!("{base}/launchbox"),
             anilist: format!("{base}/anilist"),
+            mal: format!("{base}/mal"),
             deepl: Some(format!("{base}/deepl")),
         }
     }
@@ -194,6 +199,7 @@ pub struct Integrations {
     gametdb: gametdb::GameTdb,
     launchbox: launchbox::LaunchBox,
     anilist: anilist::AniList,
+    mal: mal::Mal,
     deepl: deepl::DeepL,
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
     profiles: Mutex<Option<(Instant, Vec<AccountProfile>)>>,
@@ -248,6 +254,7 @@ impl Integrations {
             gametdb: gametdb::GameTdb::new(http.clone(), endpoints.gametdb, endpoints.gametdb_art),
             launchbox: launchbox::LaunchBox::new(http.clone(), endpoints.launchbox),
             anilist: anilist::AniList::new(http.clone(), endpoints.anilist),
+            mal: mal::Mal::new(http.clone(), endpoints.mal, credentials.mal_client_id),
             deepl: deepl::DeepL::new(http, endpoints.deepl, credentials.deepl_key),
             profiles: Mutex::new(None),
             friends: Mutex::default(),
@@ -264,6 +271,7 @@ impl Integrations {
             steamgriddb: self.steamgriddb.is_configured(),
             rawg: self.rawg.is_configured(),
             deepl: self.deepl.is_configured(),
+            mal: self.mal.is_configured(),
         }
     }
 
@@ -280,14 +288,60 @@ impl Integrations {
         }
     }
 
-    /// The anime of AniList that may be the one searched for. AniList needs no key.
-    pub async fn search_anime(&self, query: &str) -> Result<Vec<AnimeResult>> {
-        self.anilist.search(query).await
+    /// The anime of `source` that may be the one searched for. When AniList fails and MyAnimeList
+    /// can be asked, it answers instead: each result says where it came from.
+    pub async fn search_anime(&self, source: MediaSource, query: &str) -> Result<Vec<AnimeResult>> {
+        match source {
+            MediaSource::Mal => self.mal.search_anime(query).await,
+            MediaSource::Anilist => match self.anilist.search(query).await {
+                Err(error) if self.mal.is_configured() => {
+                    tracing::warn!(%error, "AniList failed, searching MyAnimeList instead");
+                    self.mal.search_anime(query).await.map_err(|_| error)
+                }
+                found => found,
+            },
+        }
+    }
+
+    /// What MyAnimeList says of one anime now.
+    pub async fn mal_anime(&self, mal_id: i64) -> Result<Option<AnimeResult>> {
+        self.mal.anime(mal_id).await
+    }
+
+    /// How the users of MyAnimeList rate an anime, or a manga when `is_manga`.
+    pub async fn mal_stats(&self, is_manga: bool, mal_id: i64) -> Result<Option<MalStats>> {
+        let kind = if is_manga { "manga" } else { "anime" };
+        self.mal.stats(kind, mal_id).await
     }
 
     /// What AniList says of one anime now, to bring one of the catalogue up to date.
     pub async fn anime(&self, anilist_id: i64) -> Result<Option<AnimeResult>> {
         self.anilist.anime(anilist_id).await
+    }
+
+    /// The manga of `source`, light novels included, that may be the one searched for. MyAnimeList
+    /// answers when AniList fails, as for the anime.
+    pub async fn search_manga(&self, source: MediaSource, query: &str) -> Result<Vec<MangaResult>> {
+        match source {
+            MediaSource::Mal => self.mal.search_manga(query).await,
+            MediaSource::Anilist => match self.anilist.search_manga(query).await {
+                Err(error) if self.mal.is_configured() => {
+                    tracing::warn!(%error, "AniList failed, searching MyAnimeList instead");
+                    self.mal.search_manga(query).await.map_err(|_| error)
+                }
+                found => found,
+            },
+        }
+    }
+
+    /// What MyAnimeList says of one manga now.
+    pub async fn mal_manga(&self, mal_id: i64) -> Result<Option<MangaResult>> {
+        self.mal.manga(mal_id).await
+    }
+
+    /// What AniList says of one manga now.
+    pub async fn manga(&self, anilist_id: i64) -> Result<Option<MangaResult>> {
+        self.anilist.manga(anilist_id).await
     }
 
     /// Everything the account reports, wishlist included.

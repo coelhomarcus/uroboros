@@ -6,8 +6,8 @@
 use std::cmp::Reverse;
 
 use uroboros_shared::{
-    Anime, ChosenArtwork, Collection, FinishedEntry, GalleryImage, Game, Library, Platform,
-    PlatformGame, WatchEntry,
+    Anime, ChosenArtwork, Collection, FinishedEntry, GalleryImage, Game, Library, Manga, Platform,
+    PlatformGame, ReadEntry, WatchEntry,
 };
 
 #[derive(Debug, Clone)]
@@ -46,6 +46,25 @@ pub enum Edit {
     /// A new watch: the server also takes its anime off its shelf and starts its count over.
     WatchCreated(WatchEntry),
     WatchRemoved(i64),
+    Manga(Box<Manga>),
+    /// Its reads go with it.
+    MangaRemoved(i64),
+    Read(ReadEntry),
+    /// A new read: the server also takes its manga off its shelf and starts its count over.
+    ReadCreated(ReadEntry),
+    ReadRemoved(i64),
+}
+
+impl From<Manga> for Edit {
+    fn from(manga: Manga) -> Self {
+        Self::Manga(Box::new(manga))
+    }
+}
+
+impl From<ReadEntry> for Edit {
+    fn from(entry: ReadEntry) -> Self {
+        Self::Read(entry)
+    }
 }
 
 impl From<Anime> for Edit {
@@ -231,7 +250,46 @@ pub fn apply(library: &mut Library, edit: Edit) {
             put_watch(library, entry);
         }
         Edit::WatchRemoved(id) => library.watched.retain(|entry| entry.id != id),
+        Edit::Manga(manga) => put_manga(library, *manga),
+        Edit::MangaRemoved(id) => {
+            library.manga.retain(|manga| manga.id != id);
+            library.read.retain(|entry| entry.data.manga_id != id);
+        }
+        Edit::Read(entry) => put_read(library, entry),
+        Edit::ReadCreated(entry) => {
+            if let Some(manga) = (library.manga.iter_mut()).find(|m| m.id == entry.data.manga_id) {
+                manga.data.status = None;
+                manga.data.started_on = None;
+                manga.data.progress = 0;
+            }
+            put_read(library, entry);
+        }
+        Edit::ReadRemoved(id) => library.read.retain(|entry| entry.id != id),
     }
+}
+
+/// The server orders the manga by title.
+fn put_manga(library: &mut Library, manga: Manga) {
+    let all = &mut library.manga;
+    all.retain(|other| other.id != manga.id);
+    let key = |manga: &Manga| (manga.data.title.to_lowercase(), manga.id);
+    let new = key(&manga);
+    let at = all.partition_point(|other| key(other) < new);
+    all.insert(at, manga);
+}
+
+/// The latest read first.
+fn put_read(library: &mut Library, entry: ReadEntry) {
+    let read = &mut library.read;
+    read.retain(|other| other.id != entry.id);
+    read.push(entry);
+    read.sort_by_key(|entry| {
+        (
+            Reverse(entry.data.finished_on),
+            Reverse(entry.data.started_on),
+            Reverse(entry.id),
+        )
+    });
 }
 
 /// The server orders the anime by title, as the games.

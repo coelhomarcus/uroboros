@@ -3,7 +3,7 @@
 use gpui_kit::{App, Context};
 use uroboros_shared::GameStatus;
 
-use super::{AppState, SettingsTab};
+use super::{AppState, Loaded, SettingsTab};
 use crate::nav::{Route, Section, Tab};
 
 impl AppState {
@@ -88,6 +88,19 @@ impl AppState {
         });
     }
 
+    /// Leaves the page of a manga being removed, for good.
+    pub fn leave_manga(id: i64, cx: &mut App) {
+        Self::global(cx).update(cx, |state, cx| {
+            let page = Route::MangaPage(id);
+            state.history.forget(page, state.route);
+            if state.route == page {
+                let previous = state.history.back(page).unwrap_or(Route::Manga);
+                state.history.forget(page, previous);
+                state.show(previous, cx);
+            }
+        });
+    }
+
     fn show(&mut self, route: Route, cx: &mut Context<Self>) {
         if self.route != route {
             self.route = route;
@@ -98,6 +111,20 @@ impl AppState {
         if let Some(id) = self.page_game(route) {
             self.load_game_page(id, cx);
         }
+        let mal = match route {
+            Route::AnimePage(id) => self
+                .anime(id)
+                .and_then(|a| a.data.mal_id)
+                .map(|m| (false, m)),
+            Route::MangaPage(id) => self
+                .manga(id)
+                .and_then(|m| m.data.mal_id)
+                .map(|m| (true, m)),
+            _ => None,
+        };
+        if let Some((is_manga, mal_id)) = mal {
+            self.load_mal_stats(is_manga, mal_id, cx);
+        }
     }
 
     /// The catalogue game whose page a route shows: in the diary or among the wishes.
@@ -106,6 +133,35 @@ impl AppState {
             Route::Game(id) | Route::Wished(id) => Some(id),
             _ => None,
         }
+    }
+
+    /// How MyAnimeList rates what a page shows, once a run: the numbers do not change by the minute.
+    fn load_mal_stats(&mut self, is_manga: bool, mal_id: i64, cx: &mut Context<Self>) {
+        let key = (is_manga, mal_id);
+        if !self.integrations.mal
+            || matches!(
+                self.mal_stats.get(&key),
+                Some(Loaded::Pending | Loaded::Ready(_))
+            )
+        {
+            return;
+        }
+        let Some(api) = self.api() else { return };
+        self.mal_stats.insert(key, Loaded::Pending);
+        let request = api.spawn(move |api| api.mal_stats(is_manga, mal_id));
+        cx.spawn(async move |this, cx| {
+            let result = super::flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(stats) => Loaded::Ready(stats),
+                    Err(error) => Loaded::Failed(error.to_string().into()),
+                };
+                this.mal_stats.insert(key, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn open_settings(tab: SettingsTab, cx: &mut App) {

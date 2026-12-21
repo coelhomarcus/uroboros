@@ -18,8 +18,9 @@ use uroboros_shared::{
     AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, Collection,
     CollectionInput, CollectionTier, ErrorBody, FinishedEntry, FinishedInput, FoundOffer,
     FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput, HidePlatformGame,
-    IntegrationStatus, Library, LinkPlatformGame, MatchReport, MergeGames, NewsItem, PageArt,
-    Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, RemovedGame, SearchResult,
+    IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga, MangaInput, MangaResult,
+    MatchReport, MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame,
+    PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput, RemovedGame, SearchResult,
     Showcase, StorePrice, SyncReport, Tier, Translation, TranslationRequest, WatchEntry,
     WatchInput,
 };
@@ -166,10 +167,27 @@ impl Api {
         self.delete(&format!("anime/{id}")).await
     }
 
-    /// The anime of AniList that may be the one searched for.
-    pub async fn search_anime(self, query: String) -> ApiResult<Vec<AnimeResult>> {
-        let request = (self.request(Method::GET, "anime/search")?).query(&[("q", &query)]);
+    /// The anime of `source` that may be the one searched for. MyAnimeList answers when AniList
+    /// fails, and each result says where it came from.
+    pub async fn search_anime(
+        self,
+        source: MediaSource,
+        query: String,
+    ) -> ApiResult<Vec<AnimeResult>> {
+        let request = (self.request(Method::GET, "anime/search")?)
+            .query(&[("q", &query), ("source", source.as_str())]);
         self.decode(request).await
+    }
+
+    /// What MyAnimeList says of one anime now.
+    pub async fn mal_anime(self, mal_id: i64) -> ApiResult<AnimeResult> {
+        self.get(&format!("anime/mal/{mal_id}")).await
+    }
+
+    /// How the users of MyAnimeList rate an anime, or a manga when `is_manga`, now.
+    pub async fn mal_stats(self, is_manga: bool, mal_id: i64) -> ApiResult<MalStats> {
+        let kind = if is_manga { "manga" } else { "anime" };
+        self.get(&format!("{kind}/mal/{mal_id}/stats")).await
     }
 
     /// What AniList says of one anime now.
@@ -188,6 +206,53 @@ impl Api {
 
     pub async fn delete_watch(&self, id: i64) -> ApiResult<()> {
         self.delete(&format!("watched/{id}")).await
+    }
+
+    pub async fn create_manga(&self, input: MangaInput) -> ApiResult<Manga> {
+        self.with_body(Method::POST, "manga", &input).await
+    }
+
+    pub async fn update_manga(&self, id: i64, input: MangaInput) -> ApiResult<Manga> {
+        self.with_body(Method::PUT, &format!("manga/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_manga(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("manga/{id}")).await
+    }
+
+    /// The manga of `source` that may be the one searched for.
+    pub async fn search_manga(
+        self,
+        source: MediaSource,
+        query: String,
+    ) -> ApiResult<Vec<MangaResult>> {
+        let request = (self.request(Method::GET, "manga/search")?)
+            .query(&[("q", &query), ("source", source.as_str())]);
+        self.decode(request).await
+    }
+
+    /// What MyAnimeList says of one manga now.
+    pub async fn mal_manga(self, mal_id: i64) -> ApiResult<MangaResult> {
+        self.get(&format!("manga/mal/{mal_id}")).await
+    }
+
+    /// What AniList says of one manga now.
+    pub async fn anilist_manga(self, anilist_id: i64) -> ApiResult<MangaResult> {
+        self.get(&format!("manga/anilist/{anilist_id}")).await
+    }
+
+    pub async fn create_read(&self, input: ReadInput) -> ApiResult<ReadEntry> {
+        self.with_body(Method::POST, "read", &input).await
+    }
+
+    pub async fn update_read(&self, id: i64, input: ReadInput) -> ApiResult<ReadEntry> {
+        self.with_body(Method::PUT, &format!("read/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_read(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("read/{id}")).await
     }
 
     pub async fn create_finished(&self, input: FinishedInput) -> ApiResult<FinishedEntry> {

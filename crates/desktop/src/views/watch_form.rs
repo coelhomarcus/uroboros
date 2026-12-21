@@ -1,4 +1,5 @@
-//! Dialog to record or edit one time an anime was watched to its end. Only the user writes these.
+//! Dialog to record or edit one time an anime was watched, or a manga read, to its end. Only the user
+//! writes these.
 
 use chrono::Local;
 use gpui_kit::component::{
@@ -7,7 +8,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Anime, WatchEntry, WatchInput};
+use uroboros_shared::{Anime, Manga, ReadEntry, ReadInput, WatchEntry, WatchInput};
 
 use crate::{
     edit::Edit,
@@ -25,8 +26,42 @@ use crate::{
 /// Everything the user can change in the form.
 type Fields = ([SharedString; 3], Option<u8>);
 
+/// What was seen to its end.
+#[derive(Clone, Copy)]
+enum Work {
+    Anime(i64),
+    Manga(i64),
+}
+
+impl Work {
+    /// Its title, cover and who made it, as the catalogue has them now.
+    fn shown(self, cx: &App) -> Option<(String, Option<String>, bool, Option<String>)> {
+        let state = AppState::get(cx);
+        match self {
+            Self::Anime(id) => state.anime(id).map(|anime| {
+                let data = &anime.data;
+                (
+                    data.title.clone(),
+                    data.cover_url.clone(),
+                    data.cover_explicit,
+                    data.studio.clone(),
+                )
+            }),
+            Self::Manga(id) => state.manga(id).map(|manga| {
+                let data = &manga.data;
+                (
+                    data.title.clone(),
+                    data.cover_url.clone(),
+                    data.cover_explicit,
+                    data.authors.clone(),
+                )
+            }),
+        }
+    }
+}
+
 pub struct WatchForm {
-    anime_id: i64,
+    work: Work,
     entry_id: Option<i64>,
     started_on: Entity<DateField>,
     finished_on: Entity<DateField>,
@@ -37,36 +72,114 @@ pub struct WatchForm {
     opened: Option<Fields>,
 }
 
+/// When it was seen and how it went, as both kinds of record have it.
+struct Record {
+    started_on: Option<chrono::NaiveDate>,
+    finished_on: Option<chrono::NaiveDate>,
+    notes: String,
+    rating: Option<u8>,
+}
+
 impl WatchForm {
     /// Records that the user watched `anime` to its end, today unless they say otherwise.
     pub fn open_new(anime: &Anime, window: &mut Window, cx: &mut App) {
-        let input = WatchInput {
-            anime_id: anime.id,
+        let record = Record {
             started_on: anime.data.started_on,
             finished_on: Some(Local::now().date_naive()),
-            ..WatchInput::default()
+            notes: String::new(),
+            rating: None,
         };
-        Self::open("Registrar assistido", anime, None, input, window, cx);
+        let title = anime.data.title.clone();
+        Self::open(
+            "Registrar assistido",
+            Work::Anime(anime.id),
+            title,
+            None,
+            record,
+            window,
+            cx,
+        );
     }
 
     pub fn open_edit(entry: &WatchEntry, window: &mut Window, cx: &mut App) {
-        let Some(anime) = AppState::get(cx).anime(entry.data.anime_id).cloned() else {
+        let Some(anime) = AppState::get(cx).anime(entry.data.anime_id) else {
             return;
         };
-        let input = entry.data.clone();
-        Self::open("Editar registro", &anime, Some(entry.id), input, window, cx);
+        let title = anime.data.title.clone();
+        let data = entry.data.clone();
+        let record = Record {
+            started_on: data.started_on,
+            finished_on: data.finished_on,
+            notes: data.notes,
+            rating: data.rating,
+        };
+        let work = Work::Anime(data.anime_id);
+        Self::open(
+            "Editar registro",
+            work,
+            title,
+            Some(entry.id),
+            record,
+            window,
+            cx,
+        );
+    }
+
+    /// Records that the user read `manga` to its end, today unless they say otherwise.
+    pub fn open_new_read(manga: &Manga, window: &mut Window, cx: &mut App) {
+        let record = Record {
+            started_on: manga.data.started_on,
+            finished_on: Some(Local::now().date_naive()),
+            notes: String::new(),
+            rating: None,
+        };
+        let title = manga.data.title.clone();
+        Self::open(
+            "Registrar lido",
+            Work::Manga(manga.id),
+            title,
+            None,
+            record,
+            window,
+            cx,
+        );
+    }
+
+    pub fn open_edit_read(entry: &ReadEntry, window: &mut Window, cx: &mut App) {
+        let Some(manga) = AppState::get(cx).manga(entry.data.manga_id) else {
+            return;
+        };
+        let title = manga.data.title.clone();
+        let data = entry.data.clone();
+        let record = Record {
+            started_on: data.started_on,
+            finished_on: data.finished_on,
+            notes: data.notes,
+            rating: data.rating,
+        };
+        let work = Work::Manga(data.manga_id);
+        Self::open(
+            "Editar registro",
+            work,
+            title,
+            Some(entry.id),
+            record,
+            window,
+            cx,
+        );
     }
 
     fn open(
         action: &'static str,
-        anime: &Anime,
+        work: Work,
+        title: String,
         entry_id: Option<i64>,
-        input: WatchInput,
+        record: Record,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let name: SharedString = anime.data.title.clone().into();
-        let form = cx.new(|cx| Self::new(entry_id, input, window, cx));
+        let name: SharedString = title.into();
+        let form = cx.new(|cx| Self::new(work, entry_id, record, window, cx));
         let edited = form.clone();
         let is_dirty = move |cx: &App| edited.read(cx).is_dirty(cx);
         open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
@@ -85,23 +198,28 @@ impl WatchForm {
     }
 
     fn new(
+        work: Work,
         entry_id: Option<i64>,
-        input: WatchInput,
+        record: Record,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let placeholder = match work {
+            Work::Anime(_) => "O que achou? O final, os personagens, com quem assistiu...",
+            Work::Manga(_) => "O que achou? O final, os personagens, a arte...",
+        };
         let mut form = Self {
-            anime_id: input.anime_id,
+            work,
             entry_id,
-            started_on: date_input(input.started_on, window, cx),
-            finished_on: date_input(input.finished_on, window, cx),
+            started_on: date_input(record.started_on, window, cx),
+            finished_on: date_input(record.finished_on, window, cx),
             notes: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(5)
-                    .placeholder("O que achou? O final, os personagens, com quem assistiu...")
-                    .default_value(input.notes)
+                    .placeholder(placeholder)
+                    .default_value(record.notes)
             }),
-            rating: cx.new(|_| RatingPicker::new(input.rating)),
+            rating: cx.new(|_| RatingPicker::new(record.rating)),
             saving: false,
             opened: None,
         };
@@ -140,14 +258,9 @@ impl WatchForm {
         {
             return notify_error("O término está antes do início.", window, cx);
         }
-        let input = WatchInput {
-            anime_id: self.anime_id,
-            started_on,
-            finished_on,
-            notes: self.notes.read(cx).value().trim().to_owned(),
-            rating: self.rating.read(cx).rating,
-        };
-        let entry_id = self.entry_id;
+        let notes = self.notes.read(cx).value().trim().to_owned();
+        let rating = self.rating.read(cx).rating;
+        let (entry_id, work) = (self.entry_id, self.work);
         self.saving = true;
         cx.notify();
         let form = cx.entity().downgrade();
@@ -155,9 +268,33 @@ impl WatchForm {
             window,
             cx,
             move |api| async move {
-                Ok(match entry_id {
-                    Some(id) => Edit::Watch(api.update_watch(id, input).await?),
-                    None => Edit::WatchCreated(api.create_watch(input).await?),
+                Ok(match work {
+                    Work::Anime(anime_id) => {
+                        let input = WatchInput {
+                            anime_id,
+                            started_on,
+                            finished_on,
+                            notes,
+                            rating,
+                        };
+                        match entry_id {
+                            Some(id) => Edit::Watch(api.update_watch(id, input).await?),
+                            None => Edit::WatchCreated(api.create_watch(input).await?),
+                        }
+                    }
+                    Work::Manga(manga_id) => {
+                        let input = ReadInput {
+                            manga_id,
+                            started_on,
+                            finished_on,
+                            notes,
+                            rating,
+                        };
+                        match entry_id {
+                            Some(id) => Edit::Read(api.update_read(id, input).await?),
+                            None => Edit::ReadCreated(api.create_read(input).await?),
+                        }
+                    }
                 })
             },
             move |result, window, cx| {
@@ -170,9 +307,10 @@ impl WatchForm {
                     return;
                 };
                 window.close_dialog(cx);
-                match entry_id {
-                    None => toast::finished("Assistido registrado", window, cx),
-                    Some(_) => toast::success("Registro atualizado", window, cx),
+                match (entry_id, work) {
+                    (None, Work::Anime(_)) => toast::finished("Assistido registrado", window, cx),
+                    (None, Work::Manga(_)) => toast::finished("Lido registrado", window, cx),
+                    (Some(_), _) => toast::success("Registro atualizado", window, cx),
                 }
                 AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
             },
@@ -181,9 +319,10 @@ impl WatchForm {
 
     fn footer(form: &Entity<Self>, cx: &App) -> Div {
         let this = form.read(cx);
-        let label = match this.entry_id {
-            Some(_) => "Salvar",
-            None => "Registrar assistido",
+        let label = match (this.entry_id, this.work) {
+            (Some(_), _) => "Salvar",
+            (None, Work::Anime(_)) => "Registrar assistido",
+            (None, Work::Manga(_)) => "Registrar lido",
         };
         let saving = this.saving;
         let form = form.clone();
@@ -195,25 +334,19 @@ impl WatchForm {
 
 impl Render for WatchForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let anime = AppState::get(cx).anime(self.anime_id).cloned();
+        let shown = self.work.shown(cx);
         let subject = v_flex()
             .flex_none()
             .w(COVER_WIDTH)
             .gap_3()
-            .children(anime.as_ref().map(|anime| {
-                cover_image(
-                    &anime.data.title,
-                    anime.data.cover_url.as_deref(),
-                    anime.data.cover_explicit,
-                    COVER_WIDTH,
-                    cx,
-                )
+            .children(shown.clone().map(|(title, cover, explicit, _)| {
+                cover_image(&title, cover.as_deref(), explicit, COVER_WIDTH, cx)
             }))
-            .children(anime.and_then(|anime| anime.data.studio).map(|studio| {
+            .children(shown.and_then(|(_, _, _, by)| by).map(|by| {
                 div()
                     .text_step(theme::CAPTION)
                     .text_color(color(theme::MUTED))
-                    .child(studio)
+                    .child(by)
             }));
         let controls = v_flex()
             .flex_1()

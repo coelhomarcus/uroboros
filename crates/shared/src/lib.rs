@@ -819,11 +819,53 @@ pub struct NextEpisode {
     pub airs_at: DateTime<Utc>,
 }
 
-/// An anime as AniList describes it, to add or to bring up to date. Nothing of it is saved until the
-/// user adds it.
+/// Where what describes an anime or a manga came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaSource {
+    #[default]
+    Anilist,
+    /// MyAnimeList, by its official API.
+    Mal,
+}
+
+impl MediaSource {
+    pub const ALL: [Self; 2] = [Self::Anilist, Self::Mal];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Anilist => "anilist",
+            Self::Mal => "mal",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|source| source.as_str() == value)
+    }
+}
+
+/// How MyAnimeList rates an anime or a manga now. Read when its page opens, never kept.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct MalStats {
+    /// The average score, 1 to 10.
+    pub mean: Option<f32>,
+    /// By score, the best first.
+    pub rank: Option<u32>,
+    /// By members, the most first.
+    pub popularity: Option<u32>,
+    /// How many have it on their list.
+    pub members: Option<u32>,
+}
+
+/// An anime as AniList or MyAnimeList describes it, to add or to bring up to date. Nothing of it is
+/// saved until the user adds it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AnimeResult {
-    pub anilist_id: i64,
+    #[serde(default)]
+    pub source: MediaSource,
+    pub anilist_id: Option<i64>,
     pub mal_id: Option<i64>,
     /// The English title when there is one, else the romaji.
     pub title: String,
@@ -867,9 +909,197 @@ impl AnimeResult {
             aired_on: self.aired_on,
             studio: self.studio.clone(),
             genres: self.genres.clone(),
-            anilist_id: Some(self.anilist_id),
+            anilist_id: self.anilist_id,
             mal_id: self.mal_id,
             ..AnimeInput::default()
+        }
+    }
+}
+
+/// Where a manga stands. As with [`AnimeStatus`], reading one to its end is recorded by hand as a
+/// [`ReadEntry`], never derived from a status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MangaStatus {
+    Reading,
+    /// Meant to be read one day.
+    Planning,
+    Paused,
+    Dropped,
+}
+
+impl MangaStatus {
+    pub const ALL: [Self; 4] = [Self::Reading, Self::Planning, Self::Paused, Self::Dropped];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reading => "reading",
+            Self::Planning => "planning",
+            Self::Paused => "paused",
+            Self::Dropped => "dropped",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == value)
+    }
+}
+
+/// What a manga is, as AniList tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MangaFormat {
+    Manga,
+    /// A light novel.
+    Novel,
+    OneShot,
+}
+
+impl MangaFormat {
+    pub const ALL: [Self; 3] = [Self::Manga, Self::Novel, Self::OneShot];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manga => "manga",
+            Self::Novel => "novel",
+            Self::OneShot => "one_shot",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.as_str() == value)
+    }
+}
+
+/// The editable part of a manga. Updates replace every field.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MangaInput {
+    pub title: String,
+    #[serde(default)]
+    pub title_romaji: Option<String>,
+    #[serde(default)]
+    pub title_native: Option<String>,
+    #[serde(default)]
+    pub status: Option<MangaStatus>,
+    #[serde(default)]
+    pub format: Option<MangaFormat>,
+    /// Where it comes from, as AniList says: `JP`, `KR`, `CN` or `TW`.
+    #[serde(default)]
+    pub country: Option<String>,
+    /// How many there are. `None` while it goes on, or when nobody knows.
+    #[serde(default)]
+    pub chapters: Option<u32>,
+    #[serde(default)]
+    pub volumes: Option<u32>,
+    /// The chapters the user read this time, counted by hand.
+    #[serde(default)]
+    pub progress: u32,
+    #[serde(default)]
+    pub started_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub cover_explicit: bool,
+    #[serde(default)]
+    pub banner_url: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// When its first chapter came out.
+    #[serde(default)]
+    pub published_on: Option<NaiveDate>,
+    /// Who wrote and drew it, as one line.
+    #[serde(default)]
+    pub authors: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub anilist_id: Option<i64>,
+    #[serde(default)]
+    pub mal_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Manga {
+    pub id: i64,
+    #[serde(flatten)]
+    pub data: MangaInput,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// One time a manga was read to its end. Recorded only by the user.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReadInput {
+    pub manga_id: i64,
+    #[serde(default)]
+    pub started_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub finished_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub notes: String,
+    /// 1 to 10, half stars.
+    #[serde(default)]
+    pub rating: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReadEntry {
+    pub id: i64,
+    #[serde(flatten)]
+    pub data: ReadInput,
+}
+
+/// A manga as AniList or MyAnimeList describes it, to add or to bring up to date. Nothing of it is
+/// saved until the user adds it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MangaResult {
+    #[serde(default)]
+    pub source: MediaSource,
+    pub anilist_id: Option<i64>,
+    pub mal_id: Option<i64>,
+    /// The English title when there is one, else the romaji.
+    pub title: String,
+    pub title_romaji: Option<String>,
+    pub title_native: Option<String>,
+    pub format: Option<MangaFormat>,
+    pub country: Option<String>,
+    pub chapters: Option<u32>,
+    pub volumes: Option<u32>,
+    pub published_on: Option<NaiveDate>,
+    pub authors: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    pub summary: Option<String>,
+    pub cover_url: Option<String>,
+    /// AniList marks it as for adults.
+    #[serde(default)]
+    pub cover_explicit: bool,
+    pub banner_url: Option<String>,
+}
+
+impl MangaResult {
+    /// What adding it saves, before the user says where it stands.
+    pub fn input(&self) -> MangaInput {
+        MangaInput {
+            title: self.title.clone(),
+            title_romaji: self.title_romaji.clone(),
+            title_native: self.title_native.clone(),
+            format: self.format,
+            country: self.country.clone(),
+            chapters: self.chapters,
+            volumes: self.volumes,
+            cover_url: self.cover_url.clone(),
+            cover_explicit: self.cover_explicit,
+            banner_url: self.banner_url.clone(),
+            summary: self.summary.clone(),
+            published_on: self.published_on,
+            authors: self.authors.clone(),
+            genres: self.genres.clone(),
+            anilist_id: self.anilist_id,
+            mal_id: self.mal_id,
+            ..MangaInput::default()
         }
     }
 }
@@ -893,6 +1123,11 @@ pub struct Library {
     /// Each time an anime was watched to its end, the latest first.
     #[serde(default)]
     pub watched: Vec<WatchEntry>,
+    #[serde(default)]
+    pub manga: Vec<Manga>,
+    /// Each time a manga was read to its end, the latest first.
+    #[serde(default)]
+    pub read: Vec<ReadEntry>,
 }
 
 /// The kinds of file a gallery takes, by the extension its files are saved with.
@@ -1441,6 +1676,9 @@ pub struct IntegrationStatus {
     /// Translates descriptions into Portuguese when asked.
     #[serde(default)]
     pub deepl: bool,
+    /// MyAnimeList, a second source of anime and manga. AniList needs no configuration.
+    #[serde(default)]
+    pub mal: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1461,8 +1699,8 @@ pub struct MatchReport {
 }
 
 /// Version of [`Backup`] this build writes. Raise it when a change would make an older
-/// server read a backup wrongly; a server refuses backups newer than it knows. 6 brought the anime,
-/// which an older one would leave out without a word.
+/// server read a backup wrongly; a server refuses backups newer than it knows. 6 brought the anime
+/// and the manga, which an older one would leave out without a word.
 pub const BACKUP_VERSION: u32 = 6;
 
 /// Everything the database holds, as `GET /api/backup` returns it and `POST /api/restore`
@@ -1497,6 +1735,10 @@ pub struct Backup {
     pub anime: Vec<Anime>,
     #[serde(default)]
     pub watched: Vec<WatchEntry>,
+    #[serde(default)]
+    pub manga: Vec<Manga>,
+    #[serde(default)]
+    pub read: Vec<ReadEntry>,
     /// What the desktop keeps beside the catalogue: the profile and the settings, never a key. The
     /// backend neither writes nor reads it, so it is missing from what `GET /api/backup` returns
     /// and from backups older than it, which restore the catalogue alone.

@@ -3,7 +3,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, Global, ScrollHandle};
-use uroboros_shared::{Anime, AnimeStatus, Game, GameStatus, Platform};
+use uroboros_shared::{Anime, AnimeStatus, Game, GameStatus, Manga, MangaStatus, Platform};
 
 use crate::format;
 
@@ -48,6 +48,10 @@ pub enum Route {
     AnimeShelf(AnimeShelf),
     /// The page of an anime of the catalogue.
     AnimePage(i64),
+    // Manga: what the user reads, wants to read and read, light novels with them.
+    Manga,
+    MangaShelf(MangaShelf),
+    MangaPage(i64),
     // Accounts.
     Platform(Platform),
     /// In none of the tabs: a button of its own opens it.
@@ -188,22 +192,82 @@ impl AnimeShelf {
     }
 }
 
+/// Where a manga stands. In the order of the tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MangaShelf {
+    Reading,
+    Read,
+    Planning,
+    Paused,
+    Dropped,
+    NoStatus,
+}
+
+impl MangaShelf {
+    pub const ALL: [Self; 6] = [
+        Self::Reading,
+        Self::Read,
+        Self::Planning,
+        Self::Paused,
+        Self::Dropped,
+        Self::NoStatus,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Reading => "Lendo",
+            Self::Read => "Lidos",
+            Self::Planning => "Quero ler",
+            Self::Paused => "Pausados",
+            Self::Dropped => "Abandonados",
+            Self::NoStatus => "Sem situação",
+        }
+    }
+
+    /// What a manga added to this shelf starts as. One enters "Lidos" by recording a read.
+    pub fn status(self) -> Option<MangaStatus> {
+        match self {
+            Self::Reading => Some(MangaStatus::Reading),
+            Self::Planning => Some(MangaStatus::Planning),
+            Self::Paused => Some(MangaStatus::Paused),
+            Self::Dropped => Some(MangaStatus::Dropped),
+            Self::Read | Self::NoStatus => None,
+        }
+    }
+
+    /// Whether a manga is here. One being read again is on two shelves.
+    pub fn holds(self, manga: &Manga, is_read: bool) -> bool {
+        match self {
+            Self::Read => is_read,
+            Self::NoStatus => manga.data.status.is_none() && !is_read,
+            _ => manga.data.status == self.status(),
+        }
+    }
+}
+
 /// The parts of the app, named at the top of the window by medium.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Profile,
     Games,
     Anime,
+    Manga,
     Accounts,
 }
 
 impl Tab {
     #[cfg(test)]
-    pub const ALL: [Self; 4] = [Self::Profile, Self::Games, Self::Anime, Self::Accounts];
+    pub const ALL: [Self; 5] = [
+        Self::Profile,
+        Self::Games,
+        Self::Anime,
+        Self::Manga,
+        Self::Accounts,
+    ];
 
     /// Those named at the top. The accounts are looked at now and then, so they open from an icon
     /// beside the gear instead.
-    pub const NAMED: [Self; 3] = [Self::Profile, Self::Games, Self::Anime];
+    pub const NAMED: [Self; 4] = [Self::Profile, Self::Games, Self::Anime, Self::Manga];
 
     /// The walls of covers have the whole window.
     pub fn has_sidebar(self) -> bool {
@@ -215,6 +279,7 @@ impl Tab {
             Self::Profile => "Perfil",
             Self::Games => "Jogos",
             Self::Anime => "Animes",
+            Self::Manga => "Mangás",
             Self::Accounts => "Contas",
         }
     }
@@ -223,7 +288,7 @@ impl Tab {
     pub fn sections(self) -> &'static [Section] {
         match self {
             Self::Games => &Section::ALL,
-            Self::Profile | Self::Anime | Self::Accounts => &[],
+            Self::Profile | Self::Anime | Self::Manga | Self::Accounts => &[],
         }
     }
 
@@ -233,6 +298,7 @@ impl Tab {
             Self::Profile => Route::Profile,
             Self::Games => Section::Diary.start(),
             Self::Anime => Route::Anime,
+            Self::Manga => Route::Manga,
             Self::Accounts => Route::Platform(Platform::Steam),
         }
     }
@@ -284,6 +350,7 @@ impl Route {
         Some(match self {
             Self::Profile => Tab::Profile,
             Self::Anime | Self::AnimeShelf(_) | Self::AnimePage(_) => Tab::Anime,
+            Self::Manga | Self::MangaShelf(_) | Self::MangaPage(_) => Tab::Manga,
             Self::Platform(_) => Tab::Accounts,
             _ => return None,
         })
@@ -300,7 +367,10 @@ impl Route {
 
     /// The page of one game or anime, which the arrows and Esc leave.
     pub fn is_page_of_one(self) -> bool {
-        matches!(self, Self::Game(_) | Self::Wished(_) | Self::AnimePage(_))
+        matches!(
+            self,
+            Self::Game(_) | Self::Wished(_) | Self::AnimePage(_) | Self::MangaPage(_)
+        )
     }
 
     /// The first page of the part of the app it is in: of its section, else of its tab.
@@ -460,8 +530,12 @@ mod tests {
 
     #[test]
     fn profile_keeps_its_own_place_beside_the_games() {
-        assert_eq!(Tab::NAMED, [Tab::Profile, Tab::Games, Tab::Anime]);
+        assert_eq!(
+            Tab::NAMED,
+            [Tab::Profile, Tab::Games, Tab::Anime, Tab::Manga]
+        );
         assert!(!Tab::Games.has_sidebar() && !Tab::Anime.has_sidebar());
+        assert!(!Tab::Manga.has_sidebar());
         let mut history = History::default();
         let shelf = Route::Shelf(super::Shelf::Playing);
         history.leave(shelf);
@@ -514,6 +588,8 @@ mod tests {
         assert_eq!(Route::AnimePage(1).tab(), Some(Tab::Anime));
         assert_eq!(Route::AnimePage(1).home(), Some(Route::Anime));
         assert!(Route::AnimePage(1).is_page_of_one() && !Route::Anime.is_page_of_one());
+        assert_eq!(Route::MangaPage(1).home(), Some(Route::Manga));
+        assert!(Route::MangaPage(1).is_page_of_one());
     }
 
     #[test]

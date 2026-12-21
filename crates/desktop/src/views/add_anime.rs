@@ -12,7 +12,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{AnimeInput, AnimeResult, AnimeStatus};
+use uroboros_shared::{AnimeInput, AnimeResult, AnimeStatus, MediaSource};
 
 use crate::{
     api::ApiError,
@@ -39,11 +39,13 @@ pub struct AddAnime {
     input: Entity<InputState>,
     /// Where what is added goes.
     status: AnimeStatus,
+    /// Where the search looks.
+    source: MediaSource,
     results: Results,
     /// The search running, which a new one replaces.
     search: Option<Task<()>>,
-    /// The AniList anime being added, whose button waits.
-    adding: Option<i64>,
+    /// The result being added, by its place in the list, whose button waits.
+    adding: Option<usize>,
     _input_changed: Subscription,
 }
 
@@ -70,6 +72,7 @@ impl AddAnime {
             input,
             status: status.unwrap_or(AnimeStatus::Planning),
             results: Results::Idle,
+            source: MediaSource::Anilist,
             search: None,
             adding: None,
         });
@@ -112,7 +115,8 @@ impl AddAnime {
         let Some(api) = AppState::get(cx).api() else {
             return;
         };
-        let request = api.spawn(move |api| api.search_anime(query));
+        let source = self.source;
+        let request = api.spawn(move |api| api.search_anime(source, query));
         if !matches!(&self.results, Results::Ready(found) if !found.is_empty()) {
             self.results = Results::Loading;
         }
@@ -131,9 +135,15 @@ impl AddAnime {
         cx.notify();
     }
 
-    fn add_found(&mut self, found: &AnimeResult, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_found(
+        &mut self,
+        index: usize,
+        found: &AnimeResult,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut input = found.input();
-        self.adding = Some(found.anilist_id);
+        self.adding = Some(index);
         cx.notify();
         self.add(&mut input, window, cx);
     }
@@ -195,6 +205,13 @@ impl AddAnime {
                 .pr(theme::SCROLL_GUTTER)
                 .children((0..WAITING_ROWS).map(waiting_row))
                 .into_any_element(),
+            Results::Failed(ApiError::NotConfigured(_)) => empty_state(
+                IconName::KeyRound,
+                "Falta o Client ID do MyAnimeList",
+                "Ele vai em Configurações > Integrações, onde está como criar o seu. Sem ele, a busca \
+                 é só no AniList.",
+            )
+            .into_any_element(),
             Results::Failed(error) => empty_state(
                 IconName::TriangleAlert,
                 "A busca não funcionou",
@@ -208,15 +225,31 @@ impl AddAnime {
             )
             .into_any_element(),
             Results::Ready(found) => {
+                // AniList did not answer, so MyAnimeList did: the user should know.
+                let answered = found.first().map(|result| result.source);
+                let fallback = (answered != Some(self.source)).then(|| {
+                    div()
+                        .flex_none()
+                        .pb_2()
+                        .text_step(theme::CAPTION)
+                        .text_color(color(theme::MUTED))
+                        .child("O AniList não respondeu agora. Estes resultados são do MyAnimeList.")
+                });
                 let rows: Vec<AnyElement> = (found.clone().into_iter().enumerate())
                     .map(|(index, result)| self.row(index, result, cx))
                     .collect();
                 v_flex()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scrollbar()
-                    .pr(theme::SCROLL_GUTTER)
-                    .children(rows)
+                    .children(fallback)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scrollbar()
+                            .pr(theme::SCROLL_GUTTER)
+                            .children(rows),
+                    )
                     .into_any_element()
             }
         }
@@ -224,7 +257,11 @@ impl AddAnime {
 
     fn row(&self, index: usize, result: AnimeResult, cx: &mut Context<Self>) -> AnyElement {
         let known = (AppState::get(cx).library.anime.iter())
-            .find(|anime| anime.data.anilist_id == Some(result.anilist_id))
+            .find(|anime| {
+                let data = &anime.data;
+                (result.anilist_id.is_some() && data.anilist_id == result.anilist_id)
+                    || (result.mal_id.is_some() && data.mal_id == result.mal_id)
+            })
             .map(|anime| anime.id);
         let details: Vec<String> = [
             result.format.map(|f| format::anime_format(f).to_owned()),
@@ -249,10 +286,10 @@ impl AddAnime {
                 Button::new(("add-anime", index))
                     .glassy()
                     .label("Adicionar")
-                    .loading(self.adding == Some(result.anilist_id))
+                    .loading(self.adding == Some(index))
                     .disabled(self.adding.is_some())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.add_found(&found, window, cx);
+                        this.add_found(index, &found, window, cx);
                     }))
             }
         };
@@ -359,6 +396,7 @@ fn waiting_row(index: usize) -> Div {
 impl Render for AddAnime {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.search.is_some();
+        let sources = MediaSource::ALL;
         let current = self.status;
         let shelves = AnimeStatus::ALL;
         v_flex()
@@ -378,6 +416,32 @@ impl Render for AddAnime {
                             } else {
                                 Icon::new(IconName::Search).size_4().into_any_element()
                             })),
+                    )
+                    .child(choices(
+                        sources.iter().position(|source| *source == self.source),
+                        sources.into_iter().map(|source| {
+                            let name = match source {
+                                MediaSource::Anilist => "AniList",
+                                MediaSource::Mal => "MyAnimeList",
+                            };
+                            choice(source.as_str(), name, source == self.source).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.source = source;
+                                    this.run(cx);
+                                }),
+                            )
+                        }),
+                    )),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_step(theme::CAPTION)
+                            .text_color(color(theme::MUTED))
+                            .child("Entra como"),
                     )
                     .child(choices(
                         shelves.iter().position(|status| *status == current),

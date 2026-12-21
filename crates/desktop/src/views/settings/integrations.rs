@@ -90,6 +90,10 @@ impl SettingsView {
                 "Informações e imagens",
                 "De onde vêm as capas, os banners, as descrições e os tempos do catálogo.",
             ),
+            Group::Media => (
+                "Animes e mangás",
+                "Onde a busca encontra os animes e mangás que você adiciona. Nenhuma conta é lida.",
+            ),
         };
         let header = v_flex()
             .pt_2()
@@ -141,7 +145,13 @@ impl SettingsView {
                     .rounded(theme::RADIUS_SM)
                     .bg(accent_sheen())
                     .text_color(color(theme::STRONG))
-                    .child(Icon::new(IconName::Box).size_6())
+                    .child(
+                        Icon::new(match item.group {
+                            Group::Media => IconName::Tv,
+                            _ => IconName::Box,
+                        })
+                        .size_6(),
+                    )
                     .into_any_element(),
             })
             .child(
@@ -261,6 +271,8 @@ pub(super) enum Group {
     Accounts,
     /// Covers, banners, descriptions and times of the catalogue.
     Metadata,
+    /// Where the anime and the manga are looked up.
+    Media,
     Boxes,
 }
 
@@ -322,7 +334,7 @@ impl ProviderField {
     }
 }
 
-pub(super) const INTEGRATIONS: [Integration; 9] = [
+pub(super) const INTEGRATIONS: [Integration; 11] = [
     Integration {
         name: "Steam",
         logo: Some(Logo::Steam),
@@ -430,6 +442,28 @@ pub(super) const INTEGRATIONS: [Integration; 9] = [
         fields: &[],
     },
     Integration {
+        name: "AniList",
+        logo: None,
+        group: Group::Media,
+        is_recommended: false,
+        purpose: "Animes e mangás: capas, banners, episódios, capítulos e sinopses. Não usa chave.",
+        setup: "",
+        link: Some(("Abrir o AniList", "https://anilist.co")),
+        fields: &[],
+    },
+    Integration {
+        name: "MyAnimeList",
+        logo: None,
+        group: Group::Media,
+        is_recommended: false,
+        purpose: "Uma segunda fonte de animes e mangás, a nota e o ranking deles no MyAnimeList, e \
+                  a busca quando o AniList não responde.",
+        setup: "Entre no MyAnimeList, abra a página da API e crie um app. Copie o Client ID dele: \
+                o Client secret não é preciso. É gratuito.",
+        link: Some(("Página da API", "https://myanimelist.net/apiconfig")),
+        fields: &[ProviderField::text("MAL_CLIENT_ID", "Client ID", "")],
+    },
+    Integration {
         name: "GameTDB",
         logo: None,
         group: Group::Boxes,
@@ -478,6 +512,7 @@ fn status_of(name: &str, status: &IntegrationStatus) -> (bool, bool) {
         "SteamGridDB" => (status.steamgriddb, false),
         "RAWG" => (status.rawg, false),
         "DeepL" => (status.deepl, false),
+        "MyAnimeList" => (status.mal, false),
         _ => (true, false),
     }
 }

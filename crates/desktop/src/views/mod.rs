@@ -1,6 +1,7 @@
 pub mod activity;
 pub mod add_anime;
 pub mod add_game;
+pub mod add_manga;
 pub mod anime;
 pub mod anime_page;
 pub mod artwork_picker;
@@ -19,7 +20,10 @@ pub mod game_form;
 pub mod game_page;
 pub mod insights;
 pub mod link;
+pub mod mal;
 pub mod manage;
+pub mod manga;
+pub mod manga_page;
 pub mod one_of;
 pub mod page_head;
 pub mod personalize;

@@ -3,7 +3,7 @@
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use uroboros_shared::{
     AccountList, AnimeFormat, AnimeSeason, AnimeStatus, Completion, DatePrecision, FinishedInput,
-    GameStatus, Medium, Platform, Provider, Release,
+    GameStatus, MangaFormat, MangaStatus, Medium, Platform, Provider, Release,
 };
 
 use crate::config::Scheme;
@@ -95,6 +95,51 @@ pub fn episodes(progress: u32, total: Option<u32>) -> String {
             count(total as usize, "episódio", "episódios")
         ),
         None => count(progress as usize, "episódio", "episódios"),
+    }
+}
+
+pub fn manga_status(status: MangaStatus) -> &'static str {
+    match status {
+        MangaStatus::Reading => "Lendo",
+        MangaStatus::Planning => "Quero ler",
+        MangaStatus::Paused => "Pausado",
+        MangaStatus::Dropped => "Abandonado",
+    }
+}
+
+/// What a manga is, with the name its country gives it: a Korean one is a manhwa.
+pub fn manga_format(format: MangaFormat, country: Option<&str>) -> &'static str {
+    match (format, country) {
+        (MangaFormat::Manga, Some("KR")) => "Manhwa",
+        (MangaFormat::Manga, Some("CN" | "TW")) => "Manhua",
+        (MangaFormat::Manga, _) => "Mangá",
+        (MangaFormat::Novel, _) => "Light novel",
+        (MangaFormat::OneShot, _) => "One-shot",
+    }
+}
+
+/// How far into a manga the user is: "120 de 327 capítulos", or of an unknown count.
+pub fn chapters(progress: u32, total: Option<u32>) -> String {
+    match total {
+        Some(total) => format!(
+            "{progress} de {}",
+            count(total as usize, "capítulo", "capítulos")
+        ),
+        None => count(progress as usize, "capítulo", "capítulos"),
+    }
+}
+
+/// A score of MyAnimeList as it is written here: "9,30".
+pub fn score(score: f32) -> String {
+    format!("{score:.2}").replace('.', ",")
+}
+
+/// A large count in a few characters: "820", "35 mil", "1,2 mi".
+pub fn compact(count: u32) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..1_000_000 => format!("{} mil", count / 1_000),
+        _ => format!("{:.1} mi", f64::from(count) / 1_000_000.).replace('.', ","),
     }
 }
 

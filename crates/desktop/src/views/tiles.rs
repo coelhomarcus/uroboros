@@ -9,7 +9,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
-    Anime, AnimeStatus, FinishedEntry, Game, GameStatus, Platform, PlatformGame, WatchEntry,
+    Anime, FinishedEntry, Game, GameStatus, Manga, Platform, PlatformGame, ReadEntry, WatchEntry,
 };
 
 use crate::{
@@ -20,7 +20,9 @@ use crate::{
     shell::page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
-    views::{anime as anime_view, tile_menu::TileMenu, wish_dialog, wishlist::Wish},
+    views::{
+        anime as anime_view, manga as manga_view, tile_menu::TileMenu, wish_dialog, wishlist::Wish,
+    },
     widgets::{
         Shape, accent_outline, artwork, discount_badge, group_heading, placeholder, platform_icon,
         platform_tag, plus_badge, sheen, stars, status_badge, system_icon, system_tag, tag,
@@ -62,6 +64,7 @@ pub enum Opens {
     /// A wished game of an account that is not in the catalogue, so it has no page.
     Wish(Box<PlatformGame>),
     Anime(i64),
+    Manga(i64),
 }
 
 impl Opens {
@@ -77,6 +80,7 @@ impl Opens {
             Self::Game(id) => AppState::open_game(*id, cx),
             Self::Wish(game) => wish_dialog::open((**game).clone(), window, cx),
             Self::Anime(id) => AppState::navigate(crate::nav::Route::AnimePage(*id), cx),
+            Self::Manga(id) => AppState::navigate(crate::nav::Route::MangaPage(*id), cx),
         }
     }
 }
@@ -240,24 +244,80 @@ enum Details {
         /// What PlayStation Plus gives of it, such as "PS Plus Extra".
         plus: Option<String>,
     },
-    /// An anime and where the user stands with it.
-    Anime {
-        status: Option<AnimeStatus>,
+    /// An anime or a manga and where the user stands with it.
+    Media {
+        medium: Medium,
+        shelf: Option<Shelf>,
+        /// The episodes or chapters seen this time, and how many there are.
         progress: u32,
-        episodes: Option<u32>,
-        /// When it was last watched to its end and the rating it got.
-        watched: Option<(Option<NaiveDate>, Option<u8>)>,
+        total: Option<u32>,
+        /// When it was last seen to its end and the rating it got.
+        done: Option<(Option<NaiveDate>, Option<u8>)>,
         /// The shelf it is on is not the one on screen, so its cover says which.
         is_named: bool,
     },
-    /// One time an anime was watched to its end.
-    Watched {
+    /// One time an anime or a manga was seen to its end.
+    Done {
+        medium: Medium,
         on: Option<NaiveDate>,
         days: Option<i64>,
         rating: Option<u8>,
         /// 2 for the second time, and so on.
         time: usize,
     },
+}
+
+/// What counts what was seen of it, episodes or chapters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Medium {
+    Anime,
+    Manga,
+}
+
+impl Medium {
+    fn noun(self) -> (IconName, &'static str) {
+        match self {
+            Self::Anime => (IconName::Tv, "Anime"),
+            Self::Manga => (IconName::BookOpen, "Mangá"),
+        }
+    }
+
+    /// Seen to its end.
+    fn done(self) -> &'static str {
+        match self {
+            Self::Anime => "Assistido",
+            Self::Manga => "Lido",
+        }
+    }
+
+    fn columns(self) -> [&'static str; 2] {
+        match self {
+            Self::Anime => ["Episódios", "Assistido em"],
+            Self::Manga => ["Capítulos", "Lido em"],
+        }
+    }
+}
+
+/// The shelf an anime or a manga is on, as its cover shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shelf {
+    pub icon: IconName,
+    pub tint: Hsla,
+    pub label: &'static str,
+    /// Being watched or read, which says how far it got before anything else.
+    pub is_current: bool,
+}
+
+impl Shelf {
+    fn badge(self) -> Div {
+        h_flex()
+            .flex_none()
+            .gap_1p5()
+            .text_step(theme::LABEL)
+            .text_color(color(theme::TEXT))
+            .child(Icon::new(self.icon).size(px(14.)).text_color(self.tint))
+            .child(self.label)
+    }
 }
 
 impl Tile {
@@ -365,55 +425,125 @@ impl Tile {
     /// An anime of the catalogue, with the last time it was watched. `is_named`: its cover says where
     /// the user stands with it.
     pub fn anime(anime: &Anime, watch: Option<&WatchEntry>, is_named: bool) -> Self {
-        Self::of_anime(
-            ("anime", anime.id as u64).into(),
-            anime,
-            Details::Anime {
-                status: anime.data.status,
-                progress: anime.data.progress,
-                episodes: anime.data.episodes,
-                watched: watch.map(|entry| (entry.data.finished_on, entry.data.rating)),
+        let data = &anime.data;
+        Self {
+            key: ("anime", anime.id as u64).into(),
+            opens: Opens::Anime(anime.id),
+            details: Details::Media {
+                medium: Medium::Anime,
+                shelf: data.status.map(anime_view::shelf),
+                progress: data.progress,
+                total: data.episodes,
+                done: watch.map(|entry| (entry.data.finished_on, entry.data.rating)),
                 is_named,
             },
-            TileMenu::anime(anime.id, None),
-        )
+            menu: TileMenu::anime(anime.id, None),
+            ..Self::of_anime(anime)
+        }
     }
 
     /// One time an anime was watched to its end.
     pub fn watched(entry: &WatchEntry, anime: &Anime, time: usize) -> Self {
-        let days = (entry.data.started_on.zip(entry.data.finished_on))
-            .and_then(|(start, finish)| format::days_between(start, finish));
-        Self::of_anime(
-            ("watch", entry.id as u64).into(),
-            anime,
-            Details::Watched {
-                on: entry.data.finished_on,
-                days,
-                rating: entry.data.rating,
+        let data = &entry.data;
+        Self {
+            key: ("watch", entry.id as u64).into(),
+            details: done(
+                Medium::Anime,
+                data.started_on,
+                data.finished_on,
+                data.rating,
                 time,
-            },
-            TileMenu::anime(anime.id, Some(entry.id)),
-        )
+            ),
+            menu: TileMenu::anime(anime.id, Some(entry.id)),
+            ..Self::of_anime(anime)
+        }
     }
 
-    fn of_anime(key: ElementId, anime: &Anime, details: Details, menu: TileMenu) -> Self {
+    fn of_anime(anime: &Anime) -> Self {
+        let data = &anime.data;
         Self {
-            key,
+            key: ("anime", anime.id as u64).into(),
             opens: Opens::Anime(anime.id),
             shape: Shape::Portrait,
-            title: anime.data.title.clone(),
-            developer: anime.data.studio.clone(),
-            cover_url: anime.data.cover_url.clone(),
-            cover_explicit: anime.data.cover_explicit,
+            title: data.title.clone(),
+            developer: data.studio.clone(),
+            cover_url: data.cover_url.clone(),
+            cover_explicit: data.cover_explicit,
             // What it is takes the place of the system of a game.
-            system: anime
-                .data
-                .format
-                .map(|f| format::anime_format(f).to_owned()),
+            system: data.format.map(|f| format::anime_format(f).to_owned()),
             discount: None,
-            details,
-            menu,
+            details: done(Medium::Anime, None, None, None, 1),
+            menu: TileMenu::default(),
         }
+    }
+
+    /// A manga of the catalogue, with the last time it was read.
+    pub fn manga(manga: &Manga, read: Option<&ReadEntry>, is_named: bool) -> Self {
+        let data = &manga.data;
+        Self {
+            details: Details::Media {
+                medium: Medium::Manga,
+                shelf: data.status.map(manga_view::shelf),
+                progress: data.progress,
+                total: data.chapters,
+                done: read.map(|entry| (entry.data.finished_on, entry.data.rating)),
+                is_named,
+            },
+            menu: TileMenu::manga(manga.id, None),
+            ..Self::of_manga(manga)
+        }
+    }
+
+    /// One time a manga was read to its end.
+    pub fn read(entry: &ReadEntry, manga: &Manga, time: usize) -> Self {
+        let data = &entry.data;
+        Self {
+            key: ("read", entry.id as u64).into(),
+            details: done(
+                Medium::Manga,
+                data.started_on,
+                data.finished_on,
+                data.rating,
+                time,
+            ),
+            menu: TileMenu::manga(manga.id, Some(entry.id)),
+            ..Self::of_manga(manga)
+        }
+    }
+
+    fn of_manga(manga: &Manga) -> Self {
+        let data = &manga.data;
+        Self {
+            key: ("manga", manga.id as u64).into(),
+            opens: Opens::Manga(manga.id),
+            shape: Shape::Portrait,
+            title: data.title.clone(),
+            developer: data.authors.clone(),
+            cover_url: data.cover_url.clone(),
+            cover_explicit: data.cover_explicit,
+            system: (data.format)
+                .map(|f| format::manga_format(f, data.country.as_deref()).to_owned()),
+            discount: None,
+            details: done(Medium::Manga, None, None, None, 1),
+            menu: TileMenu::default(),
+        }
+    }
+}
+
+fn done(
+    medium: Medium,
+    started_on: Option<NaiveDate>,
+    finished_on: Option<NaiveDate>,
+    rating: Option<u8>,
+    time: usize,
+) -> Details {
+    Details::Done {
+        medium,
+        on: finished_on,
+        days: (started_on.zip(finished_on))
+            .and_then(|(start, finish)| format::days_between(start, finish)),
+        rating,
+        time,
     }
 }
 
@@ -892,21 +1022,25 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
         cx,
     );
     let badge = match &tile.details {
-        Details::Finished { time, .. } | Details::Watched { time, .. } => replay(*time),
-        Details::Standing { .. } | Details::Anime { .. } => None,
+        Details::Finished { time, .. } | Details::Done { time, .. } => replay(*time),
+        Details::Standing { .. } | Details::Media { .. } => None,
         _ => tile.discount.map(discount_badge),
     };
     let more = match &tile.details {
-        Details::Finished { on, .. } | Details::Watched { on, .. } => on.map(format::date),
+        Details::Finished { on, .. } | Details::Done { on, .. } => on.map(format::date),
         Details::Standing { finish, .. } => finish.and_then(|(on, _)| on).map(format::date),
-        Details::Anime {
+        Details::Media {
+            medium,
             progress,
-            episodes,
-            watched,
+            total,
+            done,
             ..
         } => (*progress > 0)
-            .then(|| format::episodes(*progress, *episodes))
-            .or_else(|| watched.and_then(|(on, _)| on).map(format::date)),
+            .then(|| match medium {
+                Medium::Anime => format::episodes(*progress, *total),
+                Medium::Manga => format::chapters(*progress, *total),
+            })
+            .or_else(|| done.and_then(|(on, _)| on).map(format::date)),
         // What there is no room for under the cover.
         Details::Wished {
             price,
@@ -1075,21 +1209,24 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
 fn note(details: &Details) -> Option<Div> {
     match details {
         Details::Finished { on, rating, .. } => Some(finish_note(*on, *rating)),
-        Details::Watched { on, rating, .. } => Some(watched_note(*on, *rating)),
-        Details::Anime {
-            status,
+        Details::Done {
+            medium, on, rating, ..
+        } => Some(done_note(*medium, *on, *rating)),
+        Details::Media {
+            medium,
+            shelf,
             progress,
-            episodes,
-            watched,
+            total,
+            done,
             is_named,
         } => {
-            // Being watched says more than how the last time went, and how far it got most of all.
-            if *status == Some(AnimeStatus::Watching) {
-                return Some(progress_note(*progress, *episodes));
+            // Being watched or read says more than how the last time went, and how far it got most.
+            if let Some(current) = shelf.filter(|shelf| shelf.is_current) {
+                return Some(progress_note(current, *progress, *total));
             }
-            let status = status.filter(|_| *is_named);
-            (watched.map(|(on, rating)| watched_note(on, rating)))
-                .or_else(|| status.map(anime_status_badge))
+            let shelf = shelf.filter(|_| *is_named);
+            (done.map(|(on, rating)| done_note(*medium, on, rating)))
+                .or_else(|| shelf.map(Shelf::badge))
         }
         Details::ToPlay { time, .. } => time.clone().map(time_note),
         Details::Standing {
@@ -1129,15 +1266,15 @@ fn finish_note(on: Option<NaiveDate>, rating: Option<u8>) -> Div {
     }
 }
 
-/// The stars an anime got, or when it was watched for one without any.
-fn watched_note(on: Option<NaiveDate>, rating: Option<u8>) -> Div {
+/// The stars it got, or when it was seen to its end for one without any.
+fn done_note(medium: Medium, on: Option<NaiveDate>, rating: Option<u8>) -> Div {
     match rating {
         Some(rating) => stars(rating, WALL_STAR),
-        None => watched_badge(on.map_or_else(|| "Assistido".to_owned(), format::date)),
+        None => done_badge(on.map_or_else(|| medium.done().to_owned(), format::date)),
     }
 }
 
-fn watched_badge(text: String) -> Div {
+fn done_badge(text: String) -> Div {
     h_flex()
         .flex_none()
         .gap_1p5()
@@ -1149,36 +1286,18 @@ fn watched_badge(text: String) -> Div {
         .child(text)
 }
 
-/// How far into an anime the user is, "5/28", with its colour.
-fn progress_note(progress: u32, episodes: Option<u32>) -> Div {
-    let text = match episodes {
+/// How far into it the user is, "5/28", in the colour of its shelf.
+fn progress_note(shelf: Shelf, progress: u32, total: Option<u32>) -> Div {
+    let text = match total {
         Some(total) => format!("{progress}/{total}"),
-        None => format!("Ep. {progress}"),
+        None => progress.to_string(),
     };
     h_flex()
         .flex_none()
         .gap_1p5()
         .text_color(color(theme::TEXT))
-        .child(
-            Icon::new(anime_view::status_icon(AnimeStatus::Watching))
-                .size_3()
-                .text_color(theme::anime_status_color(AnimeStatus::Watching)),
-        )
+        .child(Icon::new(shelf.icon).size_3().text_color(shelf.tint))
         .child(text)
-}
-
-pub fn anime_status_badge(status: AnimeStatus) -> Div {
-    h_flex()
-        .flex_none()
-        .gap_1p5()
-        .text_step(theme::LABEL)
-        .text_color(color(theme::TEXT))
-        .child(
-            Icon::new(anime_view::status_icon(status))
-                .size(px(14.))
-                .text_color(theme::anime_status_color(status)),
-        )
-        .child(format::anime_status(status))
 }
 
 fn finished_badge(text: String) -> Div {
@@ -1250,13 +1369,12 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
         Details::ToPlay { .. } => ["Plataforma", "Tempo para zerar", "Lançamento", ""],
         Details::Standing { .. } => ["Plataforma", "Situação", "Zerado em", "Nota"],
         Details::Wished { .. } => ["Lista", "Preço", "Lançamento", "Desejado desde"],
-        Details::Anime { .. } => ["Formato", "Situação", "Episódios", "Nota"],
-        Details::Watched { .. } => ["Formato", "Assistido em", "Duração", "Nota"],
+        Details::Media { medium, .. } => ["Formato", "Situação", medium.columns()[0], "Nota"],
+        Details::Done { medium, .. } => ["Formato", medium.columns()[1], "Duração", "Nota"],
     };
-    let is_anime = matches!(details, Details::Anime { .. } | Details::Watched { .. });
-    let (kind_icon, kind) = match is_anime {
-        true => (IconName::Tv, "Anime"),
-        false => (IconName::Gamepad2, "Jogo"),
+    let (kind_icon, kind) = match details {
+        Details::Media { medium, .. } | Details::Done { medium, .. } => medium.noun(),
+        _ => (IconName::Gamepad2, "Jogo"),
     };
     h_flex()
         .h(LIST_HEADING)
@@ -1283,7 +1401,7 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
                         "Situação" | "Lista" => IconName::Layers,
                         "Plataforma" => IconName::Gamepad2,
                         "Formato" => IconName::Tv,
-                        "Episódios" => IconName::ListOrdered,
+                        "Episódios" | "Capítulos" => IconName::ListOrdered,
                         "Duração" | "Tempo para zerar" => IconName::Clock,
                         "Preço" => IconName::Gift,
                         _ => IconName::Calendar,
@@ -1398,7 +1516,7 @@ fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + use<> {
                             })
                             .children(match &tile.details {
                                 Details::Wished { on, .. } => Some(wished_on(on)),
-                                Details::Finished { time, .. } | Details::Watched { time, .. } => {
+                                Details::Finished { time, .. } | Details::Done { time, .. } => {
                                     replay(*time)
                                 }
                                 _ => None,
@@ -1414,22 +1532,23 @@ fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + use<> {
                         Details::Finished {
                             on, days, rating, ..
                         }
-                        | Details::Watched {
+                        | Details::Done {
                             on, days, rating, ..
                         } => this
                             .child(cell().children(on.map(format::date)))
                             .child(cell().children(days.map(format::days)))
                             .child(cell().child(list_score(rating))),
-                        Details::Anime {
-                            status,
+                        Details::Media {
+                            medium,
+                            shelf,
                             progress,
-                            episodes,
-                            watched,
+                            total,
+                            done,
                             ..
                         } => {
-                            let standing = (status.map(anime_status_badge))
-                                .or_else(|| watched.map(|_| watched_badge("Assistido".into())));
-                            let count = match episodes {
+                            let standing = (shelf.map(Shelf::badge))
+                                .or_else(|| done.map(|_| done_badge(medium.done().into())));
+                            let count = match total {
                                 Some(total) => format!("{progress}/{total}"),
                                 None if progress > 0 => progress.to_string(),
                                 None => "—".into(),
@@ -1440,7 +1559,7 @@ fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + use<> {
                                     .children(standing),
                             )
                             .child(cell().child(count))
-                            .child(cell().child(list_score(watched.and_then(|(_, r)| r))))
+                            .child(cell().child(list_score(done.and_then(|(_, r)| r))))
                         }
                         Details::ToPlay { time, released } => this
                             .child(cell().children(time.map(time_note)))
