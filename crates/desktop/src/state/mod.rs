@@ -435,6 +435,15 @@ impl AppState {
         self.index.game(&self.library, id)
     }
 
+    pub fn anime(&self, id: i64) -> Option<&uroboros_shared::Anime> {
+        self.library.anime.iter().find(|anime| anime.id == id)
+    }
+
+    /// Each time an anime was watched to its end, the latest first.
+    pub fn watches_of(&self, anime_id: i64) -> impl Iterator<Item = &uroboros_shared::WatchEntry> {
+        (self.library.watched.iter()).filter(move |entry| entry.data.anime_id == anime_id)
+    }
+
     pub fn finished_of(&self, game_id: i64) -> impl Iterator<Item = &FinishedEntry> {
         self.index.finished_of(&self.library, game_id)
     }

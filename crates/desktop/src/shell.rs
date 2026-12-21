@@ -22,7 +22,9 @@ use crate::{
     theme::{self, TypeScale as _, color},
     toast, update,
     views::{
+        add_anime::AddAnime,
         add_game::AddGame,
+        anime::AnimeView,
         diary::DiaryView,
         friends, game_box, game_page, page_head,
         platforms::PlatformView,
@@ -78,6 +80,7 @@ pub struct Shell {
     sidebar: Entity<Sidebar>,
     diary: Entity<DiaryView>,
     wishlist: Entity<WishlistView>,
+    anime: Entity<AnimeView>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
     vndb: Entity<PlatformView>,
@@ -109,7 +112,7 @@ impl Shell {
                 "escape"
                     if event.action.is_none()
                         && key.modifiers == Modifiers::default()
-                        && matches!(AppState::get(cx).route, Route::Game(_) | Route::Wished(_)) =>
+                        && AppState::get(cx).route.is_page_of_one() =>
                 {
                     AppState::back(cx);
                 }
@@ -132,6 +135,7 @@ impl Shell {
             sidebar: cx.new(|_| Sidebar::default()),
             diary: cx.new(|cx| DiaryView::new(window, cx)),
             wishlist: cx.new(|cx| WishlistView::new(window, cx)),
+            anime: cx.new(|cx| AnimeView::new(window, cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
             playstation: cx.new(|cx| PlatformView::new(Platform::Playstation, window, cx)),
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
@@ -192,7 +196,7 @@ impl Shell {
                     IconName::ArrowLeft,
                     NAV_BUTTON,
                 )
-                .tooltip(if matches!(route, Route::Game(_) | Route::Wished(_)) {
+                .tooltip(if route.is_page_of_one() {
                     "Voltar (Esc ou Alt ←)"
                 } else {
                     "Voltar (Alt ←)"
@@ -218,17 +222,21 @@ impl Shell {
             .glassy_open(route.tab() == Some(Tab::Accounts))
             .tooltip("Contas")
             .on_click(|_, _, cx| AppState::open_tab(Tab::Accounts, cx));
-        // Nothing can be added to the anime yet.
-        let can_add = state.phase == Phase::Ready && route.tab() != Some(Tab::Anime);
-        let add = can_add.then(|| {
+        let add = (state.phase == Phase::Ready).then(|| {
             let wishes = route.section() == Some(Section::Wishes);
+            let anime = route.tab() == Some(Tab::Anime);
             bar_button("add-game", bar_icons::ADD)
-                .tooltip(if wishes {
+                .tooltip(if anime {
+                    "Adicionar anime"
+                } else if wishes {
                     "Adicionar à Lista de desejos"
                 } else {
                     "Adicionar à Biblioteca"
                 })
-                .on_click(move |_, window, cx| add_game(wishes, window, cx))
+                .on_click(move |_, window, cx| match anime {
+                    true => add_anime(window, cx),
+                    false => add_game(wishes, window, cx),
+                })
         });
         let reload = bar_reload_button(self.reloading)
             .tooltip("Recarregar o catálogo")
@@ -317,13 +325,12 @@ impl Shell {
                 (Some(Tab::Profile), _) => {
                     crate::views::insights::loading(window, cx).into_any_element()
                 }
-                (_, Some(Section::Diary)) => {
+                (_, Some(Section::Diary)) | (Some(Tab::Anime), _) => {
                     page_head::skeleton(Shape::Portrait, window).into_any_element()
                 }
                 (_, Some(Section::Wishes)) => {
                     page_head::skeleton(Shape::Tall, window).into_any_element()
                 }
-                (Some(Tab::Anime), _) => crate::views::anime::render().into_any_element(),
                 _ => tiles::skeleton(window).into_any_element(),
             },
             Phase::Failed(message) => {
@@ -340,7 +347,8 @@ impl Shell {
             Phase::Ready => match route {
                 Route::Profile => crate::views::insights::render(window, cx),
                 Route::Gallery => crate::views::gallery_page::render(window, cx),
-                Route::Anime => crate::views::anime::render().into_any_element(),
+                Route::Anime | Route::AnimeShelf(_) => self.anime.clone().into_any_element(),
+                Route::AnimePage(id) => crate::views::anime_page::render(id, window, cx),
                 Route::Catalogue | Route::Shelf(_) => self.diary.clone().into_any_element(),
                 Route::Wishlist(_) => self.wishlist.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
@@ -369,6 +377,15 @@ fn add_game(wishes: bool, window: &mut Window, cx: &mut App) {
         shelf.unwrap_or(GameStatus::Backlog)
     };
     AddGame::open(status, window, cx);
+}
+
+/// Adds an anime to the shelf in sight, else to those meant to be watched.
+fn add_anime(window: &mut Window, cx: &mut App) {
+    let status = match AppState::get(cx).route {
+        Route::AnimeShelf(shelf) => shelf.status(),
+        _ => None,
+    };
+    AddAnime::open(status, window, cx);
 }
 
 /// Side of the arrows, the easiest of the small buttons to miss.
@@ -454,11 +471,10 @@ impl Render for Shell {
         let (last, t) = crate::motion::changed("route", route, crate::motion::PAGE, window, cx);
         let same_page = last.is_some_and(|old| {
             (old.tab(), old.section()) == (route.tab(), route.section())
-                && !matches!(old, Route::Game(_) | Route::Wished(_))
-                && !matches!(route, Route::Game(_) | Route::Wished(_))
+                && !old.is_page_of_one()
+                && !route.is_page_of_one()
         });
-        let back = last
-            .is_some_and(|old| matches!(old, Route::Game(_) | Route::Wished(_) | Route::Settings));
+        let back = last.is_some_and(|old| old.is_page_of_one() || old == Route::Settings);
         let t = if same_page { 1. } else { t };
         let shift = crate::motion::distance(cx, if back { -18. } else { 18. }) * (1. - t);
         // GPUI moves the focus only to an element that tracks it, so without this a click on

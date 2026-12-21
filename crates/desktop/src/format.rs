@@ -2,8 +2,8 @@
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use uroboros_shared::{
-    AccountList, Completion, DatePrecision, FinishedInput, GameStatus, Medium, Platform, Provider,
-    Release,
+    AccountList, AnimeFormat, AnimeSeason, AnimeStatus, Completion, DatePrecision, FinishedInput,
+    GameStatus, Medium, Platform, Provider, Release,
 };
 
 use crate::config::Scheme;
@@ -49,6 +49,52 @@ pub fn status(status: GameStatus) -> &'static str {
         GameStatus::Wishlist => "Desejado",
         GameStatus::Paused => "Pausado",
         GameStatus::Dropped => "Largado",
+    }
+}
+
+pub fn anime_status(status: AnimeStatus) -> &'static str {
+    match status {
+        AnimeStatus::Watching => "Assistindo",
+        AnimeStatus::Planning => "Quero assistir",
+        AnimeStatus::Paused => "Pausado",
+        AnimeStatus::Dropped => "Abandonado",
+    }
+}
+
+pub fn anime_format(format: AnimeFormat) -> &'static str {
+    match format {
+        AnimeFormat::Tv => "TV",
+        AnimeFormat::TvShort => "TV curta",
+        AnimeFormat::Movie => "Filme",
+        AnimeFormat::Special => "Especial",
+        AnimeFormat::Ova => "OVA",
+        AnimeFormat::Ona => "ONA",
+        AnimeFormat::Music => "Clipe",
+    }
+}
+
+/// The season of the Japanese schedule, as it is said here: "Outono de 2023".
+pub fn anime_season(season: AnimeSeason, year: Option<i32>) -> String {
+    let name = match season {
+        AnimeSeason::Winter => "Inverno",
+        AnimeSeason::Spring => "Primavera",
+        AnimeSeason::Summer => "Verão",
+        AnimeSeason::Fall => "Outono",
+    };
+    match year {
+        Some(year) => format!("{name} de {year}"),
+        None => name.to_owned(),
+    }
+}
+
+/// How far into an anime the user is: "5 de 28 episódios", or of an unknown count.
+pub fn episodes(progress: u32, total: Option<u32>) -> String {
+    match total {
+        Some(total) => format!(
+            "{progress} de {}",
+            count(total as usize, "episódio", "episódios")
+        ),
+        None => count(progress as usize, "episódio", "episódios"),
     }
 }
 

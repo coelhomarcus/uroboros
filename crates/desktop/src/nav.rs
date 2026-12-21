@@ -3,7 +3,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, Global, ScrollHandle};
-use uroboros_shared::{Game, GameStatus, Platform};
+use uroboros_shared::{Anime, AnimeStatus, Game, GameStatus, Platform};
 
 use crate::format;
 
@@ -41,8 +41,13 @@ pub enum Route {
     /// The same page on one of its tabs.
     Shelf(Shelf),
     Game(i64),
-    /// The anime the user watches. Empty until the catalogue has anime.
+    // Anime: what the user watches, wants to watch and watched. One page, and those of its anime.
+    /// Every anime of the catalogue.
     Anime,
+    /// The same page on one of its tabs.
+    AnimeShelf(AnimeShelf),
+    /// The page of an anime of the catalogue.
+    AnimePage(i64),
     // Accounts.
     Platform(Platform),
     /// In none of the tabs: a button of its own opens it.
@@ -125,6 +130,60 @@ impl Shelf {
             Self::Finished => is_finished,
             Self::NoStatus => game.data.status.is_none() && !is_finished,
             _ => game.data.status == self.status(),
+        }
+    }
+}
+
+/// Where an anime stands. In the order of the tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnimeShelf {
+    Watching,
+    Watched,
+    Planning,
+    Paused,
+    Dropped,
+    NoStatus,
+}
+
+impl AnimeShelf {
+    pub const ALL: [Self; 6] = [
+        Self::Watching,
+        Self::Watched,
+        Self::Planning,
+        Self::Paused,
+        Self::Dropped,
+        Self::NoStatus,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Watching => "Assistindo",
+            Self::Watched => "Assistidos",
+            Self::Planning => "Quero assistir",
+            Self::Paused => "Pausados",
+            Self::Dropped => "Abandonados",
+            Self::NoStatus => "Sem situação",
+        }
+    }
+
+    /// What an anime added to this shelf starts as. One enters "Assistidos" by recording a watch,
+    /// and nobody adds one to have no status.
+    pub fn status(self) -> Option<AnimeStatus> {
+        match self {
+            Self::Watching => Some(AnimeStatus::Watching),
+            Self::Planning => Some(AnimeStatus::Planning),
+            Self::Paused => Some(AnimeStatus::Paused),
+            Self::Dropped => Some(AnimeStatus::Dropped),
+            Self::Watched | Self::NoStatus => None,
+        }
+    }
+
+    /// Whether an anime is here. One being watched again is on two shelves.
+    pub fn holds(self, anime: &Anime, is_watched: bool) -> bool {
+        match self {
+            Self::Watched => is_watched,
+            Self::NoStatus => anime.data.status.is_none() && !is_watched,
+            _ => anime.data.status == self.status(),
         }
     }
 }
@@ -224,7 +283,7 @@ impl Route {
         }
         Some(match self {
             Self::Profile => Tab::Profile,
-            Self::Anime => Tab::Anime,
+            Self::Anime | Self::AnimeShelf(_) | Self::AnimePage(_) => Tab::Anime,
             Self::Platform(_) => Tab::Accounts,
             _ => return None,
         })
@@ -237,6 +296,11 @@ impl Route {
             Self::Catalogue | Self::Shelf(_) | Self::Game(_) => Section::Diary,
             _ => return None,
         })
+    }
+
+    /// The page of one game or anime, which the arrows and Esc leave.
+    pub fn is_page_of_one(self) -> bool {
+        matches!(self, Self::Game(_) | Self::Wished(_) | Self::AnimePage(_))
     }
 
     /// The first page of the part of the app it is in: of its section, else of its tab.
@@ -447,6 +511,9 @@ mod tests {
         }
         assert_eq!(Route::Wished(1).section(), Some(Section::Wishes));
         assert_eq!(Route::Anime.section(), None);
+        assert_eq!(Route::AnimePage(1).tab(), Some(Tab::Anime));
+        assert_eq!(Route::AnimePage(1).home(), Some(Route::Anime));
+        assert!(Route::AnimePage(1).is_page_of_one() && !Route::Anime.is_page_of_one());
     }
 
     #[test]

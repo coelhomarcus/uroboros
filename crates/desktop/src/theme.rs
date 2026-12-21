@@ -12,7 +12,7 @@ use std::{
 use gpui_kit::base::{ScrollbarStyles, Theme as BaseTheme};
 use gpui_kit::component::{Theme, ThemeMode, ThemeToken};
 use gpui_kit::{App, BoxShadow, Hsla, Pixels, Point, Styled, hsla, px, rgb};
-use uroboros_shared::GameStatus;
+use uroboros_shared::{AnimeStatus, GameStatus};
 
 use crate::{config::Scheme, widgets::tinted};
 
@@ -452,6 +452,16 @@ pub fn status_color(status: GameStatus) -> Hsla {
         GameStatus::Paused => Tone(|_| 0xa39aa5),
         GameStatus::Dropped => DANGER,
     })
+}
+
+/// The colours of the shelves of the anime, those of the games that mean the same.
+pub fn anime_status_color(status: AnimeStatus) -> Hsla {
+    match status {
+        AnimeStatus::Watching => status_color(GameStatus::Playing),
+        AnimeStatus::Planning => status_color(GameStatus::Backlog),
+        AnimeStatus::Paused => status_color(GameStatus::Paused),
+        AnimeStatus::Dropped => status_color(GameStatus::Dropped),
+    }
 }
 
 pub fn init(cx: &mut App) {

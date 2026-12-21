@@ -75,6 +75,19 @@ impl AppState {
         });
     }
 
+    /// Leaves the page of an anime being removed, for good.
+    pub fn leave_anime(id: i64, cx: &mut App) {
+        Self::global(cx).update(cx, |state, cx| {
+            let page = Route::AnimePage(id);
+            state.history.forget(page, state.route);
+            if state.route == page {
+                let previous = state.history.back(page).unwrap_or(Route::Anime);
+                state.history.forget(page, previous);
+                state.show(previous, cx);
+            }
+        });
+    }
+
     fn show(&mut self, route: Route, cx: &mut Context<Self>) {
         if self.route != route {
             self.route = route;

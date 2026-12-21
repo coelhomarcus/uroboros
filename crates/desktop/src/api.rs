@@ -14,13 +14,14 @@ use uroboros_backend::{
     http::{Method, Request, StatusCode, header},
 };
 use uroboros_shared::{
-    AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
-    ArtworkKind, ArtworkSource, BoxArt, Collection, CollectionInput, CollectionTier, ErrorBody,
-    FinishedEntry, FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote,
-    Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
-    MergeGames, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider,
-    RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, Tier, Translation,
-    TranslationRequest,
+    AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime, AnimeInput,
+    AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, Collection,
+    CollectionInput, CollectionTier, ErrorBody, FinishedEntry, FinishedInput, FoundOffer,
+    FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput, HidePlatformGame,
+    IntegrationStatus, Library, LinkPlatformGame, MatchReport, MergeGames, NewsItem, PageArt,
+    Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, RemovedGame, SearchResult,
+    Showcase, StorePrice, SyncReport, Tier, Translation, TranslationRequest, WatchEntry,
+    WatchInput,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -150,6 +151,43 @@ impl Api {
     /// The game with the times the server found. Without them when nothing was found.
     pub async fn find_time_to_beat(&self, id: i64) -> ApiResult<Game> {
         self.post(&format!("games/{id}/time-to-beat")).await
+    }
+
+    pub async fn create_anime(&self, input: AnimeInput) -> ApiResult<Anime> {
+        self.with_body(Method::POST, "anime", &input).await
+    }
+
+    pub async fn update_anime(&self, id: i64, input: AnimeInput) -> ApiResult<Anime> {
+        self.with_body(Method::PUT, &format!("anime/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_anime(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("anime/{id}")).await
+    }
+
+    /// The anime of AniList that may be the one searched for.
+    pub async fn search_anime(self, query: String) -> ApiResult<Vec<AnimeResult>> {
+        let request = (self.request(Method::GET, "anime/search")?).query(&[("q", &query)]);
+        self.decode(request).await
+    }
+
+    /// What AniList says of one anime now.
+    pub async fn anilist_anime(self, anilist_id: i64) -> ApiResult<AnimeResult> {
+        self.get(&format!("anime/anilist/{anilist_id}")).await
+    }
+
+    pub async fn create_watch(&self, input: WatchInput) -> ApiResult<WatchEntry> {
+        self.with_body(Method::POST, "watched", &input).await
+    }
+
+    pub async fn update_watch(&self, id: i64, input: WatchInput) -> ApiResult<WatchEntry> {
+        self.with_body(Method::PUT, &format!("watched/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_watch(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("watched/{id}")).await
     }
 
     pub async fn create_finished(&self, input: FinishedInput) -> ApiResult<FinishedEntry> {

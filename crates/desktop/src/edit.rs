@@ -6,7 +6,8 @@
 use std::cmp::Reverse;
 
 use uroboros_shared::{
-    ChosenArtwork, Collection, FinishedEntry, GalleryImage, Game, Library, Platform, PlatformGame,
+    Anime, ChosenArtwork, Collection, FinishedEntry, GalleryImage, Game, Library, Platform,
+    PlatformGame, WatchEntry,
 };
 
 #[derive(Debug, Clone)]
@@ -37,6 +38,26 @@ pub enum Edit {
     GalleryImage(GalleryImage),
     /// Its file stays in the store until nothing names it.
     GalleryImageRemoved(i64),
+    /// An anime created or updated. Boxed, as a game is.
+    Anime(Box<Anime>),
+    /// Its watches go with it.
+    AnimeRemoved(i64),
+    Watch(WatchEntry),
+    /// A new watch: the server also takes its anime off its shelf and starts its count over.
+    WatchCreated(WatchEntry),
+    WatchRemoved(i64),
+}
+
+impl From<Anime> for Edit {
+    fn from(anime: Anime) -> Self {
+        Self::Anime(Box::new(anime))
+    }
+}
+
+impl From<WatchEntry> for Edit {
+    fn from(entry: WatchEntry) -> Self {
+        Self::Watch(entry)
+    }
 }
 
 impl From<GalleryImage> for Edit {
@@ -195,7 +216,46 @@ pub fn apply(library: &mut Library, edit: Edit) {
             }
         }
         Edit::GalleryImageRemoved(id) => library.gallery.retain(|image| image.id != id),
+        Edit::Anime(anime) => put_anime(library, *anime),
+        Edit::AnimeRemoved(id) => {
+            library.anime.retain(|anime| anime.id != id);
+            library.watched.retain(|entry| entry.data.anime_id != id);
+        }
+        Edit::Watch(entry) => put_watch(library, entry),
+        Edit::WatchCreated(entry) => {
+            if let Some(anime) = (library.anime.iter_mut()).find(|a| a.id == entry.data.anime_id) {
+                anime.data.status = None;
+                anime.data.started_on = None;
+                anime.data.progress = 0;
+            }
+            put_watch(library, entry);
+        }
+        Edit::WatchRemoved(id) => library.watched.retain(|entry| entry.id != id),
     }
+}
+
+/// The server orders the anime by title, as the games.
+fn put_anime(library: &mut Library, anime: Anime) {
+    let all = &mut library.anime;
+    all.retain(|other| other.id != anime.id);
+    let key = |anime: &Anime| (anime.data.title.to_lowercase(), anime.id);
+    let new = key(&anime);
+    let at = all.partition_point(|other| key(other) < new);
+    all.insert(at, anime);
+}
+
+/// The latest watch first, as the playthroughs.
+fn put_watch(library: &mut Library, entry: WatchEntry) {
+    let watched = &mut library.watched;
+    watched.retain(|other| other.id != entry.id);
+    watched.push(entry);
+    watched.sort_by_key(|entry| {
+        (
+            Reverse(entry.data.finished_on),
+            Reverse(entry.data.started_on),
+            Reverse(entry.id),
+        )
+    });
 }
 
 /// The server orders the collections by name.
@@ -241,7 +301,9 @@ fn put_finished(library: &mut Library, entry: FinishedEntry) {
 #[cfg(test)]
 mod tests {
     use chrono::{DateTime, NaiveDate};
-    use uroboros_shared::{AccountList, FinishedInput, GameInput, GameStatus};
+    use uroboros_shared::{
+        AccountList, AnimeInput, AnimeStatus, FinishedInput, GameInput, GameStatus, WatchInput,
+    };
 
     use super::*;
 
@@ -468,5 +530,51 @@ mod tests {
         apply(&mut library, Edit::UpNext(vec![2, 1]));
         apply(&mut library, Edit::GameRemoved(2));
         assert_eq!(library.up_next, [1]);
+    }
+
+    fn anime(id: i64, title: &str) -> Anime {
+        Anime {
+            id,
+            data: AnimeInput {
+                title: title.into(),
+                status: Some(AnimeStatus::Watching),
+                progress: 7,
+                ..AnimeInput::default()
+            },
+            created_at: DateTime::UNIX_EPOCH,
+            updated_at: DateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn watch(id: i64, anime_id: i64, day: Option<u32>) -> WatchEntry {
+        WatchEntry {
+            id,
+            data: WatchInput {
+                anime_id,
+                finished_on: day.and_then(|day| NaiveDate::from_ymd_opt(2026, 1, day)),
+                ..WatchInput::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_watch_takes_the_anime_off_its_shelf_and_removing_it_takes_its_watches() {
+        let mut library = Library::default();
+        apply(&mut library, Edit::from(anime(2, "Mushishi")));
+        apply(&mut library, Edit::from(anime(1, "frieren")));
+        let titles: Vec<&str> = (library.anime.iter())
+            .map(|a| a.data.title.as_str())
+            .collect();
+        assert_eq!(titles, ["frieren", "Mushishi"]);
+        apply(&mut library, Edit::WatchCreated(watch(10, 1, Some(5))));
+        apply(&mut library, Edit::from(watch(11, 1, Some(9))));
+        let order: Vec<i64> = library.watched.iter().map(|entry| entry.id).collect();
+        assert_eq!(order, [11, 10]);
+        let watched = &library.anime[0].data;
+        assert_eq!((watched.status, watched.progress), (None, 0));
+        assert_eq!(library.anime[1].data.progress, 7);
+        apply(&mut library, Edit::AnimeRemoved(1));
+        assert_eq!(library.anime.len(), 1);
+        assert!(library.watched.is_empty());
     }
 }

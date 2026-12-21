@@ -8,7 +8,9 @@ use gpui_kit::component::{
     Icon, VirtualListScrollHandle, h_flex, scroll::ScrollableElement as _, v_flex, v_virtual_list,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{FinishedEntry, Game, GameStatus, Platform, PlatformGame};
+use uroboros_shared::{
+    Anime, AnimeStatus, FinishedEntry, Game, GameStatus, Platform, PlatformGame, WatchEntry,
+};
 
 use crate::{
     config::Layout,
@@ -18,7 +20,7 @@ use crate::{
     shell::page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
-    views::{tile_menu::TileMenu, wish_dialog, wishlist::Wish},
+    views::{anime as anime_view, tile_menu::TileMenu, wish_dialog, wishlist::Wish},
     widgets::{
         Shape, accent_outline, artwork, discount_badge, group_heading, placeholder, platform_icon,
         platform_tag, plus_badge, sheen, stars, status_badge, system_icon, system_tag, tag,
@@ -59,6 +61,7 @@ pub enum Opens {
     Game(i64),
     /// A wished game of an account that is not in the catalogue, so it has no page.
     Wish(Box<PlatformGame>),
+    Anime(i64),
 }
 
 impl Opens {
@@ -73,6 +76,7 @@ impl Opens {
         match self {
             Self::Game(id) => AppState::open_game(*id, cx),
             Self::Wish(game) => wish_dialog::open((**game).clone(), window, cx),
+            Self::Anime(id) => AppState::navigate(crate::nav::Route::AnimePage(*id), cx),
         }
     }
 }
@@ -236,6 +240,24 @@ enum Details {
         /// What PlayStation Plus gives of it, such as "PS Plus Extra".
         plus: Option<String>,
     },
+    /// An anime and where the user stands with it.
+    Anime {
+        status: Option<AnimeStatus>,
+        progress: u32,
+        episodes: Option<u32>,
+        /// When it was last watched to its end and the rating it got.
+        watched: Option<(Option<NaiveDate>, Option<u8>)>,
+        /// The shelf it is on is not the one on screen, so its cover says which.
+        is_named: bool,
+    },
+    /// One time an anime was watched to its end.
+    Watched {
+        on: Option<NaiveDate>,
+        days: Option<i64>,
+        rating: Option<u8>,
+        /// 2 for the second time, and so on.
+        time: usize,
+    },
 }
 
 impl Tile {
@@ -335,6 +357,62 @@ impl Tile {
                 plus: wish.plus(state),
             },
             menu: TileMenu::wished(id, &wish.copies),
+        }
+    }
+}
+
+impl Tile {
+    /// An anime of the catalogue, with the last time it was watched. `is_named`: its cover says where
+    /// the user stands with it.
+    pub fn anime(anime: &Anime, watch: Option<&WatchEntry>, is_named: bool) -> Self {
+        Self::of_anime(
+            ("anime", anime.id as u64).into(),
+            anime,
+            Details::Anime {
+                status: anime.data.status,
+                progress: anime.data.progress,
+                episodes: anime.data.episodes,
+                watched: watch.map(|entry| (entry.data.finished_on, entry.data.rating)),
+                is_named,
+            },
+            TileMenu::anime(anime.id, None),
+        )
+    }
+
+    /// One time an anime was watched to its end.
+    pub fn watched(entry: &WatchEntry, anime: &Anime, time: usize) -> Self {
+        let days = (entry.data.started_on.zip(entry.data.finished_on))
+            .and_then(|(start, finish)| format::days_between(start, finish));
+        Self::of_anime(
+            ("watch", entry.id as u64).into(),
+            anime,
+            Details::Watched {
+                on: entry.data.finished_on,
+                days,
+                rating: entry.data.rating,
+                time,
+            },
+            TileMenu::anime(anime.id, Some(entry.id)),
+        )
+    }
+
+    fn of_anime(key: ElementId, anime: &Anime, details: Details, menu: TileMenu) -> Self {
+        Self {
+            key,
+            opens: Opens::Anime(anime.id),
+            shape: Shape::Portrait,
+            title: anime.data.title.clone(),
+            developer: anime.data.studio.clone(),
+            cover_url: anime.data.cover_url.clone(),
+            cover_explicit: anime.data.cover_explicit,
+            // What it is takes the place of the system of a game.
+            system: anime
+                .data
+                .format
+                .map(|f| format::anime_format(f).to_owned()),
+            discount: None,
+            details,
+            menu,
         }
     }
 }
@@ -814,13 +892,21 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
         cx,
     );
     let badge = match &tile.details {
-        Details::Finished { time, .. } => replay(*time),
-        Details::Standing { .. } => None,
+        Details::Finished { time, .. } | Details::Watched { time, .. } => replay(*time),
+        Details::Standing { .. } | Details::Anime { .. } => None,
         _ => tile.discount.map(discount_badge),
     };
     let more = match &tile.details {
-        Details::Finished { on, .. } => on.map(format::date),
+        Details::Finished { on, .. } | Details::Watched { on, .. } => on.map(format::date),
         Details::Standing { finish, .. } => finish.and_then(|(on, _)| on).map(format::date),
+        Details::Anime {
+            progress,
+            episodes,
+            watched,
+            ..
+        } => (*progress > 0)
+            .then(|| format::episodes(*progress, *episodes))
+            .or_else(|| watched.and_then(|(on, _)| on).map(format::date)),
         // What there is no room for under the cover.
         Details::Wished {
             price,
@@ -989,6 +1075,22 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
 fn note(details: &Details) -> Option<Div> {
     match details {
         Details::Finished { on, rating, .. } => Some(finish_note(*on, *rating)),
+        Details::Watched { on, rating, .. } => Some(watched_note(*on, *rating)),
+        Details::Anime {
+            status,
+            progress,
+            episodes,
+            watched,
+            is_named,
+        } => {
+            // Being watched says more than how the last time went, and how far it got most of all.
+            if *status == Some(AnimeStatus::Watching) {
+                return Some(progress_note(*progress, *episodes));
+            }
+            let status = status.filter(|_| *is_named);
+            (watched.map(|(on, rating)| watched_note(on, rating)))
+                .or_else(|| status.map(anime_status_badge))
+        }
         Details::ToPlay { time, .. } => time.clone().map(time_note),
         Details::Standing {
             status,
@@ -1025,6 +1127,58 @@ fn finish_note(on: Option<NaiveDate>, rating: Option<u8>) -> Div {
         Some(rating) => stars(rating, WALL_STAR),
         None => finished_badge(on.map_or_else(|| "Zerado".to_owned(), format::date)),
     }
+}
+
+/// The stars an anime got, or when it was watched for one without any.
+fn watched_note(on: Option<NaiveDate>, rating: Option<u8>) -> Div {
+    match rating {
+        Some(rating) => stars(rating, WALL_STAR),
+        None => watched_badge(on.map_or_else(|| "Assistido".to_owned(), format::date)),
+    }
+}
+
+fn watched_badge(text: String) -> Div {
+    h_flex()
+        .flex_none()
+        .gap_1p5()
+        .child(
+            Icon::new(IconName::CircleCheck)
+                .size_3()
+                .text_color(color(theme::SUCCESS)),
+        )
+        .child(text)
+}
+
+/// How far into an anime the user is, "5/28", with its colour.
+fn progress_note(progress: u32, episodes: Option<u32>) -> Div {
+    let text = match episodes {
+        Some(total) => format!("{progress}/{total}"),
+        None => format!("Ep. {progress}"),
+    };
+    h_flex()
+        .flex_none()
+        .gap_1p5()
+        .text_color(color(theme::TEXT))
+        .child(
+            Icon::new(anime_view::status_icon(AnimeStatus::Watching))
+                .size_3()
+                .text_color(theme::anime_status_color(AnimeStatus::Watching)),
+        )
+        .child(text)
+}
+
+pub fn anime_status_badge(status: AnimeStatus) -> Div {
+    h_flex()
+        .flex_none()
+        .gap_1p5()
+        .text_step(theme::LABEL)
+        .text_color(color(theme::TEXT))
+        .child(
+            Icon::new(anime_view::status_icon(status))
+                .size(px(14.))
+                .text_color(theme::anime_status_color(status)),
+        )
+        .child(format::anime_status(status))
 }
 
 fn finished_badge(text: String) -> Div {
@@ -1096,6 +1250,13 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
         Details::ToPlay { .. } => ["Plataforma", "Tempo para zerar", "Lançamento", ""],
         Details::Standing { .. } => ["Plataforma", "Situação", "Zerado em", "Nota"],
         Details::Wished { .. } => ["Lista", "Preço", "Lançamento", "Desejado desde"],
+        Details::Anime { .. } => ["Formato", "Situação", "Episódios", "Nota"],
+        Details::Watched { .. } => ["Formato", "Assistido em", "Duração", "Nota"],
+    };
+    let is_anime = matches!(details, Details::Anime { .. } | Details::Watched { .. });
+    let (kind_icon, kind) = match is_anime {
+        true => (IconName::Tv, "Anime"),
+        false => (IconName::Gamepad2, "Jogo"),
     };
     h_flex()
         .h(LIST_HEADING)
@@ -1109,8 +1270,8 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
             h_flex()
                 .flex_1()
                 .gap_2()
-                .child(Icon::new(IconName::Gamepad2).size_3())
-                .child("Jogo"),
+                .child(Icon::new(kind_icon).size_3())
+                .child(kind),
         )
         .children(
             names
@@ -1121,6 +1282,8 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
                         "Nota" => IconName::Star,
                         "Situação" | "Lista" => IconName::Layers,
                         "Plataforma" => IconName::Gamepad2,
+                        "Formato" => IconName::Tv,
+                        "Episódios" => IconName::ListOrdered,
                         "Duração" | "Tempo para zerar" => IconName::Clock,
                         "Preço" => IconName::Gift,
                         _ => IconName::Calendar,
@@ -1235,7 +1398,9 @@ fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + use<> {
                             })
                             .children(match &tile.details {
                                 Details::Wished { on, .. } => Some(wished_on(on)),
-                                Details::Finished { time, .. } => replay(*time),
+                                Details::Finished { time, .. } | Details::Watched { time, .. } => {
+                                    replay(*time)
+                                }
                                 _ => None,
                             })
                             .children(
@@ -1248,10 +1413,35 @@ fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + use<> {
                     .map(|this| match tile.details {
                         Details::Finished {
                             on, days, rating, ..
+                        }
+                        | Details::Watched {
+                            on, days, rating, ..
                         } => this
                             .child(cell().children(on.map(format::date)))
                             .child(cell().children(days.map(format::days)))
                             .child(cell().child(list_score(rating))),
+                        Details::Anime {
+                            status,
+                            progress,
+                            episodes,
+                            watched,
+                            ..
+                        } => {
+                            let standing = (status.map(anime_status_badge))
+                                .or_else(|| watched.map(|_| watched_badge("Assistido".into())));
+                            let count = match episodes {
+                                Some(total) => format!("{progress}/{total}"),
+                                None if progress > 0 => progress.to_string(),
+                                None => "—".into(),
+                            };
+                            this.child(
+                                cell()
+                                    .when(standing.is_none(), |el| el.child("—"))
+                                    .children(standing),
+                            )
+                            .child(cell().child(count))
+                            .child(cell().child(list_score(watched.and_then(|(_, r)| r))))
+                        }
                         Details::ToPlay { time, released } => this
                             .child(cell().children(time.map(time_note)))
                             .child(cell().children(released.map(format::date))),

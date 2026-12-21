@@ -1,6 +1,8 @@
 pub mod activity;
+pub mod add_anime;
 pub mod add_game;
 pub mod anime;
+pub mod anime_page;
 pub mod artwork_picker;
 pub mod box_picker;
 pub mod collections;
@@ -32,5 +34,6 @@ pub mod tile_menu;
 pub mod tiles;
 pub mod translation;
 pub mod up_next;
+pub mod watch_form;
 pub mod wish_dialog;
 pub mod wishlist;
