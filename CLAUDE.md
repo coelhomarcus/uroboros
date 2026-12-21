@@ -128,7 +128,7 @@ settings.
   (`views/insights/`), as a console lays out its user page: the header, "Jogando agora", "Próximos a
   jogar", "Mais aguardados" (the wishes that come out next), the screenshots, and "Meu ano", the
   statistics of one year. It is the only page of statistics.
-- **Biblioteca** (`Tab::Diary`): the catalogue, on one page without a sidebar (`views/diary.rs`), as
+- **Biblioteca** (`Section::Diary`): the catalogue, on one page without a sidebar (`views/diary.rs`), as
   Backloggd shows the games of a profile: a tab for each shelf (`Route::Shelf`) beside "Todos", with
   "Registrar zerado" at their right, the filters and a wall of covers, which all scroll together.
   Who the user is, and what it adds up to, is on the profile only. A cover has only the rating
@@ -136,13 +136,13 @@ settings.
   with a cover for each time a game was finished, by year. There is no page for the log. A collection
   shown there keeps the order the user gave it, under its tiers when it is a tier list; both change
   from the right click on a cover.
-- **Lista de desejos** (`Tab::Wishes`): the wishlists of every account and the wishes of the
+- **Lista de desejos** (`Section::Wishes`): the wishlists of every account and the wishes of the
   catalogue, on one page without a sidebar (`views/wishlist.rs`), laid out as the diary: the tabs
   "Todos", "Em promoção" and "Lançamentos" (`Route::Wishlist`), the filters and a wall of covers. A
   game is there once, with the logos of the wishlists it is on, and when it comes out or what it
   costs. One of the catalogue opens its page in this tab (`Route::Wished`); any other, the dialog of
   its account (`views/wish_dialog.rs`). The total value of the wishes is at the right of its tabs.
-- **Galeria** (`Tab::Gallery`): every screenshot the user added, on one page without a sidebar
+- **Galeria** (`Section::Gallery`): every screenshot the user added, on one page without a sidebar
   (`views/gallery_page.rs`): the latest first, by month, with a game to narrow them down to. One
   opens in the viewer, and a click on it there shows it alone over the whole window.
 - **Animes** (`Tab::Anime`): the anime, laid out as the diary (`views/anime.rs`): "Todos" and the
