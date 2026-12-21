@@ -12,7 +12,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Completion, FinishedInput, GameInput, GameStatus};
+use uroboros_shared::{Completion, FinishedInput, GameInput, GameStatus, Medium};
 
 use crate::{
     edit::Edit,
@@ -24,7 +24,8 @@ use crate::{
         date_field::DateField,
         finished_form::FinishedForm,
         game_page::status_icon,
-        playthrough_fields::{CompletionPicker, RatingPicker, playthrough_dates},
+        one_of::{self, OneOf},
+        playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select, version_fields},
     },
     widgets::{Glassy as _, cover, dialog_title, field, form_footer, tag},
@@ -41,6 +42,7 @@ type Fields = (
     Option<String>,
     Option<u8>,
     Option<Completion>,
+    Option<Medium>,
     Option<GameStatus>,
     bool,
 );
@@ -139,7 +141,9 @@ pub struct GameForm {
     started_on: Entity<DateField>,
     finished_on: Entity<DateField>,
     rating: Entity<RatingPicker>,
-    completion: Entity<CompletionPicker>,
+    completion: Entity<OneOf<Completion>>,
+    /// Asked of every game but a wish, which the user does not have yet.
+    medium: Entity<OneOf<Medium>>,
     cover_url: Entity<InputState>,
     notes: Entity<TextareaState>,
     /// Offered beside the other buttons when there is somewhere to go back to.
@@ -193,7 +197,8 @@ impl GameForm {
             started_on: date_input(game.started_on, window, cx),
             finished_on: date_input(Some(Local::now().date_naive()), window, cx),
             rating: cx.new(|_| RatingPicker::new(None)),
-            completion: cx.new(|_| CompletionPicker::new(None)),
+            completion: cx.new(|_| one_of::completion(None)),
+            medium: cx.new(|_| one_of::medium(game.medium)),
             cover_url,
             notes: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -225,7 +230,8 @@ impl GameForm {
             ],
             chosen_system(&self.system, cx),
             self.rating.read(cx).rating,
-            self.completion.read(cx).completion,
+            self.completion.read(cx).value,
+            self.medium.read(cx).value,
             self.game.status,
             self.is_finished,
         )
@@ -282,6 +288,10 @@ impl GameForm {
             platform: platform.clone(),
             started_on,
             notes,
+            medium: match self.purpose {
+                Purpose::Wish => self.game.medium,
+                _ => self.medium.read(cx).value,
+            },
             ..self.game.clone()
         };
         if !self.is_finished {
@@ -297,7 +307,7 @@ impl GameForm {
             played_on: chosen_system(&self.played_on, cx),
             notes: std::mem::take(&mut game.notes),
             rating: self.rating.read(cx).rating,
-            completion: self.completion.read(cx).completion,
+            completion: self.completion.read(cx).value,
             ..Default::default()
         };
         Ok((game, Some(playthrough)))
@@ -520,6 +530,9 @@ impl Render for GameForm {
                         let start = field("Começou em", self.started_on.clone());
                         this.child(start.flex_1().min_w_0())
                     }),
+            })
+            .when(self.purpose != Purpose::Wish, |this| {
+                this.child(self.medium.clone())
             })
             // A game of the catalogue changes its art in "Personalizar", where it is chosen by sight.
             .when(self.is_typed && self.purpose != Purpose::Edit, |this| {

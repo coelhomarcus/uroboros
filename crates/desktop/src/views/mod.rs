@@ -17,6 +17,7 @@ pub mod game_page;
 pub mod insights;
 pub mod link;
 pub mod manage;
+pub mod one_of;
 pub mod page_head;
 pub mod personalize;
 pub mod platforms;

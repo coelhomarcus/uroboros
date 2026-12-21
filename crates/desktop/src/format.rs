@@ -2,7 +2,8 @@
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use uroboros_shared::{
-    AccountList, DatePrecision, FinishedInput, GameStatus, Platform, Provider, Release,
+    AccountList, Completion, DatePrecision, FinishedInput, GameStatus, Medium, Platform, Provider,
+    Release,
 };
 
 use crate::config::Scheme;
@@ -34,6 +35,25 @@ pub fn status(status: GameStatus) -> &'static str {
         GameStatus::Wishlist => "Desejado",
         GameStatus::Paused => "Pausado",
         GameStatus::Dropped => "Largado",
+    }
+}
+
+/// How far a playthrough went.
+pub fn completion(completion: Completion) -> &'static str {
+    match completion {
+        Completion::Story => "História",
+        Completion::Extras => "História e extras",
+        Completion::Full => "100%",
+    }
+}
+
+/// How the user has a game.
+pub fn medium(medium: Medium) -> &'static str {
+    match medium {
+        Medium::Physical => "Físico",
+        Medium::Digital => "Digital",
+        Medium::Subscription => "Assinatura",
+        Medium::Borrowed => "Emprestado",
     }
 }
 

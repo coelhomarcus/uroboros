@@ -3834,6 +3834,30 @@ async fn lists_what_a_steam_game_announced() {
 }
 
 #[tokio::test]
+async fn keeps_how_the_game_is_had_through_edits_and_backups() {
+    let app = TestApp::new().await;
+    let game = json!({ "title": "Okami", "medium": "physical" });
+    let game: Game = app.ok(Method::POST, "/api/games", game).await;
+    assert_eq!(game.data.medium, Some(uroboros_shared::Medium::Physical));
+    let mut input = game.data.clone();
+    input.medium = Some(uroboros_shared::Medium::Borrowed);
+    let uri = format!("/api/games/{}", game.id);
+    let edited: Game = app.ok(Method::PUT, &uri, json!(input)).await;
+    assert_eq!(edited.data.medium, Some(uroboros_shared::Medium::Borrowed));
+
+    let backup: Value = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    let (status, _) = app
+        .send(Method::POST, "/api/restore", Body::from(backup.to_string()))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let library = app.library().await;
+    assert_eq!(
+        library.games[0].data.medium,
+        Some(uroboros_shared::Medium::Borrowed)
+    );
+}
+
+#[tokio::test]
 async fn clears_only_what_was_written() {
     let app = TestApp::new().await;
     let game = json!({ "title": "God of War", "platform": "PS2", "notes": "Comprar" });

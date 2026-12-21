@@ -63,6 +63,9 @@ pub struct GameInput {
     pub logo_place: Option<LogoPlace>,
     /// The box the user chose. Without one, it is the first of those found.
     pub box_art: Option<BoxArt>,
+    /// How the user has the game. `None` when they did not say. Missing from backups older than
+    /// version 5.
+    pub medium: Option<Medium>,
     pub summary: Option<String>,
     pub release_date: Option<NaiveDate>,
     pub developer: Option<String>,
@@ -130,6 +133,39 @@ pub struct FinishedInput {
     pub rating: Option<u8>,
     /// How far it went. `None` when the user did not say. Missing from backups older than version 5.
     pub completion: Option<Completion>,
+}
+
+/// How the user has a game: on a disc or cartridge, bought in a store, while a subscription lasts or
+/// lent by someone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Medium {
+    Physical,
+    Digital,
+    Subscription,
+    Borrowed,
+}
+
+impl Medium {
+    pub const ALL: [Self; 4] = [
+        Self::Physical,
+        Self::Digital,
+        Self::Subscription,
+        Self::Borrowed,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Physical => "physical",
+            Self::Digital => "digital",
+            Self::Subscription => "subscription",
+            Self::Borrowed => "borrowed",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.as_str() == value)
+    }
 }
 
 /// How far a playthrough went: the story, more than it, or everything there was.

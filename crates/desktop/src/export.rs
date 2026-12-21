@@ -9,7 +9,7 @@ use chrono::NaiveDate;
 use serde::Serialize;
 use uroboros_shared::{Backup, Game};
 
-use crate::{format, systems, views::playthrough_fields::completion_label};
+use crate::{format, systems};
 
 /// The kinds of file the list is saved as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,7 +129,7 @@ pub fn rows(backup: &Backup) -> Vec<Row> {
             started_on: finished.started_on.or(base.started_on),
             finished_on: finished.finished_on,
             stars: finished.rating.map(|rating| f32::from(rating) / 2.),
-            completion: finished.completion.map(completion_label),
+            completion: finished.completion.map(format::completion),
             notes: [finished.notes.trim(), &base.notes]
                 .into_iter()
                 .filter(|notes| !notes.is_empty())

@@ -20,7 +20,8 @@ use crate::{
     views::{
         date_field::DateField,
         game_form::{COVER_WIDTH, date_input},
-        playthrough_fields::{CompletionPicker, RatingPicker, playthrough_dates},
+        one_of::{self, OneOf},
+        playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_select, version_fields},
     },
     widgets::{
@@ -54,7 +55,7 @@ pub struct FinishedForm {
     played_on: Entity<SystemSelect>,
     notes: Entity<TextareaState>,
     rating: Entity<RatingPicker>,
-    completion: Entity<CompletionPicker>,
+    completion: Entity<OneOf<Completion>>,
     saving: bool,
     /// The fields as the form opened, to tell whether anything was changed.
     opened: Option<Fields>,
@@ -163,7 +164,7 @@ impl FinishedForm {
                     .default_value(input.notes)
             }),
             rating: cx.new(|_| RatingPicker::new(input.rating)),
-            completion: cx.new(|_| CompletionPicker::new(input.completion)),
+            completion: cx.new(|_| one_of::completion(input.completion)),
             saving: false,
             opened: None,
         };
@@ -180,7 +181,7 @@ impl FinishedForm {
             ],
             [&self.system, &self.played_on].map(|system| chosen_system(system, cx)),
             self.rating.read(cx).rating,
-            self.completion.read(cx).completion,
+            self.completion.read(cx).value,
         )
     }
 
@@ -217,7 +218,7 @@ impl FinishedForm {
             played_on: chosen_system(&self.played_on, cx),
             notes: self.notes.read(cx).value().trim().to_owned(),
             rating: self.rating.read(cx).rating,
-            completion: self.completion.read(cx).completion,
+            completion: self.completion.read(cx).value,
         };
 
         let to_add = match &self.game {

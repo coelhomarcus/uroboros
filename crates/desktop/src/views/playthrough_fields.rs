@@ -10,9 +10,8 @@ use crate::{
     motion,
     theme::{self, TypeScale as _, color},
     views::date_field::DateField,
-    widgets::{Button, Glassy as _, choice, choices, field, glass, star, star_fill},
+    widgets::{Button, Glassy as _, field, glass, star, star_fill},
 };
-use uroboros_shared::Completion;
 
 const STAR_SIZE: Pixels = px(42.);
 const STAR_GAP: Pixels = px(6.);
@@ -171,46 +170,6 @@ impl Render for RatingPicker {
                         cx.notify();
                     }))
             }))
-    }
-}
-
-/// How a playthrough's [`Completion`] is written.
-pub fn completion_label(completion: Completion) -> &'static str {
-    match completion {
-        Completion::Story => "História",
-        Completion::Extras => "História e extras",
-        Completion::Full => "100%",
-    }
-}
-
-/// How far a playthrough went, one of three or none: a click on the chosen one takes it back, since
-/// most playthroughs recorded before never said.
-pub struct CompletionPicker {
-    pub completion: Option<Completion>,
-}
-
-impl CompletionPicker {
-    pub fn new(completion: Option<Completion>) -> Self {
-        Self { completion }
-    }
-}
-
-impl Render for CompletionPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = (self.completion).and_then(|c| Completion::ALL.iter().position(|&o| o == c));
-        let options = Completion::ALL.into_iter().map(|option| {
-            let selected = self.completion == Some(option);
-            choice(
-                SharedString::from(format!("completion-{}", option.as_str())),
-                completion_label(option),
-                selected,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.completion = (!selected).then_some(option);
-                cx.notify();
-            }))
-        });
-        field("Até onde foi", choices(active, options))
     }
 }
 

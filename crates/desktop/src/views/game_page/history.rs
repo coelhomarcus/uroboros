@@ -18,7 +18,6 @@ use crate::{
         finished_form::FinishedForm,
         link::{AccountPicker, LinkDialog},
         platforms::account_details,
-        playthrough_fields::completion_label,
     },
     widgets::{
         Glassy as _, accent_edge, accent_sheen, confirm_removal, panel, platform_logo,
@@ -323,7 +322,7 @@ fn playthrough(
                                         px(15.),
                                     )
                                 }))
-                                .children(data.completion.map(completion_label))
+                                .children(data.completion.map(format::completion))
                                 .children(took.clone()),
                         )
                     },

@@ -294,6 +294,7 @@ fn rows(game: &Game, cx: &App) -> Vec<(&'static str, AnyElement)> {
             let system = h_flex().child(system_tag(system));
             ("Plataforma", system.into_any_element())
         }),
+        (data.medium).map(|medium| ("Como você tem", text(format::medium(medium).to_owned()))),
         (data.started_on).map(|date| ("Começou em", text(format::date(date)))),
         (!genres.is_empty()).then(|| {
             let genres = h_flex().flex_wrap().gap_1p5().children(genres);

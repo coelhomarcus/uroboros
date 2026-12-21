@@ -5,7 +5,6 @@ use crate::{
     hint::Hint as _,
     motion, systems,
     theme::{self, TypeScale as _, color},
-    views::playthrough_fields::completion_label,
     widgets::{self, section_title},
 };
 use gpui_kit::assets::IconName;
@@ -251,7 +250,7 @@ pub(super) fn completion(s: &Stats, width: Pixels) -> Div {
         .into_iter()
         .zip(s.completion)
         .map(|(level, n)| {
-            let label = completion_label(level);
+            let label = format::completion(level);
             v_flex()
                 .id(("completion", level as usize))
                 .gap_1()

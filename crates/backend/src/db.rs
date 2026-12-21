@@ -19,8 +19,8 @@ use uroboros_shared::{
     AccountArtwork, AccountList, ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork,
     Collection, Completion, FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game,
     GameInput, GameStatus, HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame,
-    LogoPlace, OfferPrice, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Release,
-    RemovedGame, StorePrice, TimeToBeat,
+    LogoPlace, Medium, OfferPrice, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint,
+    Release, RemovedGame, StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -95,6 +95,7 @@ struct GameRow {
     logo_url: Option<String>,
     logo_place: Option<Json<LogoPlace>>,
     box_art: Option<Json<BoxArt>>,
+    medium: Option<String>,
     summary: Option<String>,
     release_date: Option<NaiveDate>,
     developer: Option<String>,
@@ -123,6 +124,7 @@ impl From<GameRow> for Game {
                 logo_url: row.logo_url,
                 logo_place: row.logo_place.map(|place| place.0),
                 box_art: row.box_art.map(|art| art.0),
+                medium: row.medium.as_deref().and_then(Medium::parse),
                 summary: row.summary,
                 release_date: row.release_date,
                 developer: row.developer,
@@ -835,7 +837,7 @@ impl Db {
             "UPDATE games SET title = $1, status = $2, platform = $3, started_on = $4, notes = $5,
                  cover_url = $6, cover_explicit = $7, hero_url = $8, summary = $9, release_date = $10,
                  developer = $11, genres = $12, igdb_id = $13, vndb_id = $14, steam_app_id = $15,
-                 updated_at = $16, logo_url = $18, logo_place = $19, box_art = $20,
+                 updated_at = $16, logo_url = $18, logo_place = $19, box_art = $20, medium = $21,
                  -- The times belong to the game they were looked up for. Another title or
                  -- IGDB game may be another game, so they are forgotten.
                  time_to_beat = CASE WHEN title = $1 AND igdb_id IS $13
@@ -862,6 +864,7 @@ impl Db {
         .bind(&input.logo_url)
         .bind(input.logo_place.map(Json))
         .bind(input.box_art.as_ref().map(Json))
+        .bind(input.medium.map(Medium::as_str))
         .execute(&mut *transaction)
         .await?;
         found(result.rows_affected(), "game")?;
@@ -1570,6 +1573,7 @@ fn merge_input(keep: &GameInput, others: &[GameInput]) -> GameInput {
         take(&mut merged.vndb_id, &other.vndb_id);
         take(&mut merged.steam_app_id, &other.steam_app_id);
         take(&mut merged.box_art, &other.box_art);
+        take(&mut merged.medium, &other.medium);
         if merged.genres.is_empty() {
             merged.genres.clone_from(&other.genres);
         }
@@ -1655,7 +1659,7 @@ async fn insert_games(connection: &mut SqliteConnection, games: &[Game]) -> Resu
             "INSERT INTO games (id, title, status, platform, started_on, notes, cover_url,
                      cover_explicit, hero_url, summary, release_date, developer, genres, igdb_id,
                      vndb_id, steam_app_id, time_to_beat, created_at, updated_at, logo_url,
-                     logo_place, box_art) ",
+                     logo_place, box_art, medium) ",
         );
         insert.push_values(chunk, |mut row, game| {
             let data = &game.data;
@@ -1680,7 +1684,8 @@ async fn insert_games(connection: &mut SqliteConnection, games: &[Game]) -> Resu
                 .push_bind(game.updated_at)
                 .push_bind(&data.logo_url)
                 .push_bind(data.logo_place.map(Json))
-                .push_bind(data.box_art.as_ref().map(Json));
+                .push_bind(data.box_art.as_ref().map(Json))
+                .push_bind(data.medium.map(Medium::as_str));
         });
         insert.build().execute(&mut *connection).await?;
     }
@@ -1830,9 +1835,9 @@ async fn insert_game(connection: &mut SqliteConnection, input: &GameInput) -> Re
         "INSERT INTO games (title, status, platform, started_on, notes, cover_url,
              cover_explicit, hero_url, summary, release_date, developer, genres, igdb_id,
              vndb_id, steam_app_id, created_at, updated_at, logo_url, logo_place,
-             box_art)
+             box_art, medium)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-             $19, $20)
+             $19, $20, $21)
          RETURNING id",
     )
     .bind(&input.title)
@@ -1855,6 +1860,7 @@ async fn insert_game(connection: &mut SqliteConnection, input: &GameInput) -> Re
     .bind(&input.logo_url)
     .bind(input.logo_place.map(Json))
     .bind(input.box_art.as_ref().map(Json))
+    .bind(input.medium.map(Medium::as_str))
     .fetch_one(connection)
     .await?;
     Ok(id)
