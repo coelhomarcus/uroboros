@@ -167,6 +167,10 @@ impl AppState {
     pub fn open_settings(tab: SettingsTab, cx: &mut App) {
         Self::global(cx).update(cx, |state, cx| {
             state.settings_tab = tab;
+            // What the syncs and searches found since it was last read.
+            if tab == SettingsTab::Integrations {
+                state.load_health(cx);
+            }
             cx.notify();
         });
         Self::navigate(Route::Settings, cx);

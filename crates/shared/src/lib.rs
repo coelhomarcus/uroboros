@@ -1705,6 +1705,84 @@ pub struct IntegrationStatus {
     pub mal: bool,
 }
 
+/// A service whose answers are kept apart, to tell whether it works and not only whether it has
+/// credentials. Only calls made on the user's keys count for the services that take them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Service {
+    Igdb,
+    Vndb,
+    Steam,
+    Playstation,
+    Steamgriddb,
+    Rawg,
+    Hltb,
+    Deepl,
+    Anilist,
+    Mal,
+}
+
+impl Service {
+    pub const ALL: [Self; 10] = [
+        Self::Igdb,
+        Self::Vndb,
+        Self::Steam,
+        Self::Playstation,
+        Self::Steamgriddb,
+        Self::Rawg,
+        Self::Hltb,
+        Self::Deepl,
+        Self::Anilist,
+        Self::Mal,
+    ];
+
+    /// As it goes in a path of the API.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Igdb => "igdb",
+            Self::Vndb => "vndb",
+            Self::Steam => "steam",
+            Self::Playstation => "playstation",
+            Self::Steamgriddb => "steamgriddb",
+            Self::Rawg => "rawg",
+            Self::Hltb => "hltb",
+            Self::Deepl => "deepl",
+            Self::Anilist => "anilist",
+            Self::Mal => "mal",
+        }
+    }
+}
+
+/// How a service answered since the app opened: when it last worked and when it last failed, and
+/// why. Whichever is later is how it is now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceHealth {
+    pub service: Service,
+    pub worked_at: Option<DateTime<Utc>>,
+    pub failed_at: Option<DateTime<Utc>>,
+    pub error: Option<String>,
+}
+
+impl ServiceHealth {
+    pub fn new(service: Service) -> Self {
+        Self {
+            service,
+            worked_at: None,
+            failed_at: None,
+            error: None,
+        }
+    }
+
+    /// Whether the last answer was a failure.
+    pub fn is_failing(&self) -> bool {
+        match (self.failed_at, self.worked_at) {
+            (Some(failed), Some(worked)) => failed > worked,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncReport {
     pub total: usize,

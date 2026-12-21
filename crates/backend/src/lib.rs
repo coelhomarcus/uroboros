@@ -36,6 +36,8 @@ pub struct Backend {
     state: AppState,
     router: Router,
     boxes_enabled: tokio::sync::watch::Sender<bool>,
+    /// The settings the clients were made with, to tell which services the next ones change.
+    settings: std::sync::Arc<std::sync::Mutex<ProviderSettings>>,
 }
 
 impl Backend {
@@ -43,7 +45,9 @@ impl Backend {
     pub async fn open(database: &Path, settings: &ProviderSettings) -> anyhow::Result<Self> {
         let db = Db::open(database).await?;
         let providers = Providers::new(settings.credentials(), Endpoints::default())?;
-        Ok(Self::new(db, providers))
+        let backend = Self::new(db, providers);
+        *backend.lock_settings() = settings.clone();
+        Ok(backend)
     }
 
     pub fn new(db: Db, providers: Providers) -> Self {
@@ -56,8 +60,15 @@ impl Backend {
         Self {
             router: routes::router(state.clone()),
             boxes_enabled: tokio::sync::watch::Sender::new(false),
+            settings: std::sync::Arc::default(),
             state,
         }
+    }
+
+    fn lock_settings(&self) -> std::sync::MutexGuard<'_, ProviderSettings> {
+        self.settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn state(&self) -> &AppState {
@@ -84,7 +95,13 @@ impl Backend {
 
     /// Takes the settings the user saved, from the next request on.
     pub fn reconfigure(&self, settings: &ProviderSettings) -> error::Result<()> {
-        self.state.providers.reconfigure(settings.credentials())
+        let mut current = self.lock_settings();
+        let changed = current.changed(settings);
+        self.state
+            .providers
+            .reconfigure(settings.credentials(), &changed)?;
+        *current = settings.clone();
+        Ok(())
     }
 
     /// Remember the preference even if the scheduler hasn't started yet.

@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Disableable as _, Icon, h_flex, input::Input, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_backend::config::ProviderSettings;
-use uroboros_shared::IntegrationStatus;
+use uroboros_shared::{IntegrationStatus, Service, ServiceHealth};
 
 use super::{Section, SettingsView, section};
 use crate::{
@@ -41,7 +41,15 @@ impl SettingsView {
     }
 
     /// Keeps every field of the integrations, and has the backend use them from now on.
-    pub(super) fn save_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    ///
+    /// `from` is the integration whose button was pressed or whose field took Enter: the backend
+    /// asks its service whether the new keys work.
+    pub(super) fn save_providers(
+        &mut self,
+        from: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.saving_providers {
             return;
         }
@@ -66,8 +74,18 @@ impl SettingsView {
             this.update_in(cx, |this, window, cx| {
                 this.saving_providers = false;
                 cx.notify();
+                let saved_one = from.map(|index| &INTEGRATIONS[index]);
                 let applied = saved.and_then(|()| {
-                    AppState::global(cx).update(cx, |state, cx| state.reconfigure(&settings, cx))
+                    AppState::global(cx).update(cx, |state, cx| {
+                        state.reconfigure(&settings, cx)?;
+                        if let Some(item) = saved_one
+                            && let Some(service) = item.service
+                            && configured(item.name, state)
+                        {
+                            state.check_services(vec![service], cx);
+                        }
+                        anyhow::Ok(())
+                    })
                 });
                 match applied {
                     Ok(()) => toast::success("Integrações salvas", window, cx),
@@ -121,8 +139,10 @@ impl SettingsView {
         let item = &INTEGRATIONS[index];
         let state = AppState::get(cx);
         let status = Status::of(item, state);
-        let takes_keys = !item.fields.is_empty();
-        let is_open = takes_keys && self.open_integration == Some(index);
+        let checking = (item.service).is_some_and(|service| state.checking.contains(&service));
+        // One without keys opens too, to say how it answered and to be tested.
+        let opens = !item.fields.is_empty() || item.service.is_some();
+        let is_open = opens && self.open_integration == Some(index);
         // All are optional, so only the one to start with is marked.
         let badge = item.is_recommended.then(|| {
             div()
@@ -136,7 +156,7 @@ impl SettingsView {
                 .text_color(color(theme::STRONG))
                 .child("Recomendada")
         });
-        let end = if takes_keys {
+        let end = if opens {
             Icon::new(if is_open {
                 IconName::ChevronUp
             } else {
@@ -183,10 +203,14 @@ impl SettingsView {
                             .child(item.purpose),
                     ),
             )
-            .child(status.indicator())
+            .child(status_hint(
+                ("integration-status", index),
+                status.indicator(checking),
+                health_of(item, state),
+            ))
             // As wide in every line, so that the words of the status stand in one column.
             .child(h_flex().flex_none().w(END).justify_end().child(end))
-            .when(takes_keys, |this| {
+            .when(opens, |this| {
                 this.cursor_pointer()
                     .hover(|this| this.bg(sheen()))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -246,6 +270,36 @@ impl SettingsView {
                     }),
             )
         });
+        let state = AppState::get(cx);
+        let status = Status::of(item, state);
+        let checking = (item.service).is_some_and(|service| state.checking.contains(&service));
+        let answer = item
+            .service
+            .filter(|_| !matches!(status, Status::Missing | Status::Off))
+            .map(|_| answer(health_of(item, state), checking));
+        let test = item.service.map(|service| {
+            Button::new(("test-integration", index))
+                .glassy()
+                .icon(IconName::RefreshCw)
+                .label("Testar")
+                .loading(checking)
+                .disabled(checking || matches!(status, Status::Missing | Status::Off))
+                .on_click(move |_, _, cx| {
+                    AppState::global(cx).update(cx, |state, cx| {
+                        state.check_services(vec![service], cx);
+                    });
+                })
+        });
+        let save = (!item.fields.is_empty()).then(|| {
+            Button::new(("save-integration", index))
+                .accented()
+                .label("Salvar")
+                .loading(self.saving_providers)
+                .disabled(self.saving_providers)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.save_providers(Some(index), window, cx)
+                }))
+        });
         let link = item.link.map(|(label, url)| {
             Button::new(("integration-link", index))
                 .glassy()
@@ -266,34 +320,61 @@ impl SettingsView {
                         .child(item.setup),
                 )
             })
-            .child(h_flex().flex_wrap().items_start().gap_4().children(inputs))
+            .children(answer)
+            .when(!item.fields.is_empty(), |this| {
+                this.child(h_flex().flex_wrap().items_start().gap_4().children(inputs))
+            })
             .child(
                 h_flex()
                     .justify_between()
                     .gap_3()
                     .child(div().children(link))
-                    .child(
-                        Button::new(("save-integration", index))
-                            .accented()
-                            .label("Salvar")
-                            .loading(self.saving_providers)
-                            .disabled(self.saving_providers)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.save_providers(window, cx)),
-                            ),
-                    ),
+                    .child(h_flex().gap_2().children(test).children(save)),
             )
     }
 }
 
-/// How many of the providers that take keys work, of how many there are.
-pub(super) fn configured(cx: &App) -> (usize, usize) {
+/// How many of the providers that take keys have them, of how many there are, and how many of all
+/// failed the last time they were asked.
+pub(super) fn summary(cx: &App) -> String {
     let state = AppState::get(cx);
     let keyed = INTEGRATIONS.iter().filter(|item| !item.fields.is_empty());
-    let working = (keyed.clone())
-        .filter(|item| Status::of(item, state) == Status::Working)
+    let configured = (keyed.clone())
+        .filter(|item| configured(item.name, state))
         .count();
-    (working, keyed.count())
+    let failing = (INTEGRATIONS.iter())
+        .filter(|item| matches!(Status::of(item, state), Status::Failing | Status::Expired))
+        .count();
+    let mut summary = format!("{configured} de {} configuradas", keyed.count());
+    if failing > 0 {
+        summary.push_str(&format!(" · {failing} com erro"));
+    }
+    summary
+}
+
+/// The services that can be asked now: those with their credentials, or that need none.
+fn testable(state: &AppState) -> Vec<Service> {
+    (INTEGRATIONS.iter())
+        .filter(|item| !matches!(Status::of(item, state), Status::Missing | Status::Off))
+        .filter_map(|item| item.service)
+        .collect()
+}
+
+/// Asks every service that can be asked whether it works.
+pub(super) fn test_all(cx: &App) -> Button {
+    let state = AppState::get(cx);
+    let services = testable(state);
+    let checking = !state.checking.is_empty();
+    Button::new("test-integrations")
+        .glassy()
+        .icon(IconName::RefreshCw)
+        .label("Testar todas")
+        .loading(checking)
+        .disabled(checking || services.is_empty())
+        .on_click(move |_, _, cx| {
+            let services = services.clone();
+            AppState::global(cx).update(cx, |state, cx| state.check_services(services, cx));
+        })
 }
 
 /// What a service brings, which groups them on the page.
@@ -319,6 +400,8 @@ pub(super) struct Integration {
     purpose: &'static str,
     setup: &'static str,
     link: Option<(&'static str, &'static str)>,
+    /// Whose answers say whether it works. GameTDB is asked only for a box, and says nothing.
+    service: Option<Service>,
     pub(super) fields: &'static [ProviderField],
 }
 
@@ -380,6 +463,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
             "Criar uma chave da Steam",
             "https://steamcommunity.com/dev/apikey",
         )),
+        service: Some(Service::Steam),
         fields: &[
             ProviderField::secret("STEAM_API_KEY", "Chave da API"),
             ProviderField::text("STEAM_ID", "SteamID64", "17 dígitos"),
@@ -393,6 +477,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         purpose: "Seus jogos, horas, troféus, lista de desejos e amigos.",
         setup: "Entre em playstation.com, abra a página do npsso e copie o valor dele.",
         link: Some(("Página do npsso", NPSSO_PAGE)),
+        service: Some(Service::Playstation),
         fields: &[
             ProviderField::secret("PSN_NPSSO", "NPSSO")
                 .hint("Vale como uma senha e vence depois de uns dois meses."),
@@ -409,6 +494,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         setup: "Seu nome de usuário ou id. Uma lista privada pede também um token, criado no seu \
                 perfil, em Applications.",
         link: Some(("Abrir o VNDB", "https://vndb.org")),
+        service: Some(Service::Vndb),
         fields: &[
             ProviderField::text("VNDB_USER", "Usuário", "Nome ou id, como u123"),
             ProviderField::secret("VNDB_TOKEN", "Token").optional("Só se a sua lista for privada."),
@@ -423,6 +509,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         setup: "Crie um aplicativo no console da Twitch e copie o Client ID e um Client secret dele. \
                 É gratuito.",
         link: Some(("Console da Twitch", "https://dev.twitch.tv/console/apps")),
+        service: Some(Service::Igdb),
         fields: &[
             ProviderField::text("IGDB_CLIENT_ID", "Client ID", ""),
             ProviderField::secret("IGDB_CLIENT_SECRET", "Client secret"),
@@ -439,6 +526,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
             "Chave do SteamGridDB",
             "https://www.steamgriddb.com/profile/preferences/api",
         )),
+        service: Some(Service::Steamgriddb),
         fields: &[ProviderField::secret("STEAMGRIDDB_API_KEY", "Chave da API")],
     },
     Integration {
@@ -449,6 +537,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         purpose: "Mais banners: a arte da página de cada jogo e as capturas de tela.",
         setup: "Crie uma conta no RAWG e copie a chave na página da API. É gratuita.",
         link: Some(("Chave do RAWG", "https://rawg.io/apidocs")),
+        service: Some(Service::Rawg),
         fields: &[ProviderField::secret("RAWG_API_KEY", "Chave da API")],
     },
     Integration {
@@ -459,6 +548,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         purpose: "Descrições em português, só quando você pede.",
         setup: "Crie a chave na sua conta. O plano gratuito basta.",
         link: Some(("Chaves do DeepL", "https://www.deepl.com/your-account/keys")),
+        service: Some(Service::Deepl),
         fields: &[ProviderField::secret("DEEPL_API_KEY", "Chave da API")
             .hint("As do plano gratuito terminam em :fx.")],
     },
@@ -470,6 +560,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         purpose: "Tempo para zerar quando o IGDB não tem. Sem chave, mas o site muda sem aviso.",
         setup: "",
         link: None,
+        service: Some(Service::Hltb),
         fields: &[],
     },
     Integration {
@@ -480,6 +571,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         purpose: "Capas, banners, episódios, capítulos e sinopses. Não usa chave.",
         setup: "",
         link: Some(("Abrir o AniList", "https://anilist.co")),
+        service: Some(Service::Anilist),
         fields: &[],
     },
     Integration {
@@ -491,6 +583,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         setup: "Entre no MyAnimeList, abra a página da API e crie um app. Copie o Client ID dele: \
                 o Client secret não é preciso. É gratuito.",
         link: Some(("Página da API", "https://myanimelist.net/apiconfig")),
+        service: Some(Service::Mal),
         fields: &[ProviderField::text("MAL_CLIENT_ID", "Client ID", "")],
     },
     Integration {
@@ -501,6 +594,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         purpose: "Capas e discos originais de GameCube e Wii. Não usa chave.",
         setup: "",
         link: Some(("Visitar o GameTDB", "https://www.gametdb.com/")),
+        service: None,
         fields: &[],
     },
 ];
@@ -508,8 +602,13 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
 /// Whether a provider works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
+    /// It answered the last time it was asked.
     Working,
-    /// Its credentials stopped working.
+    /// It failed the last time it was asked.
+    Failing,
+    /// It has its credentials, but nothing asked it since the app opened.
+    Untested,
+    /// Sony refused the sign-in.
     Expired,
     Missing,
     /// It is only for the 3D boxes, which are turned off.
@@ -521,21 +620,122 @@ impl Status {
         if item.group == Group::Boxes && !state.config.show_3d_boxes {
             return Self::Off;
         }
-        match status_of(item.name, &state.integrations) {
-            (_, true) => Self::Expired,
-            (true, false) => Self::Working,
-            (false, false) => Self::Missing,
+        let (_, expired) = status_of(item.name, &state.integrations);
+        if expired {
+            return Self::Expired;
+        }
+        if !configured(item.name, state) {
+            return Self::Missing;
+        }
+        match (item.service, health_of(item, state)) {
+            (_, Some(health)) if health.is_failing() => Self::Failing,
+            (_, Some(health)) if health.worked_at.is_some() => Self::Working,
+            // Nothing keeps how it answers, so there is nothing to say against it.
+            (None, _) => Self::Working,
+            (Some(_), _) => Self::Untested,
         }
     }
 
-    fn indicator(self) -> Div {
+    fn indicator(self, checking: bool) -> Div {
+        if checking {
+            return indicator("Testando…", theme::ACCENT);
+        }
         let (tint, label) = match self {
             Self::Working => (theme::SUCCESS, "Ativa"),
+            Self::Failing => (theme::DANGER, "Com erro"),
+            Self::Untested => (theme::TEXT, "Não testada"),
             Self::Expired => (theme::DANGER, "Acesso vencido"),
             Self::Missing => (theme::MUTED, "Não configurada"),
             Self::Off => (theme::MUTED, "3D desativado"),
         };
         indicator(label, tint)
+    }
+}
+
+/// Whether the provider called `name` has what it needs. One without keys always has.
+fn configured(name: &str, state: &AppState) -> bool {
+    status_of(name, &state.integrations).0
+}
+
+fn health_of<'a>(item: &Integration, state: &'a AppState) -> Option<&'a ServiceHealth> {
+    let service = item.service?;
+    state.health.iter().find(|health| health.service == service)
+}
+
+/// The status of a line, which says under the pointer when the service last answered.
+fn status_hint(
+    id: impl Into<ElementId>,
+    status: Div,
+    health: Option<&ServiceHealth>,
+) -> AnyElement {
+    use crate::hint::Hint as _;
+    let said = health.and_then(|health| match (health.is_failing(), &health.error) {
+        (true, Some(error)) => health
+            .failed_at
+            .map(|at| format!("Falhou às {}: {error}", clock(at))),
+        _ => health
+            .worked_at
+            .map(|at| format!("Funcionou às {}", clock(at))),
+    });
+    match said {
+        Some(said) => div().id(id).child(status).hint(said).into_any_element(),
+        None => status.into_any_element(),
+    }
+}
+
+/// What the service answered the last time it was asked, over the fields.
+fn answer(health: Option<&ServiceHealth>, checking: bool) -> Div {
+    let line = |tint: theme::Tone, icon: IconName, text: String| {
+        h_flex()
+            .gap_2()
+            .items_start()
+            .text_step(theme::CAPTION)
+            .text_color(color(tint))
+            .child(Icon::new(icon).size_4().flex_none().mt_0p5())
+            .child(div().flex_1().min_w_0().child(text))
+    };
+    if checking {
+        return line(
+            theme::MUTED,
+            IconName::Loader,
+            "Perguntando ao serviço…".into(),
+        );
+    }
+    let Some(health) = health else {
+        return line(
+            theme::MUTED,
+            IconName::CircleDashed,
+            "Ainda não foi usada desde que o Uroboros abriu. Teste para saber se funciona.".into(),
+        );
+    };
+    if health.is_failing() {
+        let when = health.failed_at.map(clock).unwrap_or_default();
+        let error = health.error.clone().unwrap_or_default();
+        let before = health
+            .worked_at
+            .map(|at| format!(" Funcionou pela última vez às {}.", clock(at)))
+            .unwrap_or_default();
+        return line(
+            theme::DANGER,
+            IconName::TriangleAlert,
+            format!("Falhou às {when}: {error}.{before}"),
+        );
+    }
+    let when = health.worked_at.map(clock).unwrap_or_default();
+    line(
+        theme::SUCCESS,
+        IconName::CircleCheck,
+        format!("Funcionou às {when}."),
+    )
+}
+
+/// The hour of `at` here, with the day when it was not today.
+fn clock(at: chrono::DateTime<chrono::Utc>) -> String {
+    let local = at.with_timezone(&chrono::Local);
+    if local.date_naive() == chrono::Local::now().date_naive() {
+        local.format("%H:%M").to_string()
+    } else {
+        local.format("%H:%M de %d/%m").to_string()
     }
 }
 

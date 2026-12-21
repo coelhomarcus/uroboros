@@ -114,7 +114,9 @@ impl Sidebar {
         let hidden = (state.library.platform_games.iter())
             .filter(|game| game.hidden)
             .count();
-        let expired = state.integrations.playstation_expired;
+        // A refused sign-in, or a service that failed the last time it was asked.
+        let expired = state.integrations.playstation_expired
+            || state.health.iter().any(|health| health.is_failing());
         let tabs = [
             (SettingsTab::Profile, IconName::CircleUser, "Perfil", false),
             (SettingsTab::General, IconName::Settings, "Geral", false),

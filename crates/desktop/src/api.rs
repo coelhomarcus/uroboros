@@ -21,8 +21,8 @@ use uroboros_shared::{
     IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga, MangaInput, MangaResult,
     MatchReport, MediaKind, MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame,
     PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput, RemovedGame, SearchResult,
-    Showcase, StorePrice, SyncReport, Tier, Translation, TranslationRequest, WatchEntry,
-    WatchInput,
+    Service, ServiceHealth, Showcase, StorePrice, SyncReport, Tier, Translation,
+    TranslationRequest, WatchEntry, WatchInput,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -112,6 +112,16 @@ impl Api {
 
     pub async fn integrations(self) -> ApiResult<IntegrationStatus> {
         self.get("integrations").await
+    }
+
+    pub async fn integration_health(self) -> ApiResult<Vec<ServiceHealth>> {
+        self.get("integrations/health").await
+    }
+
+    /// Asks `service` whether it works, and answers how every service went.
+    pub async fn check_integration(self, service: Service) -> ApiResult<Vec<ServiceHealth>> {
+        self.post(&format!("integrations/health/{}", service.as_str()))
+            .await
     }
 
     pub async fn create_game(&self, input: GameInput) -> ApiResult<Game> {

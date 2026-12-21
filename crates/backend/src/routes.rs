@@ -22,15 +22,15 @@ use uroboros_shared::{
     HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, LogoPlace, MalStats, Manga,
     MangaInput, MangaResult, MatchReport, MediaKind, MediaSource, MergeGames, NewsItem, PageArt,
     Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput,
-    RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
-    WatchEntry, WatchInput,
+    RemovedGame, SearchResult, Service, ServiceHealth, Showcase, StorePrice, SyncReport,
+    Translation, TranslationRequest, WatchEntry, WatchInput,
 };
 
 use crate::{
     config::Credentials,
     db::Db,
     error::{Error, Result},
-    integrations::{Endpoints, Integrations},
+    integrations::{Endpoints, Health, Integrations},
     matching, showcase, sync,
 };
 
@@ -59,14 +59,19 @@ impl AppState {
 pub struct Providers {
     current: Arc<RwLock<Arc<Integrations>>>,
     endpoints: Endpoints,
+    /// Outlives the clients, so that saving the keys of one service keeps how the others went.
+    health: Health,
 }
 
 impl Providers {
     pub fn new(credentials: Credentials, endpoints: Endpoints) -> Result<Self> {
-        let integrations = Integrations::new(credentials, endpoints.clone())?;
+        let health = Health::default();
+        let integrations =
+            Integrations::new(credentials, endpoints.clone())?.with_health(health.clone());
         Ok(Self {
             current: Arc::new(RwLock::new(Arc::new(integrations))),
             endpoints,
+            health,
         })
     }
 
@@ -79,8 +84,12 @@ impl Providers {
 
     /// Starts over with other credentials. What the old clients kept, such as sign-ins and the
     /// friends read a moment ago, goes with them.
-    pub fn reconfigure(&self, credentials: Credentials) -> Result<()> {
-        let integrations = Arc::new(Integrations::new(credentials, self.endpoints.clone())?);
+    /// How the `changed` services went is forgotten: it says nothing of their new credentials.
+    pub fn reconfigure(&self, credentials: Credentials, changed: &[Service]) -> Result<()> {
+        self.health.forget(changed);
+        let integrations = Integrations::new(credentials, self.endpoints.clone())?
+            .with_health(self.health.clone());
+        let integrations = Arc::new(integrations);
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = integrations;
         Ok(())
     }
@@ -139,6 +148,8 @@ pub fn router(state: AppState) -> Router {
         .route("/read", post(create_read))
         .route("/read/{id}", put(update_read).delete(delete_read))
         .route("/integrations", get(integrations))
+        .route("/integrations/health", get(integration_health))
+        .route("/integrations/health/{service}", post(check_integration))
         .route("/search", get(search))
         .route("/artwork", get(artwork))
         .route("/artwork/games", get(artwork_games))
@@ -653,6 +664,23 @@ async fn clear_notes(State(state): State<AppState>) -> Result<StatusCode> {
 
 async fn integrations(State(state): State<AppState>) -> Json<IntegrationStatus> {
     Json(state.integrations().status())
+}
+
+async fn integration_health(State(state): State<AppState>) -> Json<Vec<ServiceHealth>> {
+    Json(state.integrations().health())
+}
+
+/// Asks `service` whether it works. A failure is an answer too, kept with the rest: only a service
+/// without credentials, which cannot be asked, is an error.
+async fn check_integration(
+    State(state): State<AppState>,
+    Path(service): Path<Service>,
+) -> Result<Json<Vec<ServiceHealth>>> {
+    let integrations = state.integrations();
+    if let Err(error @ Error::NotConfigured(_)) = integrations.check(service).await {
+        return Err(error);
+    }
+    Ok(Json(integrations.health()))
 }
 
 #[derive(Deserialize)]

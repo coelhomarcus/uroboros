@@ -75,10 +75,12 @@ impl SettingsView {
             })
             .collect();
         let providers_entered = (providers.iter())
-            .map(|(_, input)| {
-                cx.subscribe_in(input, window, |this, _, event, window, cx| {
+            .map(|(name, input)| {
+                let from = (INTEGRATIONS.iter())
+                    .position(|item| item.fields.iter().any(|field| field.name == *name));
+                cx.subscribe_in(input, window, move |this, _, event, window, cx| {
                     if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.save_providers(window, cx);
+                        this.save_providers(from, window, cx);
                     }
                 })
             })
@@ -156,12 +158,13 @@ impl Render for SettingsView {
         };
         let subtitle: SharedString = match tab {
             SettingsTab::Integrations => {
-                let (working, total) = integrations::configured(cx);
-                format!("{subtitle} · {working} de {total} configuradas").into()
+                format!("{subtitle} · {}", integrations::summary(cx)).into()
             }
             _ => subtitle.into(),
         };
-        let header = page_header(title, subtitle);
+        let header = page_header(title, subtitle).when(tab == SettingsTab::Integrations, |this| {
+            this.child(integrations::test_all(cx))
+        });
         let (_, t) = crate::motion::changed("panel", tab, crate::motion::NORMAL, window, cx);
         let parts: Vec<AnyElement> = match tab {
             SettingsTab::Profile => vec![self.profile.clone().into_any_element()],

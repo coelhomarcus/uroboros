@@ -2,6 +2,7 @@
 //! of the app.
 
 use serde::{Deserialize, Serialize};
+use uroboros_shared::Service;
 
 /// The settings of every provider as the user typed them, one section each. An empty field is
 /// unset. The desktop keeps this in Windows Credential Manager, since most of it is secret.
@@ -17,6 +18,32 @@ pub struct ProviderSettings {
     pub deepl: KeySettings,
     /// MyAnimeList takes the Client ID of an app the user registers, in place of a key.
     pub mal: KeySettings,
+}
+
+impl ProviderSettings {
+    /// The services whose credentials differ between `self` and `other`. The country of the Steam
+    /// store is no credential: it changes the prices, not whether the key works.
+    pub fn changed(&self, other: &Self) -> Vec<Service> {
+        let steam = |settings: &Self| {
+            (
+                settings.steam.api_key.clone(),
+                settings.steam.steam_id.clone(),
+            )
+        };
+        [
+            (Service::Igdb, self.igdb != other.igdb),
+            (Service::Vndb, self.vndb != other.vndb),
+            (Service::Steam, steam(self) != steam(other)),
+            (Service::Playstation, self.playstation != other.playstation),
+            (Service::Steamgriddb, self.steamgriddb != other.steamgriddb),
+            (Service::Rawg, self.rawg != other.rawg),
+            (Service::Deepl, self.deepl != other.deepl),
+            (Service::Mal, self.mal != other.mal),
+        ]
+        .into_iter()
+        .filter_map(|(service, changed)| changed.then_some(service))
+        .collect()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

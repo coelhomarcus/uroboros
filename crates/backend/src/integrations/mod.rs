@@ -3,6 +3,7 @@
 mod anilist;
 mod deepl;
 mod gametdb;
+mod health;
 mod hltb;
 mod igdb;
 mod launchbox;
@@ -25,8 +26,8 @@ use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, AnimeResult,
     Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FoundOffer, FriendOwner,
     FriendsProblem, IntegrationStatus, MalStats, MangaResult, MediaKind, MediaSource, NewsItem,
-    PageArt, Platform, PlatformGame, PlayStationOffer, Provider, SearchResult, Showcase,
-    StorePrice, TimeToBeat,
+    PageArt, Platform, PlatformGame, PlayStationOffer, Provider, SearchResult, Service,
+    ServiceHealth, Showcase, StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -34,6 +35,7 @@ use crate::{
     error::{Error, Result},
 };
 
+pub use health::Health;
 pub use hltb::HltbGame;
 pub use launchbox::{BoxedGame, Sides};
 
@@ -204,6 +206,7 @@ pub struct Integrations {
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
     profiles: Mutex<Option<(Instant, Vec<AccountProfile>)>>,
     friends: Mutex<HashMap<Platform, (Instant, AccountFriends)>>,
+    health: Health,
 }
 
 impl Integrations {
@@ -258,7 +261,58 @@ impl Integrations {
             deepl: deepl::DeepL::new(http, endpoints.deepl, credentials.deepl_key),
             profiles: Mutex::new(None),
             friends: Mutex::default(),
+            health: Health::default(),
         })
+    }
+
+    /// Keeps how the services answer in `health`, which the clients made before kept theirs in.
+    pub fn with_health(mut self, health: Health) -> Self {
+        self.health = health;
+        self
+    }
+
+    /// How each service answered since the app opened.
+    pub fn health(&self) -> Vec<ServiceHealth> {
+        self.health.all()
+    }
+
+    /// Keeps how a call to `service` went, and hands its result on.
+    fn noted<T>(&self, service: Service, result: Result<T>) -> Result<T> {
+        self.health.note(service, &result);
+        result
+    }
+
+    /// Asks `service` for something small that only works when its credentials do, and when the
+    /// service itself still answers as it did: a search for a game every one of them has finds it.
+    pub async fn check(&self, service: Service) -> Result<()> {
+        /// Known to every service that is asked for it.
+        const GAME: &str = "Portal 2";
+        const ANIME: &str = "Cowboy Bebop";
+        fn found<T>(name: &'static str, results: Vec<T>) -> Result<()> {
+            match results.is_empty() {
+                true => Err(Error::upstream(name, "found nothing for a known title")),
+                false => Ok(()),
+            }
+        }
+        let result = match service {
+            Service::Igdb => self.igdb.search(GAME).await.and_then(|r| found("IGDB", r)),
+            Service::Vndb => self.vndb.account_games().await.map(drop),
+            Service::Steam => self.steam.profile().await.map(drop),
+            Service::Playstation => self.playstation.profile().await.map(drop),
+            Service::Steamgriddb => {
+                (self.steamgriddb.games(GAME).await).and_then(|r| found("SteamGridDB", r))
+            }
+            Service::Rawg => self.rawg.games(GAME).await.and_then(|r| found("RAWG", r)),
+            Service::Hltb => (self.hltb.search(GAME).await).and_then(|r| found("HowLongToBeat", r)),
+            Service::Deepl => self.deepl.translate("Hello").await.map(drop),
+            Service::Anilist => {
+                (self.anilist.search(ANIME).await).and_then(|r| found("AniList", r))
+            }
+            Service::Mal => {
+                (self.mal.search_anime(ANIME).await).and_then(|r| found("MyAnimeList", r))
+            }
+        };
+        self.noted(service, result)
     }
 
     pub fn status(&self) -> IntegrationStatus {
@@ -277,12 +331,12 @@ impl Integrations {
 
     /// Into Brazilian Portuguese.
     pub async fn translate(&self, text: &str) -> Result<String> {
-        self.deepl.translate(text).await
+        self.noted(Service::Deepl, self.deepl.translate(text).await)
     }
 
     pub async fn search(&self, provider: Provider, query: &str) -> Result<Vec<SearchResult>> {
         match provider {
-            Provider::Igdb => self.igdb.search(query).await,
+            Provider::Igdb => self.noted(Service::Igdb, self.igdb.search(query).await),
             Provider::Vndb => self.vndb.search(query).await,
             Provider::Steam => self.steam.search(query).await,
         }
@@ -292,28 +346,31 @@ impl Integrations {
     /// can be asked, it answers instead: each result says where it came from.
     pub async fn search_anime(&self, source: MediaSource, query: &str) -> Result<Vec<AnimeResult>> {
         match source {
-            MediaSource::Mal => self.mal.search_anime(query).await,
-            MediaSource::Anilist => match self.anilist.search(query).await {
-                Err(error) if self.falls_back(query) => {
-                    tracing::warn!(%error, "AniList failed, searching MyAnimeList instead");
-                    self.mal.search_anime(query).await.map_err(|mal| {
-                        tracing::warn!(error = %mal, "MyAnimeList failed too");
-                        error
-                    })
+            MediaSource::Mal => self.noted(Service::Mal, self.mal.search_anime(query).await),
+            MediaSource::Anilist => {
+                match self.noted(Service::Anilist, self.anilist.search(query).await) {
+                    Err(error) if self.falls_back(query) => {
+                        tracing::warn!(%error, "AniList failed, searching MyAnimeList instead");
+                        let mal = self.noted(Service::Mal, self.mal.search_anime(query).await);
+                        mal.map_err(|mal| {
+                            tracing::warn!(error = %mal, "MyAnimeList failed too");
+                            error
+                        })
+                    }
+                    found => found,
                 }
-                found => found,
-            },
+            }
         }
     }
 
     /// What MyAnimeList says of one anime now.
     pub async fn mal_anime(&self, mal_id: i64) -> Result<Option<AnimeResult>> {
-        self.mal.anime(mal_id).await
+        self.noted(Service::Mal, self.mal.anime(mal_id).await)
     }
 
     /// How the users of MyAnimeList rate an anime or a manga.
     pub async fn mal_stats(&self, kind: MediaKind, mal_id: i64) -> Result<Option<MalStats>> {
-        self.mal.stats(kind, mal_id).await
+        self.noted(Service::Mal, self.mal.stats(kind, mal_id).await)
     }
 
     /// Whether MyAnimeList can answer for AniList when it fails at `query`. One too short for it
@@ -324,44 +381,51 @@ impl Integrations {
 
     /// What AniList says of one anime now, to bring one of the catalogue up to date.
     pub async fn anime(&self, anilist_id: i64) -> Result<Option<AnimeResult>> {
-        self.anilist.anime(anilist_id).await
+        self.noted(Service::Anilist, self.anilist.anime(anilist_id).await)
     }
 
     /// The manga of `source`, light novels included, that may be the one searched for. MyAnimeList
     /// answers when AniList fails, as for the anime.
     pub async fn search_manga(&self, source: MediaSource, query: &str) -> Result<Vec<MangaResult>> {
         match source {
-            MediaSource::Mal => self.mal.search_manga(query).await,
-            MediaSource::Anilist => match self.anilist.search_manga(query).await {
-                Err(error) if self.falls_back(query) => {
-                    tracing::warn!(%error, "AniList failed, searching MyAnimeList instead");
-                    self.mal.search_manga(query).await.map_err(|mal| {
-                        tracing::warn!(error = %mal, "MyAnimeList failed too");
-                        error
-                    })
+            MediaSource::Mal => self.noted(Service::Mal, self.mal.search_manga(query).await),
+            MediaSource::Anilist => {
+                match self.noted(Service::Anilist, self.anilist.search_manga(query).await) {
+                    Err(error) if self.falls_back(query) => {
+                        tracing::warn!(%error, "AniList failed, searching MyAnimeList instead");
+                        let mal = self.noted(Service::Mal, self.mal.search_manga(query).await);
+                        mal.map_err(|mal| {
+                            tracing::warn!(error = %mal, "MyAnimeList failed too");
+                            error
+                        })
+                    }
+                    found => found,
                 }
-                found => found,
-            },
+            }
         }
     }
 
     /// What MyAnimeList says of one manga now.
     pub async fn mal_manga(&self, mal_id: i64) -> Result<Option<MangaResult>> {
-        self.mal.manga(mal_id).await
+        self.noted(Service::Mal, self.mal.manga(mal_id).await)
     }
 
     /// What AniList says of one manga now.
     pub async fn manga(&self, anilist_id: i64) -> Result<Option<MangaResult>> {
-        self.anilist.manga(anilist_id).await
+        self.noted(Service::Anilist, self.anilist.manga(anilist_id).await)
     }
 
     /// Everything the account reports, wishlist included.
     pub async fn account_games(&self, platform: Platform) -> Result<AccountGames> {
-        match platform {
-            Platform::Steam => self.steam.account_games().await,
-            Platform::Playstation => self.playstation.account_games().await,
-            Platform::Vndb => self.vndb.account_games().await.map(AccountGames::from),
-        }
+        let (service, games) = match platform {
+            Platform::Steam => (Service::Steam, self.steam.account_games().await),
+            Platform::Playstation => (Service::Playstation, self.playstation.account_games().await),
+            Platform::Vndb => (
+                Service::Vndb,
+                self.vndb.account_games().await.map(AccountGames::from),
+            ),
+        };
+        self.noted(service, games)
     }
 
     /// Games of an image source that may be the one searched for.
@@ -371,8 +435,10 @@ impl Integrations {
         title: &str,
     ) -> Result<Vec<ArtworkGame>> {
         match source {
-            ArtworkSource::Steamgriddb => self.steamgriddb.games(title).await,
-            ArtworkSource::Rawg => self.rawg.games(title).await,
+            ArtworkSource::Steamgriddb => {
+                self.noted(Service::Steamgriddb, self.steamgriddb.games(title).await)
+            }
+            ArtworkSource::Rawg => self.noted(Service::Rawg, self.rawg.games(title).await),
         }
     }
 
@@ -386,17 +452,19 @@ impl Integrations {
         steam_app_id: Option<i64>,
     ) -> Result<Vec<Artwork>> {
         if source == ArtworkSource::Steamgriddb {
-            return self
-                .steamgriddb
+            let found = (self.steamgriddb)
                 .artwork(kind, game, title, steam_app_id)
                 .await;
+            return self.noted(Service::Steamgriddb, found);
         }
         let game = match game {
             Some(id) => Some(id),
-            None => self.rawg.games(title).await?.first().map(|game| game.id),
+            None => (self.noted(Service::Rawg, self.rawg.games(title).await)?)
+                .first()
+                .map(|game| game.id),
         };
         match game {
-            Some(id) => self.rawg.artwork(kind, id).await,
+            Some(id) => self.noted(Service::Rawg, self.rawg.artwork(kind, id).await),
             None => Ok(vec![]),
         }
     }
@@ -420,7 +488,8 @@ impl Integrations {
         if found.art.logo_url.is_some() && found.art.hero_url.is_some() {
             return found;
         }
-        match self.steamgriddb.page_art(title, steam_app_id).await {
+        let art = self.steamgriddb.page_art(title, steam_app_id).await;
+        match self.noted(Service::Steamgriddb, art) {
             Ok(art) => {
                 found.art.logo_url = found.art.logo_url.or(art.logo_url);
                 found.art.hero_url = found.art.hero_url.or(art.hero_url);
@@ -442,7 +511,8 @@ impl Integrations {
         title: &str,
         steam_app_id: Option<i64>,
     ) -> Result<Option<String>> {
-        self.steamgriddb.icon(title, steam_app_id).await
+        let icon = self.steamgriddb.icon(title, steam_app_id).await;
+        self.noted(Service::Steamgriddb, icon)
     }
 
     /// The boxes a visual novel was sold in, the best first.
@@ -481,22 +551,22 @@ impl Integrations {
 
     /// What IGDB players report for a game, or `None` when nobody did.
     pub async fn igdb_time_to_beat(&self, igdb_id: i64) -> Result<Option<TimeToBeat>> {
-        self.igdb.time_to_beat(igdb_id).await
+        self.noted(Service::Igdb, self.igdb.time_to_beat(igdb_id).await)
     }
 
     /// The IGDB game of each Steam app IGDB knows.
     pub async fn igdb_games_of_steam_apps(&self, app_ids: &[i64]) -> Result<HashMap<i64, i64>> {
-        self.igdb.games_of_steam_apps(app_ids).await
+        self.noted(Service::Igdb, self.igdb.games_of_steam_apps(app_ids).await)
     }
 
     /// Games of IGDB by id.
     pub async fn igdb_games(&self, ids: &[i64]) -> Result<Vec<SearchResult>> {
-        self.igdb.details(ids).await
+        self.noted(Service::Igdb, self.igdb.details(ids).await)
     }
 
     /// Games of HowLongToBeat that may be the one searched for, with their times.
     pub async fn search_hltb(&self, query: &str) -> Result<Vec<HltbGame>> {
-        self.hltb.search(query).await
+        self.noted(Service::Hltb, self.hltb.search(query).await)
     }
 
     /// Name and avatar of each configured account that has them. An account that fails is left

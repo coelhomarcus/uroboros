@@ -29,8 +29,8 @@ use uroboros_shared::{
     GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MalStats, Manga,
     MangaFormat, MangaResult, MangaStatus, MatchReport, MediaSource, NewsItem, NewsKind, PageArt,
     Platform, PlatformGame, PlayStationOffer, PlusTier, Presence, PricePoint, ReadEntry,
-    RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, TimeSource, TimeToBeat,
-    Translation, TrophyGrade, WatchEntry,
+    RemovedGame, SearchResult, Service, ServiceHealth, Showcase, StorePrice, SyncReport,
+    TimeSource, TimeToBeat, Translation, TrophyGrade, WatchEntry,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -2669,6 +2669,68 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
     let mut after: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
     after.created_at = backup.created_at;
     assert_eq!(after, backup);
+}
+
+#[tokio::test]
+async fn a_check_tells_whether_a_service_works_and_new_keys_forget_how_it_went() {
+    let app = TestApp::new().await;
+    let summaries = || {
+        Mock::given(method("GET"))
+            .and(path("/steam_api/ISteamUser/GetPlayerSummaries/v2/"))
+            .and(query_param("key", "steam-key"))
+    };
+    summaries()
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&app.providers)
+        .await;
+    // A failure is an answer, not an error of the route.
+    let health: Vec<ServiceHealth> = app
+        .ok(Method::POST, "/api/integrations/health/steam", Value::Null)
+        .await;
+    let [steam] = health.as_slice() else {
+        panic!("only Steam was asked: {health:?}");
+    };
+    assert_eq!(steam.service, Service::Steam);
+    assert!(steam.is_failing());
+    assert!(
+        steam
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("403"))
+    );
+
+    app.providers.reset().await;
+    summaries()
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "response": {
+            "players": [{ "personaname": "marcus", "avatarfull": "https://avatars/steam.jpg" }]
+        } })),
+        )
+        .mount(&app.providers)
+        .await;
+    let health: Vec<ServiceHealth> = app
+        .ok(Method::POST, "/api/integrations/health/steam", Value::Null)
+        .await;
+    assert!(!health[0].is_failing() && health[0].worked_at.is_some());
+
+    // Other keys for Steam: how the old ones went says nothing of them.
+    let mut settings = ProviderSettings::default();
+    settings.steam.api_key = "other-key".into();
+    settings.steam.steam_id = "76561190000000002".into();
+    app.backend.reconfigure(&settings).unwrap();
+    let health: Vec<ServiceHealth> = app
+        .ok(Method::GET, "/api/integrations/health", Value::Null)
+        .await;
+    assert!(health.is_empty());
+    // A service without credentials cannot be asked.
+    let (status, _) = app
+        .send(
+            Method::POST,
+            "/api/integrations/health/deepl",
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]

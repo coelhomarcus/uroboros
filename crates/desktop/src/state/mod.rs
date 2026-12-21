@@ -3,6 +3,7 @@
 mod actions;
 mod friends;
 mod game_page;
+mod health;
 mod matching;
 mod navigation;
 mod prices;
@@ -13,7 +14,7 @@ pub use actions::{
 };
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -24,7 +25,7 @@ use uroboros_backend::{Backend, config::ProviderSettings};
 use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, BoxArt, FinishedEntry, FriendOwner, Game,
     GameStatus, IntegrationStatus, Library, LogoPlace, NewsItem, PageArt, Platform, PlatformGame,
-    Showcase, StorePrice,
+    Service, ServiceHealth, Showcase, StorePrice,
 };
 
 use crate::{
@@ -138,6 +139,10 @@ pub struct AppState {
     pub library: Library,
     index: Index,
     pub integrations: IntegrationStatus,
+    /// How each service answered, which says whether it works and not only whether it has keys.
+    pub health: Vec<ServiceHealth>,
+    /// The services being asked whether they work.
+    pub checking: HashSet<Service>,
     pub matching: Option<MatchProgress>,
     /// The accounts being synced because the user asked, for the activity of the title bar.
     pub syncing: Vec<Platform>,
@@ -216,6 +221,8 @@ impl AppState {
             library: Library::default(),
             index: Index::default(),
             integrations: IntegrationStatus::default(),
+            health: Vec::new(),
+            checking: HashSet::new(),
             matching: None,
             syncing: Vec::new(),
             to_match: VecDeque::new(),
@@ -396,6 +403,7 @@ impl AppState {
                         this.load_prices(cx);
                         this.load_gallery_icons(cx);
                         this.load_profiles(cx);
+                        this.load_health(cx);
                         this.load_friends(cx).detach();
                     }
                     Err(error) => this.phase = Phase::Failed(error.to_string().into()),
