@@ -4,9 +4,9 @@
 > `CLAUDE.md` without asking the owner first and getting a yes, every time, for that very change,
 > even when the change seems to follow from the work at hand.
 
-**Uroboros**: a personal game catalogue ("my own Backloggd") for Windows. **Single
-user, forever**: no accounts, no multi-tenancy, no social features. Do not add abstractions for
-users that will never exist.
+**Uroboros**: a personal catalogue of games, anime and manga ("my own Backloggd") for Windows.
+**Single user, forever**: no accounts, no multi-tenancy, no social features. Do not add
+abstractions for users that will never exist.
 
 The one exception is the profile (`profile.rs`): a name and a picture over the connected accounts,
 kept in the config. There is one, but the config keeps a list and everything reads it through
@@ -16,6 +16,9 @@ are doing: nothing is stored or sent.
 
 It is not a launcher: it does not start, install or download games, measure play or read what this
 computer has installed. What the accounts say about play (time, last played) is what it shows.
+
+Anime and manga are added by hand. AniList and MyAnimeList only describe them: no account of
+either is ever read.
 
 ## Stack
 
@@ -63,7 +66,8 @@ crates/
     src/logos.rs         The logos of the integrations, as app icons.
     src/menu.rs          Our menus (the gear of a page, a right click, the order of a list), drawn
                          as Steam draws its own: the kit's lines are too small.
-    src/nav.rs           The pages, the tab each one belongs to and the history of the arrows.
+    src/nav.rs           The pages, the tab each one belongs to, the sections of the games' tab and
+                         the history of the arrows.
     src/profile.rs       Who uses the app: a name and a picture over the accounts.
     src/shell.rs         The window: the title bar (tabs, and the icons to add a game, open the
                          friends, the accounts and the settings, and the activity while something
@@ -88,6 +92,10 @@ crates/
                          and `duplicates.rs` the copies to merge), `activity.rs` what runs now,
                          `insights/` the profile on three columns, laid out as a console's user
                          page, `gallery_page.rs` the gallery and `gallery.rs` its viewer.
+                         `anime.rs` and `manga.rs` their walls, `anime_page.rs` and `manga_page.rs`
+                         their pages, `add_anime.rs` and `add_manga.rs` the dialogs that find them,
+                         `watch_form.rs` what records one watched or read, and `mal.rs` how
+                         MyAnimeList rates one.
     assets/              `logo.svg` and `logo_24.svg` (pixel art of 16 and 24 pixels) and the
                          `icon.ico` made from them by `examples/render_icon.rs`; `systems/` the icons
                          we drew for the consoles; `platforms/` the logos of the accounts, one colour
@@ -107,20 +115,23 @@ backend's to use: the desktop only stores them (Credential Manager) and hands th
 
 ## Screens
 
-The desktop is divided as Steam is: the tab at the top decides what the page shows. The profile, the
-wishes, the diary and the gallery take the whole window; the accounts and the settings have a
-sidebar. A new page goes in
-`nav::Route`, with its tab. The title bar has, beside the tabs, a "+" that adds a game to what is in
-sight (the wishes on Lista de desejos, else the shelf of the diary open, else the backlog), the
-friends, the accounts and the settings.
+The desktop is divided as Steam is: the tab at the top decides what the page shows. The tabs are
+Perfil, Jogos, Animes and Mangás; the arrow beside Jogos opens its sections (Biblioteca, Lista de
+desejos, Galeria), and each section, as each tab, returns to the page it was left at. The accounts
+and the settings have a sidebar; every other page takes the whole window. A new page goes in
+`nav::Route`, with its tab, and its section when it belongs to the games. The title bar has, beside
+the tabs, a "+" that adds to what is in sight (an anime on Animes, a manga on Mangás, a wish on Lista
+de desejos, else the shelf of the diary open, else the backlog), the friends, the accounts and the
+settings.
 
 - **Perfil** (`Tab::Profile`): who the user is and what they play, on three columns
   (`views/insights/`), as a console lays out its user page: the header, "Jogando agora", "Próximos a
   jogar", "Mais aguardados" (the wishes that come out next), the screenshots, and "Meu ano", the
   statistics of one year. It is the only page of statistics.
 - **Biblioteca** (`Tab::Diary`): the catalogue, on one page without a sidebar (`views/diary.rs`), as
-  Backloggd shows the games of a profile: who it is of, a tab for each shelf (`Route::Shelf`) beside
-  "Todos", the filters and a wall of covers, which all scroll together. A cover has only the rating
+  Backloggd shows the games of a profile: a tab for each shelf (`Route::Shelf`) beside "Todos", with
+  "Registrar zerado" at their right, the filters and a wall of covers, which all scroll together.
+  Who the user is, and what it adds up to, is on the profile only. A cover has only the rating
   or where the game stands under it; its name shows under the pointer. "Zerados" is one of the tabs,
   with a cover for each time a game was finished, by year. There is no page for the log. A collection
   shown there keeps the order the user gave it, under its tiers when it is a tier list; both change
@@ -130,10 +141,16 @@ friends, the accounts and the settings.
   "Todos", "Em promoção" and "Lançamentos" (`Route::Wishlist`), the filters and a wall of covers. A
   game is there once, with the logos of the wishlists it is on, and when it comes out or what it
   costs. One of the catalogue opens its page in this tab (`Route::Wished`); any other, the dialog of
-  its account (`views/wish_dialog.rs`).
+  its account (`views/wish_dialog.rs`). The total value of the wishes is at the right of its tabs.
 - **Galeria** (`Tab::Gallery`): every screenshot the user added, on one page without a sidebar
   (`views/gallery_page.rs`): the latest first, by month, with a game to narrow them down to. One
   opens in the viewer, and a click on it there shows it alone over the whole window.
+- **Animes** (`Tab::Anime`): the anime, laid out as the diary (`views/anime.rs`): "Todos" and the
+  shelves Assistindo, Assistidos, Quero assistir, Pausados and Abandonados. Each season and each
+  film is an anime of its own, as AniList counts them. Its page (`anime_page.rs`) counts the
+  episodes watched; counting the last opens "Registrar assistido", which the user still saves.
+- **Mangás** (`Tab::Manga`): the same for manga, light novels and one-shots (`views/manga.rs`):
+  Lendo, Lidos, Quero ler, Pausados and Abandonados, and pages that count chapters.
 - **Contas**: the games of each account, ready to add.
 
 A game opens in the tab it was clicked in. Its page has no button back: the arrows of the title bar
@@ -200,6 +217,11 @@ set by each theme, since white lets the text be read only when faint.
    counts when the user asked for the sync.
 4. Automatic metadata matching accepts a single unambiguous title match. When in doubt it does
    nothing and lets the user choose.
+5. **"Assistidos" and "Lidos" are curated by hand**, as "Zerados": rows in `anime_watches` and
+   `manga_reads` are written only by an explicit user action, and `AnimeStatus` and `MangaStatus`
+   have no variant for having finished one. Recording one takes the anime or the manga off its shelf
+   and starts its count over. No account of AniList or MyAnimeList is ever synced. An anime or a
+   manga is in the catalogue once, by its id on either site.
 
 ## Database
 
@@ -217,7 +239,8 @@ set by each theme, since white lets the text be read only when faint.
   `uroboros_shared::Backup`. That is also how the catalogue of GameLog, its old server, came over.
   The desktop adds its `desktop` section, the config (profile and settings), which the backend
   neither writes nor reads; a zip carries the images of the gallery
-  and the picture of the profile.
+  and the picture of the profile. Version 6 brought the anime and the manga; an older app refuses
+  such a backup rather than leave them out.
 - `price_history` and `playstation_price_history` keep what the stores charged, once a day, for the
   lowest price a wish shows. They are what this app saw: backups leave them out, restores keep them.
 - `tests/api.rs` drives the routes against a database in memory, one per test: no setup needed.
@@ -236,6 +259,8 @@ set by each theme, since white lets the text be read only when faint.
 | RAWG          | Alternative heroes: page art and screenshots (no covers, logos or icons) | `RAWG_API_KEY`                |
 | HowLongToBeat | Time to beat when IGDB has none                              | None (private site API, renamed at times) |
 | DeepL         | Descriptions in Portuguese, on request                       | `DEEPL_API_KEY`                           |
+| AniList       | Anime and manga: search, covers, banners, episodes, chapters, authors | None                             |
+| MyAnimeList   | A second source of anime and manga, the search when AniList fails, score and rank | `MAL_CLIENT_ID` (optional) |
 
 Every integration is optional. A missing key disables that provider with a clear error; it never
 stops the app. Saving the keys takes effect at once (`Providers::reconfigure`). The page of each one
