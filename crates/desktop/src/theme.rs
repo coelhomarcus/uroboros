@@ -514,10 +514,10 @@ fn paint(cx: &mut App) {
         colors.border = light(0.1);
         // The edge of a field, and, fainter, its fill.
         colors.input = light(0.16);
-        // A line on the edge of what has the focus. The halo the kit adds around it is too strong a
-        // light beside glass.
-        colors.ring = hex(palette.accent).opacity(0.32);
-        theme.focus_ring = true;
+        // A line on the edge of what has the focus, and nothing more: the band of 3 pixels the kit
+        // adds around it is too strong a light beside glass, and a field needs no more than its edge.
+        colors.ring = hex(palette.accent).opacity(0.5);
+        theme.focus_ring = false;
         colors.caret = hex(palette.accent);
         colors.selection = hex(palette.primary).opacity(0.4);
         // Lists and tooltips lie over text, so they let nothing through.
