@@ -208,8 +208,8 @@ impl SettingsView {
         let connected = state.api().is_some();
         section("Backup")
             .child(setting_row(
-                "Salvar uma cópia",
-                "Copia para um arquivo tudo o que o catálogo guarda (jogos, zerados, coleções, jogos das contas, vínculos e ocultos), o perfil com suas metas e jogos do ano, e as configurações. Com imagens na galeria ou uma foto escolhida no perfil, é um zip que as leva junto. As chaves das integrações ficam de fora.",
+                "Salvar um backup",
+                "O catálogo inteiro, o perfil e as configurações, num arquivo. Com imagens na galeria ou foto no perfil, vira um zip que as leva junto. As chaves das integrações ficam de fora.",
                 Button::new("backup").glassy()
                     .icon(IconName::ArrowDown)
                     .label("Salvar backup")
@@ -219,7 +219,7 @@ impl SettingsView {
             ))
             .child(setting_row(
                 "Exportar a lista de jogos",
-                "Só o que importa, para guardar ou abrir numa planilha: o nome, a estante, a plataforma, quando começou e terminou, a nota, as horas jogadas e as anotações. Uma linha por vez que zerou. Ou uma página com as capas, por estante e por ano, para abrir no navegador e mostrar. Não serve para restaurar.",
+                "Para abrir numa planilha (uma linha por vez que zerou) ou uma página com as capas, para mostrar. Não serve para restaurar.",
                 h_flex().gap_2().children([export::Kind::Csv, export::Kind::Json, export::Kind::Html].map(|kind| {
                     let (id, label) = match kind {
                         export::Kind::Csv => ("export-csv", "CSV"),
@@ -237,8 +237,8 @@ impl SettingsView {
                 })),
             ))
             .child(setting_row(
-                "Restaurar uma cópia",
-                "Troca todo o catálogo pelo de um arquivo de backup, inclusive um salvo do servidor antigo. Pede confirmação antes.",
+                "Restaurar um backup",
+                "Troca o catálogo inteiro pelo de um backup, inclusive um do servidor antigo. Pede confirmação antes.",
                 Button::new("restore").glassy()
                     .label("Escolher arquivo")
                     .loading(self.restoring)
@@ -266,7 +266,7 @@ pub(super) fn written(cx: &App) -> impl IntoElement + use<> {
         .child(setting_row(
             "Avaliações do histórico",
             format!(
-                "Apaga o texto de {}. As datas, as estrelas e os jogos zerados ficam.",
+                "Apaga o texto de {}. Datas, estrelas e zerados ficam.",
                 format::count(reviews, "avaliação", "avaliações")
             ),
             button("clear-reviews", reviews).on_click(move |_, window, cx| {
@@ -294,7 +294,7 @@ pub(super) fn written(cx: &App) -> impl IntoElement + use<> {
         .child(setting_row(
             "Notas dos jogos",
             format!(
-                "Apaga as anotações de {}, as que aparecem na página de cada um.",
+                "Apaga as anotações de {}, as da página de cada um.",
                 format::count(notes, "jogo", "jogos")
             ),
             button("clear-notes", notes).on_click(move |_, window, cx| {
@@ -371,17 +371,18 @@ pub(super) fn automatic_backups() -> impl IntoElement {
         .map(|path| path.display().to_string())
         .unwrap_or_default();
     section("Cópias automáticas")
+        .footnote("Para voltar a uma delas, use Restaurar um backup.")
         .child(setting_row(
             "Uma por dia",
             format!(
-                "O Uroboros salva uma cópia do catálogo por dia, e outras antes de limpar textos e antes e depois de restaurar um backup. Ficam as últimas {}. Para restaurar uma delas, use Escolher arquivo acima.",
+                "Uma cópia do catálogo por dia, e outras antes de limpar textos e em volta de cada restauração. Ficam as últimas {}.",
                 backup::KEPT
             ),
             folder("backups-folder", config::backup_dir),
         ))
         .child(setting_row(
             "Onde fica o catálogo",
-            format!("{database}. É um banco SQLite, e só este computador o usa."),
+            format!("{database}, um banco SQLite só deste computador."),
             folder("database-folder", || {
                 config::database_path()?
                     .parent()

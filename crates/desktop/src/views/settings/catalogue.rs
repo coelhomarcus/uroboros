@@ -6,7 +6,7 @@ use gpui_kit::component::{Disableable as _, Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::Game;
 
-use super::{section, setting_row};
+use super::{Section, section, setting_row};
 use crate::{
     format,
     state::{AppState, Phase},
@@ -101,7 +101,7 @@ impl Missing {
     }
 }
 
-pub(super) fn catalogue(window: &mut Window, cx: &mut App) -> Div {
+pub(super) fn catalogue(window: &mut Window, cx: &mut App) -> Section {
     let open = window.use_keyed_state("catalogue-open", cx, |_, _| None::<Missing>);
     let shown = *open.read(cx);
     let state = AppState::get(cx);
@@ -157,13 +157,12 @@ pub(super) fn catalogue(window: &mut Window, cx: &mut App) -> Div {
             missing.about()
         );
         v_flex()
-            .gap_3()
             .child(setting_row(
                 missing.title(),
                 description,
                 h_flex().gap_2().children(search).child(toggle),
             ))
-            .when(is_open, |el| el.child(games(&ids, cx)))
+            .when(is_open, |el| el.child(games(&ids, cx).px_3().pb_3()))
     });
     let progress = searching.map(|progress| {
         setting_row(
@@ -212,14 +211,9 @@ pub(super) fn catalogue(window: &mut Window, cx: &mut App) -> Div {
         .children(progress)
         .child(art)
         .children(rows)
-        .child(
-            div()
-                .text_step(theme::CAPTION)
-                .text_color(color(theme::MUTED))
-                .child(
-                    "A busca só preenche quando o título bate sem dúvida. Os outros ficam para \
-                     \"Buscar informações\", na engrenagem da página de cada jogo.",
-                ),
+        .footnote(
+            "A busca só preenche quando o título bate sem dúvida. Os outros ficam para \
+             \"Buscar informações\", na engrenagem da página de cada jogo.",
         )
 }
 

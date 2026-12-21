@@ -1,9 +1,9 @@
 //! Disk usage and cleanup, both overall and by the purpose of the image.
 use crate::widgets::Button;
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::Disableable as _;
 use gpui_kit::{prelude::*, *};
 
-use super::SettingsView;
+use super::{Section, SettingsView, line, section};
 use crate::{
     api::runtime,
     format,
@@ -11,7 +11,7 @@ use crate::{
     state::{AppState, notify_error},
     theme::{self, TypeScale as _, color},
     toast,
-    widgets::{Glassy as _, panel, placeholder, section_row, section_title},
+    widgets::{Glassy as _, placeholder},
 };
 
 fn name(cache: Cache) -> &'static str {
@@ -27,7 +27,7 @@ fn name(cache: Cache) -> &'static str {
 }
 
 impl SettingsView {
-    pub(super) fn image_cache(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn image_cache(&self, window: &mut Window, cx: &mut Context<Self>) -> Section {
         let sizes = window.use_keyed_state(("cache-size", self.cache_revision), cx, |_, cx| {
             let request = runtime().spawn(images::cache_sizes(AppState::get(cx).api()));
             cx.spawn(async move |this, cx| {
@@ -45,11 +45,11 @@ impl SettingsView {
         let size = |cache| match measured {
             None => placeholder()
                 .w(px(68.))
-                .h(theme::LABEL.line)
+                .h(theme::CAPTION.line)
                 .into_any_element(),
             Some(result) => div()
                 .flex_none()
-                .text_step(theme::BODY)
+                .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
                 .child(result.map_or_else(
                     || "Indisponível".to_owned(),
@@ -75,29 +75,22 @@ impl SettingsView {
                         this.clear_image_cache(cache, window, cx)
                     }))
             };
-        let heading = h_flex()
-            .gap_3()
-            .child(section_title(name(Cache::All)))
-            .child(size(Cache::All));
-        let rows = Cache::GROUPS.into_iter().map(|cache| {
-            h_flex()
-                .gap_4()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_step(theme::BODY)
-                        .text_color(color(theme::TEXT))
-                        .child(name(cache)),
-                )
-                .child(size(cache))
-                .child(clear(cache))
-        });
-        panel().flex_none()
-            .child(section_row(heading, Some(clear(Cache::All).into_any_element())))
-            .child(div().text_step(theme::BODY).text_color(color(theme::MUTED))
-                .child("As imagens serão baixadas novamente conforme o uso. Seus jogos, personalizações e o índice 3D serão mantidos."))
-            .child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)))
-            .child(v_flex().gap_2().children(rows))
+        let rows: Vec<Div> = (Cache::GROUPS.into_iter())
+            .map(|cache| {
+                line()
+                    .py_2p5()
+                    .min_h(px(52.))
+                    .gap_4()
+                    .child(div().flex_1().min_w_0().child(name(cache)))
+                    .child(size(cache))
+                    .child(clear(cache))
+            })
+            .collect();
+        section(name(Cache::All))
+            .aside(size(Cache::All))
+            .about("Baixadas de novo conforme o uso. Seus jogos, a arte escolhida e o índice 3D ficam.")
+            .action(clear(Cache::All))
+            .children(rows)
     }
 
     fn clear_image_cache(&mut self, cache: Cache, window: &mut Window, cx: &mut Context<Self>) {

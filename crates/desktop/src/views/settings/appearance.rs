@@ -8,13 +8,12 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 
-use super::{configure, setting_row};
+use super::{Section, configure, section, setting_row};
 use crate::{
     config::Scheme,
     format,
     state::AppState,
     theme::{self},
-    widgets::panel,
 };
 
 /// A theme as the list of them shows it: its colours beside its name.
@@ -73,14 +72,33 @@ pub(super) fn theme_select(window: &mut Window, cx: &mut App) -> Entity<ThemeSel
     })
 }
 
-pub(super) fn appearance(themes: &Entity<ThemeSelect>, cx: &App) -> Div {
+pub(super) fn appearance(themes: &Entity<ThemeSelect>, cx: &App) -> [Section; 2] {
     let hide_app_name = AppState::get(cx).config.hide_app_name;
     let plain_game_pages = AppState::get(cx).config.plain_game_pages;
     let mode = AppState::get(cx).config.motion;
-    panel()
+    let colours = section("Cores")
         .child(setting_row(
-            "Animações da interface",
-            "O modo automático segue o sistema. O modo reduzido usa transições curtas, sem deslocamento.",
+            "Tema",
+            "As cores do aplicativo inteiro.",
+            Select::new(themes)
+                .menu_max_h(theme::SELECT_LIST_HEIGHT)
+                .accessibility_label("Tema")
+                .w(px(240.)),
+        ))
+        .child(setting_row(
+            "Cores dinâmicas",
+            "A página de um jogo pega um pouco das cores da capa.",
+            Switch::new("art-tint")
+                .checked(!plain_game_pages)
+                .on_click(|checked, window, cx| {
+                    let plain = !*checked;
+                    configure(window, cx, |config| config.plain_game_pages = plain);
+                }),
+        ));
+    let interface = section("Interface")
+        .child(setting_row(
+            "Animações",
+            "Automático segue o sistema. Reduzido usa transições curtas, sem deslocamento.",
             crate::menu::Dropdown::new(
                 "motion-mode",
                 move |open| {
@@ -114,25 +132,6 @@ pub(super) fn appearance(themes: &Entity<ThemeSelect>, cx: &App) -> Div {
             )
             .anchor(Anchor::TopRight),
         ))
-        .flex_none()
-        .child(setting_row(
-            "Tema",
-            "As cores do aplicativo.",
-            Select::new(themes)
-                .menu_max_h(theme::SELECT_LIST_HEIGHT)
-                .accessibility_label("Tema")
-                .w(px(240.)),
-        ))
-        .child(setting_row(
-            "Cores dinâmicas",
-            "A página de um jogo pega um pouco das cores da capa.",
-            Switch::new("art-tint")
-                .checked(!plain_game_pages)
-                .on_click(|checked, window, cx| {
-                    let plain = !*checked;
-                    configure(window, cx, |config| config.plain_game_pages = plain);
-                }),
-        ))
         .child(setting_row(
             "Nome na barra do topo",
             "Desligado, fica só o logo.",
@@ -142,5 +141,6 @@ pub(super) fn appearance(themes: &Entity<ThemeSelect>, cx: &App) -> Div {
                     let hide = !*checked;
                     configure(window, cx, |config| config.hide_app_name = hide);
                 }),
-        ))
+        ));
+    [colours, interface]
 }

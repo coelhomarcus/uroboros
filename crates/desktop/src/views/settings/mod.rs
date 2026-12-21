@@ -34,12 +34,16 @@ use crate::{
     state::{AppState, SettingsTab, notify_error},
     theme::{self, TypeScale as _, color},
     views::{game_form::text_input, profile_settings::ProfileSettings, tiles::PAGE_PADDING},
-    widgets::{page_header, panel, section_title},
+    widgets::{glass, page_header, section_title},
 };
 
 pub struct SettingsView {
     /// Every field of the integrations, by the name of its variable in `.env` files.
     providers: Vec<(&'static str, Entity<InputState>)>,
+    /// Enter in any of them saves them all, as the button does.
+    _providers_entered: Vec<Subscription>,
+    /// The integration whose fields are open, by its place in `INTEGRATIONS`.
+    open_integration: Option<usize>,
     steam_country: String,
     saving_providers: bool,
     clearing_cache: Option<crate::images::Cache>,
@@ -56,9 +60,9 @@ pub struct SettingsView {
 
 impl SettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let hide_search = text_input("", "Buscar um jogo das contas para ocultar", window, cx);
+        let hide_search = text_input("", "Buscar um jogo das contas", window, cx);
         let themes = theme_select(window, cx);
-        let providers = INTEGRATIONS
+        let providers: Vec<(&'static str, Entity<InputState>)> = INTEGRATIONS
             .iter()
             .flat_map(|integration| integration.fields)
             .map(|field| {
@@ -68,6 +72,15 @@ impl SettingsView {
                         .placeholder(field.placeholder)
                 });
                 (field.name, input)
+            })
+            .collect();
+        let providers_entered = (providers.iter())
+            .map(|(_, input)| {
+                cx.subscribe_in(input, window, |this, _, event, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.save_providers(window, cx);
+                    }
+                })
             })
             .collect();
         // Credential Manager is read off the main thread, and the fields filled when it answers.
@@ -88,6 +101,8 @@ impl SettingsView {
         .detach();
         Self {
             providers,
+            _providers_entered: providers_entered,
+            open_integration: None,
             steam_country: String::new(),
             saving_providers: false,
             clearing_cache: None,
@@ -129,7 +144,7 @@ impl Render for SettingsView {
                 "O que falta aos seus jogos, e a busca para completar tudo de uma vez",
             ),
             SettingsTab::Appearance => ("Aparência", "As cores e o que a barra do topo mostra"),
-            SettingsTab::Integrations => ("Integrações", "As chaves e contas de cada serviço"),
+            SettingsTab::Integrations => ("Integrações", "As chaves e as contas de cada serviço"),
             SettingsTab::Hidden => (
                 "Ocultos das contas",
                 "Jogos que você tirou das contas, como se não os tivesse",
@@ -138,6 +153,13 @@ impl Render for SettingsView {
                 "Backup",
                 "Uma cópia de tudo, como voltar a ela, e a lista dos seus jogos",
             ),
+        };
+        let subtitle: SharedString = match tab {
+            SettingsTab::Integrations => {
+                let (working, total) = integrations::configured(cx);
+                format!("{subtitle} · {working} de {total} configuradas").into()
+            }
+            _ => subtitle.into(),
         };
         let header = page_header(title, subtitle);
         let (_, t) = crate::motion::changed("panel", tab, crate::motion::NORMAL, window, cx);
@@ -152,17 +174,18 @@ impl Render for SettingsView {
                 catalogue::catalogue(window, cx).into_any_element(),
                 duplicates::duplicates(cx).into_any_element(),
             ],
-            SettingsTab::Appearance => {
-                vec![appearance(&self.themes, cx).into_any_element()]
+            SettingsTab::Appearance => appearance(&self.themes, cx)
+                .map(IntoElement::into_any_element)
+                .into(),
+            SettingsTab::Integrations => {
+                [Group::Accounts, Group::Metadata, Group::Media, Group::Boxes]
+                    .map(|group| self.integration_group(group, window, cx).into_any_element())
+                    .into()
             }
-            SettingsTab::Integrations => (self
-                .integration_group(Group::Accounts, window, cx)
-                .into_iter())
-            .chain(self.integration_group(Group::Metadata, window, cx))
-            .chain(self.integration_group(Group::Media, window, cx))
-            .chain(self.integration_group(Group::Boxes, window, cx))
-            .collect(),
-            SettingsTab::Hidden => vec![self.hidden_games(cx).into_any_element()],
+            SettingsTab::Hidden => self
+                .hidden_games(cx)
+                .map(IntoElement::into_any_element)
+                .into(),
             SettingsTab::Backup => vec![
                 self.backup(cx).into_any_element(),
                 written(cx).into_any_element(),
@@ -180,10 +203,10 @@ impl Render for SettingsView {
             .child(centered(
                 v_flex()
                     .pt_6()
-                    .pb_8()
-                    .gap_5()
+                    .pb_10()
+                    .gap_7()
                     .child(header)
-                    .child(v_flex().gap_4().children(parts)),
+                    .child(v_flex().gap_8().children(parts)),
             ))
     }
 }
@@ -235,38 +258,141 @@ fn centered(content: Div) -> Div {
         .child(content.flex_1().min_w_0().max_w(px(820.)))
 }
 
-fn section(title: &'static str) -> Div {
-    panel().flex_none().child(section_title(title))
+/// A group of settings, as a page of settings lays them out: its name over a card of glass, its
+/// lines one under another, split by hairlines, and what more there is to know under the card.
+#[derive(IntoElement)]
+pub(crate) struct Section {
+    title: SharedString,
+    /// Beside the title, quieter: what sums the group up, such as a size.
+    aside: Option<AnyElement>,
+    about: Option<SharedString>,
+    action: Option<AnyElement>,
+    lines: Vec<AnyElement>,
+    footnote: Option<SharedString>,
 }
 
-fn setting_row(
+pub(crate) fn section(title: impl Into<SharedString>) -> Section {
+    Section {
+        title: title.into(),
+        aside: None,
+        about: None,
+        action: None,
+        lines: Vec::new(),
+        footnote: None,
+    }
+}
+
+impl Section {
+    pub(crate) fn aside(mut self, aside: impl IntoElement) -> Self {
+        self.aside = Some(aside.into_any_element());
+        self
+    }
+
+    pub(crate) fn about(mut self, about: impl Into<SharedString>) -> Self {
+        self.about = Some(about.into());
+        self
+    }
+
+    /// What can be done to the whole group, at the end of its title.
+    pub(crate) fn action(mut self, action: impl IntoElement) -> Self {
+        self.action = Some(action.into_any_element());
+        self
+    }
+
+    pub(crate) fn footnote(mut self, footnote: impl Into<SharedString>) -> Self {
+        self.footnote = Some(footnote.into());
+        self
+    }
+
+    /// A line of the card.
+    pub(crate) fn child(mut self, line: impl IntoElement) -> Self {
+        self.lines.push(line.into_any_element());
+        self
+    }
+
+    pub(crate) fn children(mut self, lines: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        self.lines
+            .extend(lines.into_iter().map(IntoElement::into_any_element));
+        self
+    }
+}
+
+impl RenderOnce for Section {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let title = h_flex()
+            .gap_2p5()
+            .items_baseline()
+            .child(section_title(self.title))
+            .children(self.aside);
+        let heading = h_flex()
+            .items_end()
+            .justify_between()
+            .gap_4()
+            .px_1()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(title)
+                    .children(self.about.map(muted)),
+            )
+            .children(self.action);
+        let has_lines = !self.lines.is_empty();
+        let mut card = glass(v_flex().rounded(theme::RADIUS_XL).overflow_hidden());
+        for (index, line) in self.lines.into_iter().enumerate() {
+            if index > 0 {
+                card = card.child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)));
+            }
+            card = card.child(line);
+        }
+        v_flex()
+            .flex_none()
+            .gap_2p5()
+            .child(heading)
+            .when(has_lines, |this| this.child(card))
+            .children(self.footnote.map(|footnote| muted(footnote).px_1()))
+    }
+}
+
+/// The padding of every line of a section, so that their text stands in one column.
+pub(crate) fn line() -> Div {
+    h_flex().px_5().py_3p5().min_h(px(60.))
+}
+
+/// A setting: what it is and what it does, with the control that changes it at the end.
+pub(crate) fn setting_row(
     title: impl IntoElement,
-    description: impl Into<SharedString>,
+    description: impl IntoElement,
     control: impl IntoElement,
 ) -> Div {
-    h_flex()
+    line()
         .justify_between()
         .gap_6()
         .child(setting_text(title, description).flex_1().min_w_0())
         .child(div().flex_none().child(control))
 }
 
-/// What a setting is, and what it does, a step above the lists of the other pages: here it is all
-/// there is to read.
-fn setting_text(title: impl IntoElement, description: impl Into<SharedString>) -> Div {
+/// A line that only says something, such as that a list is empty.
+pub(crate) fn setting_note(text: impl Into<SharedString>) -> Div {
+    line().child(muted(text.into()))
+}
+
+fn setting_text(title: impl IntoElement, description: impl IntoElement) -> Div {
     v_flex()
         .gap_0p5()
         .child(
             div()
-                .text_step(theme::LEAD)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color(theme::STRONG))
                 .child(title),
         )
-        .child(
-            div()
-                .text_step(theme::BODY)
-                .text_color(color(theme::MUTED))
-                .child(description.into()),
-        )
+        .child(muted(description))
+}
+
+fn muted(text: impl IntoElement) -> Div {
+    div()
+        .text_step(theme::CAPTION)
+        .text_color(color(theme::MUTED))
+        .child(text)
 }

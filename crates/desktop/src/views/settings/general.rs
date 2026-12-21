@@ -7,7 +7,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::{prelude::*, *};
 use uroboros_backend::sync::BoxPhase;
 
-use super::{SettingsView, section, setting_row};
+use super::{Section, SettingsView, section, setting_row};
 use crate::{
     format,
     state::{AppState, notify_error},
@@ -25,9 +25,9 @@ impl SettingsView {
             },
             BoxPhase::Reading => "Lendo o arquivo do LaunchBox…".into(),
             BoxPhase::Writing => "Salvando o índice do LaunchBox…".into(),
-            BoxPhase::Failed { .. } => "Falha ao atualizar o índice. Veja os detalhes em Integrações.".into(),
-            _ if state.config.show_3d_boxes => "Veja caixas, discos e cartuchos na página do jogo. As imagens são baixadas conforme o uso.".into(),
-            _ => "O primeiro download do índice do LaunchBox passa de 100 MB. As imagens são baixadas conforme o uso.".into(),
+            BoxPhase::Failed { .. } => "Falha ao atualizar o índice. Os detalhes estão em Integrações.".into(),
+            _ if state.config.show_3d_boxes => "Caixas, discos e cartuchos na página de cada jogo, baixados conforme o uso.".into(),
+            _ => "Caixas, discos e cartuchos na página de cada jogo. Ligar baixa o índice do LaunchBox, de mais de 100 MB.".into(),
         };
         section("Capas").child(setting_row(
             "Visualização 3D",
@@ -35,7 +35,7 @@ impl SettingsView {
             boxes_switch(cx),
         )).child(setting_row(
             "Mostrar capas explícitas",
-            "Quando desligado, capas marcadas como sexuais ou violentas pela fonte aparecem borradas, e as imagens da loja assim ficam de fora.",
+            "Desligado, as capas que a fonte marca como sexuais ou violentas ficam borradas, e as imagens da loja, de fora.",
             Switch::new("explicit")
                 .checked(state.config.show_explicit_covers)
                 .on_click(|checked, window, cx| {
@@ -65,13 +65,12 @@ pub(super) fn boxes_switch(cx: &App) -> Switch {
         })
 }
 
-pub(super) fn updates(cx: &App) -> Div {
+pub(super) fn updates(cx: &App) -> Section {
     let phase = update::phase(cx);
     let version = format!("Versão {}.", update::VERSION);
     if phase == update::Phase::NotInstalled {
-        let description = format!(
-            "{version} Esta cópia não foi instalada, então não se atualiza sozinha. O instalador está nas versões publicadas."
-        );
+        let description =
+            format!("{version} Esta cópia não foi instalada, então não se atualiza sozinha.");
         return section("Atualizações").child(setting_row(
             "Uroboros",
             description,
@@ -114,7 +113,7 @@ pub(super) fn updates(cx: &App) -> Div {
         .child(setting_row("Uroboros", status, action))
         .child(setting_row(
             "Atualizar sozinho",
-            "Baixa a versão nova enquanto o Uroboros está aberto e instala quando ele fecha.",
+            "Baixa a versão nova com o app aberto e instala quando ele fecha.",
             Switch::new("automatic-updates")
                 .checked(!AppState::get(cx).config.manual_updates)
                 .on_click(|checked, window, cx| {

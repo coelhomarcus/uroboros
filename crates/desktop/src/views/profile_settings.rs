@@ -19,7 +19,8 @@ use crate::{
     state::{AppState, SettingsTab, notify_error},
     theme::{self, TypeScale as _, color},
     views::game_form::text_input,
-    widgets::{Glassy as _, account_logo, panel, platform_icon, profile_picture, section_title},
+    views::settings::{line, section, setting_note},
+    widgets::{Glassy as _, account_logo, platform_icon, profile_picture},
 };
 
 const PICTURE: Pixels = px(96.);
@@ -251,9 +252,8 @@ impl Render for ProfileSettings {
             .map(|platform| {
                 let account = accounts.iter().find(|account| account.platform == platform);
                 let face = account_logo(platform);
-                h_flex()
+                line()
                     .gap_3()
-                    .py_1()
                     .child(div().flex_none().size(px(32.)).child(face))
                     .child(
                         v_flex()
@@ -283,41 +283,30 @@ impl Render for ProfileSettings {
             .collect();
         let has_accounts = !rows.is_empty();
         v_flex()
-            .gap_4()
+            .gap_8()
             .child(
-                panel()
-                    .flex_none()
-                    .child(section_title("Perfil"))
-                    .child(div().text_step(theme::CAPTION).text_color(color(theme::MUTED)).child(
-                        "Como você aparece no Uroboros, como na janela dos amigos, no lugar \
-                                 do nome de cada loja.",
-                    ))
-                    .child(identity),
+                section("Identidade")
+                    .about(
+                        "Como você aparece no Uroboros, como na janela dos amigos, no lugar do \
+                         nome de cada loja.",
+                    )
+                    .child(div().p_5().child(identity)),
             )
             .child(
-                panel()
-                    .flex_none()
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .child(section_title("Contas do perfil"))
-                            .child(
-                                Button::new("manage-accounts")
-                                    .glassy()
-                                    .icon(IconName::Plug)
-                                    .label("Gerenciar")
-                                    .on_click(|_, _, cx| {
-                                        AppState::open_settings(SettingsTab::Integrations, cx);
-                                    }),
-                            ),
+                section("Contas do perfil")
+                    .action(
+                        Button::new("manage-accounts")
+                            .glassy()
+                            .icon(IconName::Plug)
+                            .label("Gerenciar")
+                            .on_click(|_, _, cx| {
+                                AppState::open_settings(SettingsTab::Integrations, cx);
+                            }),
                     )
                     .when(!has_accounts, |this| {
-                        this.child(
-                            div()
-                                .text_step(theme::CAPTION)
-                                .text_color(color(theme::MUTED))
-                                .child("Nenhuma conta conectada. Conecte em Integrações."),
-                        )
+                        this.child(setting_note(
+                            "Nenhuma conta conectada. Conecte em Integrações.",
+                        ))
                     })
                     .children(rows),
             )

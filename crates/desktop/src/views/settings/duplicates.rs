@@ -9,7 +9,7 @@ use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Game, Library};
 
-use super::{configure, section, setting_row};
+use super::{Section, configure, section, setting_note, setting_row};
 use crate::{
     format,
     state::{AppState, submit},
@@ -81,7 +81,7 @@ fn first_choice(ids: &[i64], state: &AppState) -> Option<i64> {
     })
 }
 
-pub(super) fn duplicates(cx: &mut App) -> Div {
+pub(super) fn duplicates(cx: &mut App) -> Section {
     let state = AppState::get(cx);
     let groups = groups(&state.library, &state.config.distinct_games);
     let rows: Vec<Div> = (groups.into_iter())
@@ -140,12 +140,9 @@ pub(super) fn duplicates(cx: &mut App) -> Div {
     let count = rows.len();
     section("Duplicados")
         .when(count == 0, |el| {
-            el.child(
-                div()
-                    .text_step(theme::CAPTION)
-                    .text_color(color(theme::MUTED))
-                    .child("Nenhum jogo parece estar duas vezes no catálogo."),
-            )
+            el.child(setting_note(
+                "Nenhum jogo parece estar duas vezes no catálogo.",
+            ))
         })
         .children(rows)
 }

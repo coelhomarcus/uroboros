@@ -1,13 +1,14 @@
-//! The integrations tab: the keys and accounts of each service, one card each.
+//! The integrations tab: the services, one line each in the group of what they bring, which opens
+//! to the keys of the one chosen. Every one is optional, so only the line opened shows its fields.
 
 use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, Icon, h_flex, input::Input, link::Link, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, h_flex, input::Input, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_backend::config::ProviderSettings;
 use uroboros_shared::IntegrationStatus;
 
-use super::SettingsView;
+use super::{Section, SettingsView, section};
 use crate::{
     api::runtime,
     config::{self},
@@ -19,9 +20,17 @@ use crate::{
     toast,
     views::platforms::NPSSO_PAGE,
     widgets::{
-        Glassy as _, accent_edge, accent_sheen, block_title, meter, panel, section_title, tag,
+        Glassy as _, accent_edge, accent_sheen, block_title, meter, placeholder, sheen, tag,
     },
 };
+
+/// The side of the logo at the start of a line.
+const TILE: Pixels = px(36.);
+/// The room at the end of a line: the arrow of one that opens, the button to the site or a switch.
+const END: Pixels = px(36.);
+/// Where the text of a line starts, after its padding, its logo and the gap: what opens under a
+/// line starts there too.
+const INSET: Pixels = px(20. + 36. + 14.);
 
 impl SettingsView {
     pub(super) fn fill(&self, name: &str, value: &str, window: &mut Window, cx: &mut App) {
@@ -32,7 +41,7 @@ impl SettingsView {
     }
 
     /// Keeps every field of the integrations, and has the backend use them from now on.
-    fn save_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving_providers {
             return;
         }
@@ -72,60 +81,53 @@ impl SettingsView {
         .detach();
     }
 
-    /// Where the keys are kept, and that none of them is needed.
     /// The integrations of `group`, under a title that says what they bring.
     pub(super) fn integration_group(
         &self,
         group: Group,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Section {
         let (title, about) = match group {
             Group::Accounts => ("Contas", "Os jogos que você tem em cada loja e serviço."),
-            Group::Boxes => (
-                "Visualização 3D",
-                "Ao ativar o 3D, você baixa o índice do LaunchBox. As outras fontes são consultadas ao abrir a página de um jogo.",
-            ),
             Group::Metadata => (
                 "Informações e imagens",
-                "De onde vêm as capas, os banners, as descrições e os tempos do catálogo.",
+                "De onde vêm as capas, os banners, as descrições e os tempos para zerar.",
             ),
             Group::Media => (
                 "Animes e mangás",
-                "Onde a busca encontra os animes e mangás que você adiciona. Nenhuma conta é lida.",
+                "Onde a busca encontra o que você adiciona. Nenhuma conta é lida.",
+            ),
+            Group::Boxes => (
+                "Visualização 3D",
+                "Caixas, discos e cartuchos de verdade, para girar na página de cada jogo.",
             ),
         };
-        let header = v_flex()
-            .pt_2()
-            .gap_0p5()
-            .child(section_title(title))
-            .child(
-                div()
-                    .text_step(theme::BODY)
-                    .text_color(color(theme::MUTED))
-                    .child(about),
-            )
-            .into_any_element();
-        std::iter::once(header)
-            .chain((group == Group::Boxes).then(|| launchbox(window, cx).into_any_element()))
-            .chain(
-                (INTEGRATIONS.iter().enumerate())
-                    .filter(|(_, integration)| integration.group == group)
-                    .map(|(index, _)| self.integration(index, cx)),
-            )
-            .collect()
+        let lines: Vec<AnyElement> = (INTEGRATIONS.iter().enumerate())
+            .filter(|(_, integration)| integration.group == group)
+            .map(|(index, _)| self.integration(index, window, cx))
+            .collect();
+        section(title)
+            .about(about)
+            .when(group == Group::Boxes, |this| {
+                this.child(launchbox(window, cx))
+            })
+            .children(lines)
     }
 
-    /// One card per provider: what it is for, whether it works, how to get its keys and the fields.
-    fn integration(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// The line of a provider: what it is for and whether it works. One that takes keys opens
+    /// under it to them.
+    fn integration(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let item = &INTEGRATIONS[index];
-        let (active, expired) = status_of(item.name, &AppState::get(cx).integrations);
+        let state = AppState::get(cx);
+        let status = Status::of(item, state);
+        let takes_keys = !item.fields.is_empty();
+        let is_open = takes_keys && self.open_integration == Some(index);
         // All are optional, so only the one to start with is marked.
         let badge = item.is_recommended.then(|| {
             div()
                 .flex_none()
                 .px_1p5()
-                .py_0p5()
                 .rounded(theme::RADIUS_XS)
                 .border_1()
                 .border_color(accent_edge())
@@ -134,31 +136,40 @@ impl SettingsView {
                 .text_color(color(theme::STRONG))
                 .child("Recomendada")
         });
-        let header = h_flex()
-            .gap_3()
-            .child(match item.logo {
-                Some(logo) => logo.tile(px(40.)).into_any_element(),
-                None => h_flex()
-                    .justify_center()
-                    .flex_none()
-                    .size(px(40.))
-                    .rounded(theme::RADIUS_SM)
-                    .bg(accent_sheen())
-                    .text_color(color(theme::STRONG))
-                    .child(
-                        Icon::new(match item.group {
-                            Group::Media => IconName::Tv,
-                            _ => IconName::Box,
-                        })
-                        .size_6(),
-                    )
+        let end = if takes_keys {
+            Icon::new(if is_open {
+                IconName::ChevronUp
+            } else {
+                IconName::ChevronDown
+            })
+            .size_4()
+            .flex_none()
+            .text_color(color(theme::MUTED))
+            .into_any_element()
+        } else {
+            match item.link {
+                Some((label, url)) => Button::new(("integration-site", index))
+                    .glassy()
+                    .icon(IconName::ExternalLink)
+                    .tooltip(label)
+                    .on_click(move |_, _, cx| cx.open_url(url))
                     .into_any_element(),
+                None => div().into_any_element(),
+            }
+        };
+        let head = h_flex()
+            .id(("integration", index))
+            .px_5()
+            .py_3p5()
+            .gap_3p5()
+            .child(match item.logo {
+                Some(logo) => logo.tile(TILE).into_any_element(),
+                None => icon_tile(IconName::Disc).into_any_element(),
             })
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_0p5()
                     .child(
                         h_flex()
                             .gap_2()
@@ -167,39 +178,38 @@ impl SettingsView {
                     )
                     .child(
                         div()
-                            .text_step(theme::BODY)
+                            .text_step(theme::CAPTION)
                             .text_color(color(theme::MUTED))
                             .child(item.purpose),
                     ),
             )
-            .child(status_pill(
-                active,
-                expired,
-                item.group == Group::Boxes && !AppState::get(cx).config.show_3d_boxes,
-            ));
-        let setup = (!item.setup.is_empty()).then(|| {
-            h_flex()
-                .gap_2()
-                .items_start()
-                .text_step(theme::BODY)
-                .child(
-                    Icon::new(IconName::Info)
-                        .size_4()
-                        .flex_none()
-                        .mt_0p5()
-                        .text_color(color(theme::MUTED)),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(item.setup)
-                        .children(item.link.map(|(label, url)| {
-                            div().child(Link::new(item.name).href(url).child(label))
-                        })),
-                )
-        });
+            .child(status.indicator())
+            // As wide in every line, so that the words of the status stand in one column.
+            .child(h_flex().flex_none().w(END).justify_end().child(end))
+            .when(takes_keys, |this| {
+                this.cursor_pointer()
+                    .hover(|this| this.bg(sheen()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_integration = if is_open { None } else { Some(index) };
+                        cx.notify();
+                    }))
+            });
+        let form = is_open.then(|| self.integration_form(index, cx));
+        v_flex()
+            .when(is_open, |this| this.bg(sheen().opacity(0.5)))
+            .child(head)
+            .child(grow(
+                ("integration-form", index),
+                v_flex().children(form),
+                window,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    /// How to get the keys of a provider, its fields and the button that keeps them.
+    fn integration_form(&self, index: usize, cx: &mut Context<Self>) -> Div {
+        let item = &INTEGRATIONS[index];
         let inputs = item.fields.iter().filter_map(|provider_field| {
             let (_, input) =
                 (self.providers.iter()).find(|(name, _)| *name == provider_field.name)?;
@@ -211,14 +221,15 @@ impl SettingsView {
             Some(
                 v_flex()
                     .flex_1()
-                    .min_w(px(260.))
+                    .min_w(px(240.))
                     .gap_1p5()
                     .child(
                         h_flex()
                             .gap_2()
                             .child(
                                 div()
-                                    .text_step(theme::BODY)
+                                    .text_step(theme::CAPTION)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(color(theme::TEXT))
                                     .child(provider_field.label),
                             )
@@ -235,33 +246,54 @@ impl SettingsView {
                     }),
             )
         });
-        panel()
-            .flex_none()
+        let link = item.link.map(|(label, url)| {
+            Button::new(("integration-link", index))
+                .glassy()
+                .icon(IconName::ExternalLink)
+                .label(label)
+                .on_click(move |_, _, cx| cx.open_url(url))
+        });
+        v_flex()
+            .pl(INSET)
+            .pr_5()
+            .pb_5()
             .gap_4()
-            .child(header)
-            .children(setup)
-            .when(!item.fields.is_empty(), |this| {
-                this.child(h_flex().flex_wrap().items_start().gap_4().children(inputs))
-                    .child(
-                        h_flex()
-                            .justify_end()
-                            .pt_3()
-                            .border_t_1()
-                            .border_color(color(theme::BORDER))
-                            .child(
-                                Button::new(("save-integration", index))
-                                    .accented()
-                                    .label("Salvar")
-                                    .loading(self.saving_providers)
-                                    .disabled(self.saving_providers)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.save_providers(window, cx)
-                                    })),
-                            ),
-                    )
+            .when(!item.setup.is_empty(), |this| {
+                this.child(
+                    div()
+                        .text_step(theme::CAPTION)
+                        .text_color(color(theme::TEXT))
+                        .child(item.setup),
+                )
             })
-            .into_any_element()
+            .child(h_flex().flex_wrap().items_start().gap_4().children(inputs))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap_3()
+                    .child(div().children(link))
+                    .child(
+                        Button::new(("save-integration", index))
+                            .accented()
+                            .label("Salvar")
+                            .loading(self.saving_providers)
+                            .disabled(self.saving_providers)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.save_providers(window, cx)),
+                            ),
+                    ),
+            )
     }
+}
+
+/// How many of the providers that take keys work, of how many there are.
+pub(super) fn configured(cx: &App) -> (usize, usize) {
+    let state = AppState::get(cx);
+    let keyed = INTEGRATIONS.iter().filter(|item| !item.fields.is_empty());
+    let working = (keyed.clone())
+        .filter(|item| Status::of(item, state) == Status::Working)
+        .count();
+    (working, keyed.count())
 }
 
 /// What a service brings, which groups them on the page.
@@ -340,7 +372,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         logo: Some(Logo::Steam),
         group: Group::Accounts,
         is_recommended: false,
-        purpose: "Sincronize seus jogos, sua lista de desejos e as conquistas que você desbloqueou.",
+        purpose: "Jogos, horas, lista de desejos, conquistas e amigos.",
         setup: "Preencha a chave da API e o SteamID64. Deixe o perfil e os detalhes dos jogos \
                 públicos para sincronizar os dados da conta, incluindo horas jogadas e jogos da \
                 Família Steam. Para ver amigos, deixe também a lista de amigos pública.",
@@ -373,7 +405,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         logo: Some(Logo::Vndb),
         group: Group::Accounts,
         is_recommended: false,
-        purpose: "Sua lista de visual novels, progresso e lista de desejos. A busca funciona sem configurar.",
+        purpose: "Sua lista de visual novels. A busca funciona sem conta.",
         setup: "Seu nome de usuário ou id. Uma lista privada pede também um token, criado no seu \
                 perfil, em Applications.",
         link: Some(("Abrir o VNDB", "https://vndb.org")),
@@ -387,7 +419,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         logo: Some(Logo::Igdb),
         group: Group::Metadata,
         is_recommended: true,
-        purpose: "Capas, informações e tempo para zerar de quase todos os jogos do catálogo.",
+        purpose: "Capas, informações e tempo para zerar de quase todo jogo.",
         setup: "Crie um aplicativo no console da Twitch e copie o Client ID e um Client secret dele. \
                 É gratuito.",
         link: Some(("Console da Twitch", "https://dev.twitch.tv/console/apps")),
@@ -435,8 +467,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         logo: Some(Logo::HowLongToBeat),
         group: Group::Metadata,
         is_recommended: false,
-        purpose: "Tempo para zerar quando o IGDB não tem. Não usa chave, mas depende do site, que \
-                  muda sem aviso.",
+        purpose: "Tempo para zerar quando o IGDB não tem. Sem chave, mas o site muda sem aviso.",
         setup: "",
         link: None,
         fields: &[],
@@ -446,7 +477,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         logo: Some(Logo::AniList),
         group: Group::Media,
         is_recommended: false,
-        purpose: "Animes e mangás: capas, banners, episódios, capítulos e sinopses. Não usa chave.",
+        purpose: "Capas, banners, episódios, capítulos e sinopses. Não usa chave.",
         setup: "",
         link: Some(("Abrir o AniList", "https://anilist.co")),
         fields: &[],
@@ -456,8 +487,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         logo: Some(Logo::MyAnimeList),
         group: Group::Media,
         is_recommended: false,
-        purpose: "Uma segunda fonte de animes e mangás, a nota e o ranking deles no MyAnimeList, e \
-                  a busca quando o AniList não responde.",
+        purpose: "Segunda fonte, com a nota e o ranking, e a busca quando o AniList falha.",
         setup: "Entre no MyAnimeList, abra a página da API e crie um app. Copie o Client ID dele: \
                 o Client secret não é preciso. É gratuito.",
         link: Some(("Página da API", "https://myanimelist.net/apiconfig")),
@@ -468,35 +498,68 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         logo: None,
         group: Group::Boxes,
         is_recommended: false,
-        purpose: "Capas e discos originais de jogos de GameCube e Wii.",
-        setup: "Imagens fornecidas pelo GameTDB. O acesso é gratuito e dispensa cadastro.",
+        purpose: "Capas e discos originais de GameCube e Wii. Não usa chave.",
+        setup: "",
         link: Some(("Visitar o GameTDB", "https://www.gametdb.com/")),
         fields: &[],
     },
 ];
 
-/// Whether a provider works, in a word and a colour.
-fn status_pill(active: bool, expired: bool, disabled: bool) -> Div {
-    let (icon, tint, label) = if disabled {
-        (IconName::CircleDashed, theme::MUTED, "3D desativado")
-    } else if active {
-        (IconName::CircleCheck, theme::SUCCESS, "Ativa")
-    } else if expired {
-        (IconName::TriangleAlert, theme::DANGER, "Acesso vencido")
-    } else {
-        (IconName::CircleDashed, theme::MUTED, "Não configurada")
-    };
+/// Whether a provider works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Working,
+    /// Its credentials stopped working.
+    Expired,
+    Missing,
+    /// It is only for the 3D boxes, which are turned off.
+    Off,
+}
+
+impl Status {
+    fn of(item: &Integration, state: &AppState) -> Self {
+        if item.group == Group::Boxes && !state.config.show_3d_boxes {
+            return Self::Off;
+        }
+        match status_of(item.name, &state.integrations) {
+            (_, true) => Self::Expired,
+            (true, false) => Self::Working,
+            (false, false) => Self::Missing,
+        }
+    }
+
+    fn indicator(self) -> Div {
+        let (tint, label) = match self {
+            Self::Working => (theme::SUCCESS, "Ativa"),
+            Self::Expired => (theme::DANGER, "Acesso vencido"),
+            Self::Missing => (theme::MUTED, "Não configurada"),
+            Self::Off => (theme::MUTED, "3D desativado"),
+        };
+        indicator(label, tint)
+    }
+}
+
+/// A word, after a dot of its colour.
+fn indicator(label: impl Into<SharedString>, tint: theme::Tone) -> Div {
     h_flex()
         .flex_none()
-        .gap_1p5()
-        .px_2()
-        .py_1()
-        .rounded_full()
-        .bg(color(tint).opacity(0.12))
-        .text_step(theme::LABEL)
+        .gap_2()
+        .text_step(theme::CAPTION)
         .text_color(color(tint))
-        .child(Icon::new(icon).size_3p5())
-        .child(label)
+        .child(div().size(px(7.)).rounded_full().bg(color(tint)))
+        .child(label.into())
+}
+
+/// What stands for the logo of a provider that has none we can show.
+fn icon_tile(icon: IconName) -> Div {
+    h_flex()
+        .justify_center()
+        .flex_none()
+        .size(TILE)
+        .rounded(TILE * 0.22)
+        .bg(accent_sheen())
+        .text_color(color(theme::STRONG))
+        .child(Icon::new(icon).size_5())
 }
 
 /// Whether a provider works, and whether its credentials stopped working.
@@ -517,23 +580,25 @@ fn status_of(name: &str, status: &IntegrationStatus) -> (bool, bool) {
     }
 }
 
-/// This provider needs no credentials. Its index can take several minutes to arrive.
+/// This provider needs no credentials, only to be turned on. Its index can take several minutes
+/// to arrive, so what it is doing shows under its line.
 fn launchbox(window: &mut Window, cx: &mut App) -> Div {
-    use uroboros_backend::sync::BoxPhase;
+    use crate::hint::Hint as _;
+    use uroboros_backend::sync::{BoxPhase, BoxStep};
     let state = AppState::get(cx);
     let enabled = state.config.show_3d_boxes;
     let index = &state.box_index;
     let last = index.last_read.map_or_else(
-        || "Ainda não houve uma leitura completa".to_string(),
+        || "Ainda não houve uma leitura completa.".to_string(),
         |date| {
             format!(
-                "Última leitura em {}",
+                "Última leitura em {}.",
                 date.with_timezone(&chrono::Local)
                     .format("%d/%m/%Y às %H:%M")
             )
         },
     );
-    let mut details = v_flex().gap_2().text_step(theme::BODY);
+    let mut details = v_flex().gap_2().text_step(theme::CAPTION);
     let (status, tint) = match &index.phase {
         BoxPhase::Idle if !enabled => ("Desativado", theme::MUTED),
         BoxPhase::Idle => ("Aguardando", theme::MUTED),
@@ -552,10 +617,7 @@ fn launchbox(window: &mut Window, cx: &mut App) -> Div {
                                 meter(*received as f32 / *size as f32, color(theme::ACCENT))
                                     .into_any_element()
                             }
-                            None => crate::widgets::placeholder()
-                                .w_full()
-                                .h(px(4.))
-                                .into_any_element(),
+                            None => placeholder().w_full().h(px(4.)).into_any_element(),
                         }),
                     )
                     .child(
@@ -571,8 +633,6 @@ fn launchbox(window: &mut Window, cx: &mut App) -> Div {
         BoxPhase::Writing => ("Salvando índice", theme::ACCENT),
         BoxPhase::Ready => ("Índice pronto", theme::SUCCESS),
         BoxPhase::Failed { during, error } => {
-            use crate::hint::Hint as _;
-            use uroboros_backend::sync::BoxStep;
             let reason = match during {
                 BoxStep::Checking => "Não foi possível consultar a última leitura no catálogo.",
                 BoxStep::Downloading => "Não foi possível baixar o índice do LaunchBox.",
@@ -589,26 +649,40 @@ fn launchbox(window: &mut Window, cx: &mut App) -> Div {
             ("Falha na atualização", theme::DANGER)
         }
     };
-    let header = h_flex().gap_3()
-        .child(h_flex().justify_center().flex_none().size(px(40.)).rounded(theme::RADIUS_SM)
-            .bg(accent_sheen()).text_color(color(theme::STRONG)).child(Icon::new(IconName::Box).size_6()))
-        .child(v_flex().flex_1().min_w_0().gap_0p5().child(block_title("LaunchBox"))
-            .child(div().text_step(theme::BODY).text_color(color(theme::MUTED))
-                .child(if enabled {
-                    "Caixas, discos e cartuchos em 3D. O índice é atualizado a cada 30 dias."
-                } else {
-                    "Visualização 3D de caixas, discos e cartuchos. O primeiro download passa de 100 MB."
-                })))
-        .child(div().flex_none().px_2().py_1().rounded_full().bg(color(tint).opacity(0.12))
-            .text_step(theme::LABEL).text_color(color(tint)).child(status))
-        .child(super::general::boxes_switch(cx));
-    details = details.child(
-        div()
-            .text_step(theme::LABEL)
-            .text_color(color(theme::MUTED))
-            .child(last),
-    );
-    panel().child(header).when(enabled, |panel| {
-        panel.child(grow("launchbox-index", details, window, cx))
-    })
+    details = details.child(div().text_color(color(theme::MUTED)).child(last));
+    let head = h_flex()
+        .px_5()
+        .py_3p5()
+        .gap_3p5()
+        .child(icon_tile(IconName::Box))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(block_title("LaunchBox"))
+                .child(
+                    div()
+                        .text_step(theme::CAPTION)
+                        .text_color(color(theme::MUTED))
+                        .child(if enabled {
+                            "Scans de caixas, discos e cartuchos. O índice é lido de novo a cada \
+                             30 dias."
+                        } else {
+                            "Scans de caixas, discos e cartuchos. O primeiro download passa de \
+                             100 MB."
+                        }),
+                ),
+        )
+        .child(indicator(status, tint))
+        .child(
+            h_flex()
+                .flex_none()
+                .w(END)
+                .justify_end()
+                .child(super::general::boxes_switch(cx)),
+        );
+    let body = enabled.then(|| v_flex().pl(INSET).pr_5().pb_4().child(details));
+    v_flex()
+        .child(head)
+        .child(grow("launchbox-index", v_flex().children(body), window, cx))
 }
