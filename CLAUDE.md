@@ -107,18 +107,24 @@ backend's to use: the desktop only stores them (Credential Manager) and hands th
 
 ## Screens
 
-The desktop is divided as Steam is: the tab at the top decides what the page shows. The wishes and
-the diary take the whole window; the accounts and the settings have a sidebar. A new page goes in
+The desktop is divided as Steam is: the tab at the top decides what the page shows. The profile, the
+wishes, the diary and the gallery take the whole window; the accounts and the settings have a
+sidebar. A new page goes in
 `nav::Route`, with its tab. The title bar has, beside the tabs, a "+" that adds a game to what is in
 sight (the wishes on Lista de desejos, else the shelf of the diary open, else the backlog), the
 friends, the accounts and the settings.
 
+- **Perfil** (`Tab::Profile`): who the user is and what they play, on three columns
+  (`views/insights/`), as a console lays out its user page: the header, "Jogando agora", "Próximos a
+  jogar", "Mais aguardados" (the wishes that come out next), the screenshots, and "Meu ano", the
+  statistics of one year. It is the only page of statistics.
 - **Biblioteca** (`Tab::Diary`): the catalogue, on one page without a sidebar (`views/diary.rs`), as
   Backloggd shows the games of a profile: who it is of, a tab for each shelf (`Route::Shelf`) beside
   "Todos", the filters and a wall of covers, which all scroll together. A cover has only the rating
   or where the game stands under it; its name shows under the pointer. "Zerados" is one of the tabs,
-  with a cover for each time a game was finished, by year. There is no page for the log nor for
-  statistics.
+  with a cover for each time a game was finished, by year. There is no page for the log. A collection
+  shown there keeps the order the user gave it, under its tiers when it is a tier list; both change
+  from the right click on a cover.
 - **Lista de desejos** (`Tab::Wishes`): the wishlists of every account and the wishes of the
   catalogue, on one page without a sidebar (`views/wishlist.rs`), laid out as the diary: the tabs
   "Todos", "Em promoção" and "Lançamentos" (`Route::Wishlist`), the filters and a wall of covers. A
@@ -161,8 +167,8 @@ Images:
 - The banners of Steam are only for the dialog of an account game (`Shape::in_store`); every wall
   shows the cover.
 
-The box of a game (the cube beside the gear of its page) shows only scans of real ones, from LaunchBox
-or VNDB: without any there is no button, and a side nobody scanned is left plain, never made up. A
+The box of a game (the cube beside the gear of its page) shows only scans of real ones, from LaunchBox,
+VNDB or GameTDB: without any there is no button, and a side nobody scanned is left plain, never made up. A
 front alone is enough for a console, but not for the computer, where it is mostly the cover of a store.
 The one chosen is `GameInput::box_art`; without one it is the first found (`matching::boxes`).
 
@@ -209,8 +215,8 @@ set by each theme, since white lets the text be read only when faint.
   as text.
 - Data comes and goes as backups (`GET /api/backup`, `POST /api/restore`), JSON in the shape of
   `uroboros_shared::Backup`. That is also how the catalogue of GameLog, its old server, came over.
-  The desktop adds its `desktop` section, the config (profile, games of the year,
-  settings), which the backend neither writes nor reads; a zip carries the images of the gallery
+  The desktop adds its `desktop` section, the config (profile and settings), which the backend
+  neither writes nor reads; a zip carries the images of the gallery
   and the picture of the profile.
 - `price_history` and `playstation_price_history` keep what the stores charged, once a day, for the
   lowest price a wish shows. They are what this app saw: backups leave them out, restores keep them.
@@ -226,6 +232,7 @@ set by each theme, since white lets the text be read only when faint.
 | PlayStation   | Games, trophies, wishlist, friends, prices and PS Plus (store pages' queries, by hash) | `PSN_NPSSO` (unofficial API, ~60 days) |
 | SteamGridDB   | Alternative covers, heroes and logos                         | `STEAMGRIDDB_API_KEY`                     |
 | LaunchBox     | Scans of boxes: one file of over 100 MB, read once every 30 days into `launchbox_*` | None |
+| GameTDB       | Scans of the original boxes and discs of GameCube and Wii games | None                                  |
 | RAWG          | Alternative heroes: page art and screenshots (no covers, logos or icons) | `RAWG_API_KEY`                |
 | HowLongToBeat | Time to beat when IGDB has none                              | None (private site API, renamed at times) |
 | DeepL         | Descriptions in Portuguese, on request                       | `DEEPL_API_KEY`                           |
