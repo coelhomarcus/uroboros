@@ -26,6 +26,20 @@ pub fn release(release: Release) -> String {
     }
 }
 
+/// When a game not out by `today` comes out: how many days are left when the store gives the day
+/// and it is near, else as precisely as the store says.
+pub fn until(release: Release, today: NaiveDate) -> String {
+    let Some(date) = release.date else {
+        return "Em breve".into();
+    };
+    match (release.precision, (date - today).num_days()) {
+        (DatePrecision::Day, ..=0) => "Hoje".into(),
+        (DatePrecision::Day, 1) => "Amanhã".into(),
+        (DatePrecision::Day, days @ 2..=30) => format!("Em {days} dias"),
+        _ => self::release(release),
+    }
+}
+
 /// Label for one game.
 pub fn status(status: GameStatus) -> &'static str {
     match status {

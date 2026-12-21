@@ -8,7 +8,7 @@ use gpui_kit::component::{
     Icon, VirtualListScrollHandle, h_flex, scroll::ScrollableElement as _, v_flex, v_virtual_list,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{FinishedEntry, Game, GameStatus, Platform, PlatformGame, Release};
+use uroboros_shared::{FinishedEntry, Game, GameStatus, Platform, PlatformGame};
 
 use crate::{
     config::Layout,
@@ -326,7 +326,9 @@ impl Tile {
                 price: price.map(|price| price.current_formatted.clone()),
                 was: (price.filter(|_| discount.is_some()))
                     .map(|price| price.initial_formatted.clone()),
-                release: wish.coming(today).map(coming),
+                release: wish
+                    .coming(today)
+                    .map(|release| format::until(release, today)),
                 since: (wish.since()).map(|at| at.with_timezone(&Local).date_naive()),
                 on,
                 owned: wish.owned.clone(),
@@ -334,14 +336,6 @@ impl Tile {
             },
             menu: TileMenu::wished(id, &wish.copies),
         }
-    }
-}
-
-/// When a game not out yet comes out, as precisely as the store says.
-fn coming(release: Release) -> String {
-    match release.date {
-        Some(_) => format::release(release),
-        None => "Em breve".to_owned(),
     }
 }
 

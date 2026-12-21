@@ -303,9 +303,23 @@ pub fn today() -> NaiveDate {
     Local::now().date_naive()
 }
 
+/// How near a release is, by the first groups of "Lançamentos": within a week, within two, or later.
+/// Only a day can be that near: a month or more may be its last day.
+fn nearness(release: Release, today: NaiveDate) -> u8 {
+    match (release.precision, release.date) {
+        (DatePrecision::Day, Some(date)) => match (date - today).num_days() {
+            ..=6 => 0,
+            7..=13 => 1,
+            _ => 2,
+        },
+        _ => 2,
+    }
+}
+
 /// The wishes not out by `today`, the soonest first. Games whose store gives only a month, a quarter
-/// or a year come after the days of that period; those with no date at all come last.
-fn upcoming<'w, 'a: 'w>(
+/// or a year come after the days of that period; those with no date at all come last. What comes
+/// out in the next two weeks goes first, so each group of the calendar is in one piece.
+pub fn upcoming<'w, 'a: 'w>(
     wishes: impl Iterator<Item = &'w Wish<'a>>,
     today: NaiveDate,
 ) -> Vec<(&'w Wish<'a>, Release)> {
@@ -314,6 +328,7 @@ fn upcoming<'w, 'a: 'w>(
         .collect();
     coming.sort_by_cached_key(|(wish, release)| {
         (
+            nearness(*release, today),
             release.last_day().is_none(),
             release.last_day(),
             release.precision,
@@ -391,9 +406,15 @@ fn total_block(total: &Total, wishes: usize) -> Div {
         )
 }
 
-/// The part of the calendar a release falls in, as the title of its group in "Lançamentos": its
-/// month, or the quarter or the year when the store says no more.
-fn calendar_group(release: Release) -> String {
+/// The part of the calendar a release falls in, as the title of its group in "Lançamentos": the next
+/// week or two when it is that near, else its month, or the quarter or the year when the store says
+/// no more.
+fn calendar_group(release: Release, today: NaiveDate) -> String {
+    match nearness(release, today) {
+        0 => return "Nos próximos 7 dias".to_owned(),
+        1 => return "Em até duas semanas".to_owned(),
+        _ => {}
+    }
     const MONTHS: [&str; 12] = [
         "Janeiro",
         "Fevereiro",
@@ -610,7 +631,7 @@ impl WishlistView {
             None => {
                 let mut groups: Vec<Group> = Vec::new();
                 for (wish, release) in upcoming(found.into_iter(), today) {
-                    let title = SharedString::from(calendar_group(release));
+                    let title = SharedString::from(calendar_group(release, today));
                     let tile = Tile::wished(wish, today, state);
                     match groups.last_mut() {
                         Some(group) if group.title.as_ref() == Some(&title) => {
@@ -1015,33 +1036,74 @@ mod tests {
     }
 
     #[test]
-    fn a_release_falls_in_its_month_or_the_period_the_store_gives() {
+    fn a_release_falls_in_its_week_its_month_or_the_period_the_store_gives() {
+        let today = day("2027-01-10");
         let release = |date: &str, precision| Release {
             date: Some(day(date)),
             precision,
         };
+        let group = |release| calendar_group(release, today);
         assert_eq!(
-            calendar_group(release("2027-03-14", DatePrecision::Day)),
+            group(release("2027-01-16", DatePrecision::Day)),
+            "Nos próximos 7 dias"
+        );
+        assert_eq!(
+            group(release("2027-01-23", DatePrecision::Day)),
+            "Em até duas semanas"
+        );
+        // A month may be its last day: it is never that near.
+        assert_eq!(
+            group(release("2027-01-01", DatePrecision::Month)),
+            "Janeiro de 2027"
+        );
+        assert_eq!(
+            group(release("2027-03-14", DatePrecision::Day)),
             "Março de 2027"
         );
         assert_eq!(
-            calendar_group(release("2027-03-01", DatePrecision::Month)),
-            "Março de 2027"
-        );
-        assert_eq!(
-            calendar_group(release("2027-04-01", DatePrecision::Quarter)),
+            group(release("2027-04-01", DatePrecision::Quarter)),
             "2º trimestre de 2027"
         );
+        assert_eq!(group(release("2027-01-01", DatePrecision::Year)), "2027");
         assert_eq!(
-            calendar_group(release("2027-01-01", DatePrecision::Year)),
-            "2027"
-        );
-        assert_eq!(
-            calendar_group(Release {
+            group(Release {
                 date: None,
                 precision: DatePrecision::Day
             }),
             "Sem data"
+        );
+    }
+
+    #[test]
+    fn what_comes_out_in_two_weeks_goes_before_a_month_that_ends_sooner() {
+        let coming = |name: &str, release: Release| PlatformGame {
+            release: Some(release),
+            ..wished(Platform::Steam, name, None)
+        };
+        let library = Library {
+            platform_games: vec![
+                coming(
+                    "january",
+                    Release::within(day("2027-01-01"), DatePrecision::Month),
+                ),
+                coming("february 2", Release::on(day("2027-02-02"))),
+                coming("january 28", Release::on(day("2027-01-28"))),
+            ],
+            ..Default::default()
+        };
+        let today = day("2027-01-25");
+        let wishes = wishes(&library);
+        let found = upcoming(wishes.iter(), today);
+        let groups: Vec<(&str, String)> = (found.iter())
+            .map(|(wish, release)| (wish.title(), calendar_group(*release, today)))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("january 28", "Nos próximos 7 dias".to_owned()),
+                ("february 2", "Em até duas semanas".to_owned()),
+                ("january", "Janeiro de 2027".to_owned()),
+            ]
         );
     }
 }
