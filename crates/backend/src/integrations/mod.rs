@@ -1,5 +1,6 @@
-//! Clients for third-party game services.
+//! Clients for third-party services: of games, and AniList for anime.
 
+mod anilist;
 mod deepl;
 mod gametdb;
 mod hltb;
@@ -20,10 +21,10 @@ use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect};
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 use uroboros_shared::{
-    AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
-    ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FoundOffer, FriendOwner, FriendsProblem,
-    IntegrationStatus, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, Provider,
-    SearchResult, Showcase, StorePrice, TimeToBeat,
+    AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, AnimeResult,
+    Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FoundOffer, FriendOwner,
+    FriendsProblem, IntegrationStatus, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer,
+    Provider, SearchResult, Showcase, StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -87,6 +88,7 @@ pub struct Endpoints {
     pub gametdb: String,
     pub gametdb_art: String,
     pub launchbox: String,
+    pub anilist: String,
     /// `None` lets the DeepL key pick between the free and the paid API.
     pub deepl: Option<String>,
 }
@@ -111,6 +113,7 @@ impl Default for Endpoints {
             gametdb: "https://www.gametdb.com".into(),
             gametdb_art: "https://art.gametdb.com".into(),
             launchbox: "https://gamesdb.launchbox-app.com".into(),
+            anilist: "https://graphql.anilist.co".into(),
             deepl: None,
         }
     }
@@ -137,6 +140,7 @@ impl Endpoints {
             gametdb: format!("{base}/gametdb"),
             gametdb_art: format!("{base}/gametdb-art"),
             launchbox: format!("{base}/launchbox"),
+            anilist: format!("{base}/anilist"),
             deepl: Some(format!("{base}/deepl")),
         }
     }
@@ -189,6 +193,7 @@ pub struct Integrations {
     hltb: hltb::Hltb,
     gametdb: gametdb::GameTdb,
     launchbox: launchbox::LaunchBox,
+    anilist: anilist::AniList,
     deepl: deepl::DeepL,
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
     profiles: Mutex<Option<(Instant, Vec<AccountProfile>)>>,
@@ -242,6 +247,7 @@ impl Integrations {
             hltb: hltb::Hltb::new(http.clone(), endpoints.hltb),
             gametdb: gametdb::GameTdb::new(http.clone(), endpoints.gametdb, endpoints.gametdb_art),
             launchbox: launchbox::LaunchBox::new(http.clone(), endpoints.launchbox),
+            anilist: anilist::AniList::new(http.clone(), endpoints.anilist),
             deepl: deepl::DeepL::new(http, endpoints.deepl, credentials.deepl_key),
             profiles: Mutex::new(None),
             friends: Mutex::default(),
@@ -272,6 +278,16 @@ impl Integrations {
             Provider::Vndb => self.vndb.search(query).await,
             Provider::Steam => self.steam.search(query).await,
         }
+    }
+
+    /// The anime of AniList that may be the one searched for. AniList needs no key.
+    pub async fn search_anime(&self, query: &str) -> Result<Vec<AnimeResult>> {
+        self.anilist.search(query).await
+    }
+
+    /// What AniList says of one anime now, to bring one of the catalogue up to date.
+    pub async fn anime(&self, anilist_id: i64) -> Result<Option<AnimeResult>> {
+        self.anilist.anime(anilist_id).await
     }
 
     /// Everything the account reports, wishlist included.

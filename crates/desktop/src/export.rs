@@ -425,6 +425,8 @@ mod tests {
             collections: Vec::new(),
             up_next: Vec::new(),
             gallery: Vec::new(),
+            anime: Vec::new(),
+            watched: Vec::new(),
             desktop: None,
         }
     }

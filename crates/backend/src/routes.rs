@@ -15,13 +15,14 @@ use axum::{
 use chrono::{TimeDelta, Utc};
 use serde::Deserialize;
 use uroboros_shared::{
-    AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
-    ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, BoxArt, Collection,
-    CollectionInput, CollectionTier, FinishedEntry, FinishedInput, FoundOffer, FriendOwner,
-    GalleryImage, GalleryInput, GalleryNote, Game, GameInput, GameStatus, HidePlatformGame,
-    IntegrationStatus, Library, LinkPlatformGame, LogoPlace, MatchReport, MergeGames, NewsItem,
-    PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, RemovedGame,
-    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
+    AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime,
+    AnimeInput, AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION,
+    Backup, BoxArt, Collection, CollectionInput, CollectionTier, FinishedEntry, FinishedInput,
+    FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput, GameStatus,
+    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, LogoPlace, MatchReport,
+    MergeGames, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider,
+    RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
+    WatchEntry, WatchInput,
 };
 
 use crate::{
@@ -120,6 +121,12 @@ pub fn router(state: AppState) -> Router {
         .route("/finished/{id}", put(update_finished))
         .route("/finished/notes", delete(clear_reviews))
         .route("/finished/{id}", delete(delete_finished))
+        .route("/anime", post(create_anime))
+        .route("/anime/{id}", put(update_anime).delete(delete_anime))
+        .route("/anime/search", get(search_anime))
+        .route("/anime/anilist/{anilist_id}", get(anilist_anime))
+        .route("/watched", post(create_watch))
+        .route("/watched/{id}", put(update_watch).delete(delete_watch))
         .route("/integrations", get(integrations))
         .route("/search", get(search))
         .route("/artwork", get(artwork))
@@ -423,6 +430,76 @@ async fn update_finished(
 
 async fn delete_finished(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
     state.db.delete_finished(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn create_anime(
+    State(state): State<AppState>,
+    Json(input): Json<AnimeInput>,
+) -> Result<(StatusCode, Json<Anime>)> {
+    let anime = state.db.create_anime(&clean_anime(input)?).await?;
+    Ok((StatusCode::CREATED, Json(anime)))
+}
+
+async fn update_anime(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<AnimeInput>,
+) -> Result<Json<Anime>> {
+    Ok(Json(state.db.update_anime(id, &clean_anime(input)?).await?))
+}
+
+async fn delete_anime(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
+    state.db.delete_anime(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct AnimeSearchParams {
+    q: String,
+}
+
+async fn search_anime(
+    State(state): State<AppState>,
+    Query(params): Query<AnimeSearchParams>,
+) -> Result<Json<Vec<AnimeResult>>> {
+    let query = params.q.trim();
+    if query.is_empty() {
+        return Ok(Json(vec![]));
+    }
+    Ok(Json(state.integrations().search_anime(query).await?))
+}
+
+/// What AniList says of one anime now. Nothing is saved: bringing one of the catalogue up to date
+/// is an edit the user makes.
+async fn anilist_anime(
+    State(state): State<AppState>,
+    Path(anilist_id): Path<i64>,
+) -> Result<Json<AnimeResult>> {
+    match state.integrations().anime(anilist_id).await? {
+        Some(anime) => Ok(Json(anime)),
+        None => Err(Error::NotFound("AniList anime")),
+    }
+}
+
+async fn create_watch(
+    State(state): State<AppState>,
+    Json(input): Json<WatchInput>,
+) -> Result<(StatusCode, Json<WatchEntry>)> {
+    let entry = state.db.create_watch(&clean_watch(input)?).await?;
+    Ok((StatusCode::CREATED, Json(entry)))
+}
+
+async fn update_watch(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<WatchInput>,
+) -> Result<Json<WatchEntry>> {
+    Ok(Json(state.db.update_watch(id, &clean_watch(input)?).await?))
+}
+
+async fn delete_watch(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
+    state.db.delete_watch(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -983,6 +1060,47 @@ fn clean_finished(mut input: FinishedInput) -> Result<FinishedInput> {
     Ok(input)
 }
 
+fn clean_anime(mut input: AnimeInput) -> Result<AnimeInput> {
+    input.title = input.title.trim().to_owned();
+    if input.title.is_empty() {
+        return Err(Error::Invalid("title must not be empty".into()));
+    }
+    check_images([&input.cover_url, &input.banner_url].map(Option::as_ref))?;
+    if input.episodes == Some(0) {
+        return Err(Error::Invalid("an anime has at least one episode".into()));
+    }
+    if input
+        .episodes
+        .is_some_and(|episodes| input.progress > episodes)
+    {
+        return Err(Error::Invalid(
+            "the episodes watched are more than there are".into(),
+        ));
+    }
+    input.title_romaji = clean_text(input.title_romaji);
+    input.title_native = clean_text(input.title_native);
+    input.studio = clean_text(input.studio);
+    input.summary = clean_text(input.summary);
+    Ok(input)
+}
+
+fn clean_watch(input: WatchInput) -> Result<WatchInput> {
+    if let (Some(start), Some(finish)) = (input.started_on, input.finished_on)
+        && finish < start
+    {
+        return Err(Error::Invalid(
+            "the finish date is before the start date".into(),
+        ));
+    }
+    if input
+        .rating
+        .is_some_and(|rating| !(1..=10).contains(&rating))
+    {
+        return Err(Error::Invalid("rating must be between 1 and 10".into()));
+    }
+    Ok(input)
+}
+
 fn clean_text(value: Option<String>) -> Option<String> {
     value
         .map(|text| text.trim().to_owned())
@@ -1121,6 +1239,33 @@ fn check_backup(backup: &Backup) -> Result<()> {
         };
         if !named.is_valid() {
             return invalid(format!("gallery image {} names no file", image.id));
+        }
+    }
+    let (mut anime, mut on_anilist) = (HashSet::new(), HashSet::new());
+    for one in &backup.anime {
+        if !anime.insert(one.id) {
+            return invalid(format!("anime {} appears twice", one.id));
+        }
+        if one.data.title.trim().is_empty() {
+            return invalid(format!("anime {} has no title", one.id));
+        }
+        if one.data.anilist_id.is_some_and(|id| !on_anilist.insert(id)) {
+            return invalid(format!("anime {} is in the catalogue twice", one.id));
+        }
+        if one.data.episodes == Some(0) {
+            return invalid(format!("anime {} has no episodes", one.id));
+        }
+    }
+    let mut watches = HashSet::new();
+    for watch in &backup.watched {
+        if !watches.insert(watch.id) {
+            return invalid(format!("watch {} appears twice", watch.id));
+        }
+        if !anime.contains(&watch.data.anime_id) {
+            return invalid(format!("watch {} has no anime", watch.id));
+        }
+        if !valid_rating(watch.data.rating) {
+            return invalid(format!("watch {} has an invalid rating", watch.id));
         }
     }
     Ok(())

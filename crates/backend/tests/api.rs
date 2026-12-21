@@ -23,12 +23,13 @@ use uroboros_backend::{
     sync::{self, BoxPhase},
 };
 use uroboros_shared::{
-    AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
-    BoxArt, Collection, DatePrecision, FinishedEntry, FoundOffer, FriendOwner, FriendsProblem,
-    GalleryImage, Game, GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition,
-    MatchReport, NewsItem, NewsKind, PageArt, Platform, PlatformGame, PlayStationOffer, PlusTier,
-    Presence, PricePoint, RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, TimeSource,
-    TimeToBeat, Translation, TrophyGrade,
+    AccountFriends, AccountList, AccountProfile, AchievementReport, Anime, AnimeFormat,
+    AnimeResult, AnimeSeason, AnimeStatus, Artwork, ArtworkGame, Backup, BoxArt, Collection,
+    DatePrecision, FinishedEntry, FoundOffer, FriendOwner, FriendsProblem, GalleryImage, Game,
+    GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport,
+    NewsItem, NewsKind, PageArt, Platform, PlatformGame, PlayStationOffer, PlusTier, Presence,
+    PricePoint, RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, TimeSource,
+    TimeToBeat, Translation, TrophyGrade, WatchEntry,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -3991,4 +3992,256 @@ async fn gametdb_uses_the_right_platform_and_only_after_opt_in() {
     assert_eq!(app.providers.received_requests().await.unwrap().len(), 3);
     app.backend.enable_boxes(false);
     assert!(app.backend.additional_boxes(game.id).await.is_empty());
+}
+
+/// An anime as AniList's GraphQL API describes it.
+fn anilist_media(id: i64, english: Option<&str>, romaji: &str) -> Value {
+    json!({
+        "id": id, "idMal": id + 1000, "format": "TV", "episodes": 28, "season": "FALL",
+        "seasonYear": 2023, "genres": ["Adventure", "Drama"], "isAdult": false,
+        "bannerImage": "https://s4.anilist.co/banner.jpg", "synonyms": ["Frieren"],
+        "title": { "romaji": romaji, "english": english, "native": "葬送のフリーレン" },
+        "startDate": { "year": 2023, "month": 9, "day": 29 },
+        "studios": { "nodes": [{ "name": "Madhouse" }] },
+        "description": "After the party <i>defeated</i> the Demon King...<br>\n<br>\n(Source: Crunchyroll)",
+        "coverImage": { "extraLarge": "https://s4.anilist.co/xl.jpg", "large": "https://s4.anilist.co/l.jpg" },
+        "nextAiringEpisode": { "episode": 5, "airingAt": 1798761600 }
+    })
+}
+
+#[tokio::test]
+async fn anime_are_looked_up_on_anilist_without_a_key() {
+    let app = TestApp::with_credentials(Credentials::default()).await;
+    let frieren = anilist_media(
+        154587,
+        Some("Frieren: Beyond Journey's End"),
+        "Sousou no Frieren",
+    );
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_string_contains("Page"))
+        .and(body_partial_json(json!({ "variables": { "search": "frieren" } })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "Page": { "media": [frieren.clone(), anilist_media(1, None, "Only Romaji")] } }
+        })))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_partial_json(json!({ "variables": { "id": 154587 } })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "data": { "Media": frieren } })),
+        )
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_partial_json(json!({ "variables": { "id": 9 } })))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "data": { "Media": null }, "errors": [{ "message": "Not Found.", "status": 404 }]
+        })))
+        .mount(&app.providers)
+        .await;
+
+    let found: Vec<AnimeResult> = app
+        .ok(
+            Method::GET,
+            "/api/anime/search?q=%20frieren%20",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(found.len(), 2);
+    let first = &found[0];
+    assert_eq!(first.title, "Frieren: Beyond Journey's End");
+    assert_eq!(first.title_romaji.as_deref(), Some("Sousou no Frieren"));
+    assert_eq!((first.anilist_id, first.mal_id), (154587, Some(155587)));
+    assert_eq!(first.format, Some(AnimeFormat::Tv));
+    assert_eq!(
+        (first.season, first.season_year),
+        (Some(AnimeSeason::Fall), Some(2023))
+    );
+    assert_eq!(first.aired_on, "2023-09-29".parse().ok());
+    assert_eq!(first.studio.as_deref(), Some("Madhouse"));
+    assert_eq!(
+        first.cover_url.as_deref(),
+        Some("https://s4.anilist.co/xl.jpg")
+    );
+    assert_eq!(
+        first.summary.as_deref(),
+        Some("After the party defeated the Demon King...\n\n(Source: Crunchyroll)")
+    );
+    assert_eq!(first.next_episode.map(|next| next.episode), Some(5));
+    // Without an English title, the romaji is the title and is not repeated.
+    assert_eq!(found[1].title, "Only Romaji");
+    assert_eq!(found[1].title_romaji, None);
+
+    let one: AnimeResult = app
+        .ok(Method::GET, "/api/anime/anilist/154587", Value::Null)
+        .await;
+    assert_eq!(&one, first);
+    let (status, _) = app
+        .send(Method::GET, "/api/anime/anilist/9", Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let empty: Vec<AnimeResult> = app
+        .ok(Method::GET, "/api/anime/search?q=%20", Value::Null)
+        .await;
+    assert!(empty.is_empty());
+}
+
+/// As domain rule 1 for games: watching an anime to its end is recorded only by the user.
+#[tokio::test]
+async fn anime_are_added_by_hand_and_watched_ones_are_recorded_explicitly() {
+    let app = TestApp::new().await;
+    let result: AnimeResult = serde_json::from_value(json!({
+        "anilist_id": 154587, "mal_id": 52991, "title": "Frieren", "title_romaji": "Sousou no Frieren",
+        "title_native": null, "format": "tv", "episodes": 28, "season": "fall", "season_year": 2023,
+        "aired_on": "2023-09-29", "studio": "Madhouse", "genres": ["Drama"], "summary": null,
+        "cover_url": "https://s4.anilist.co/xl.jpg", "banner_url": null, "next_episode": null
+    }))
+    .unwrap();
+    let mut input = result.input();
+    input.status = Some(AnimeStatus::Watching);
+    input.started_on = "2026-11-01".parse().ok();
+    let frieren: Anime = app.ok(Method::POST, "/api/anime", json!(input)).await;
+    assert_eq!(frieren.data.anilist_id, Some(154587));
+    assert_eq!(frieren.data.progress, 0);
+
+    // Counting episodes is an edit of the whole anime, as for a game.
+    input.progress = 12;
+    let uri = format!("/api/anime/{}", frieren.id);
+    let counted: Anime = app.ok(Method::PUT, &uri, json!(input)).await;
+    assert_eq!(counted.data.progress, 12);
+
+    let mut too_far = input.clone();
+    too_far.progress = 29;
+    let mut no_episodes = input.clone();
+    no_episodes.episodes = Some(0);
+    let mut bare = input.clone();
+    bare.anilist_id = None;
+    bare.cover_url = Some("http://insecure/cover.jpg".into());
+    for (verb, uri, body) in [
+        (Method::PUT, uri.as_str(), json!(too_far)),
+        (Method::PUT, uri.as_str(), json!(no_episodes)),
+        (Method::POST, "/api/anime", json!(bare)),
+        (Method::POST, "/api/anime", json!({ "title": " " })),
+        // Already in the catalogue.
+        (Method::POST, "/api/anime", json!(input)),
+        (
+            Method::POST,
+            "/api/watched",
+            json!({ "anime_id": frieren.id, "rating": 0 }),
+        ),
+        (
+            Method::POST,
+            "/api/watched",
+            json!({ "anime_id": frieren.id, "started_on": "2026-02-01", "finished_on": "2026-01-01" }),
+        ),
+    ] {
+        let (status, _) = app.send(verb, uri, Body::from(body.to_string())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    let (status, _) = app
+        .send(
+            Method::POST,
+            "/api/watched",
+            Body::from(json!({ "anime_id": 999 }).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let watched: WatchEntry = app
+        .ok(
+            Method::POST,
+            "/api/watched",
+            json!({ "anime_id": frieren.id, "started_on": "2026-11-01",
+                    "finished_on": "2026-12-10", "rating": 10, "notes": "Obra-prima" }),
+        )
+        .await;
+    let library = app.library().await;
+    assert_eq!(library.watched, std::slice::from_ref(&watched));
+    let after = &library.anime[0];
+    // Done with it: it stands nowhere and its count starts over.
+    assert_eq!(
+        (
+            after.data.status,
+            after.data.started_on,
+            after.data.progress
+        ),
+        (None, None, 0)
+    );
+    let rated: WatchEntry = app
+        .ok(
+            Method::PUT,
+            &format!("/api/watched/{}", watched.id),
+            json!({ "anime_id": frieren.id, "rating": 9 }),
+        )
+        .await;
+    assert_eq!(rated.data.rating, Some(9));
+    // Its game rows are untouched by the anime.
+    assert!(library.games.is_empty() && library.finished.is_empty());
+
+    let (status, _) = app.send(Method::DELETE, &uri, Body::empty()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let library = app.library().await;
+    assert!(library.anime.is_empty() && library.watched.is_empty());
+}
+
+#[tokio::test]
+async fn anime_round_trip_through_a_backup() {
+    let app = TestApp::new().await;
+    app.seed().await;
+    let anime: Anime = app
+        .ok(
+            Method::POST,
+            "/api/anime",
+            json!({ "title": "Mushishi", "status": "planning", "episodes": 26, "anilist_id": 457,
+                    "genres": ["Mystery"], "notes": "Calmo" }),
+        )
+        .await;
+    let _: Anime = app
+        .ok(
+            Method::POST,
+            "/api/anime",
+            json!({ "title": "Sem AniList" }),
+        )
+        .await;
+    let _: WatchEntry = app
+        .ok(
+            Method::POST,
+            "/api/watched",
+            json!({ "anime_id": anime.id, "finished_on": "2025-08-01", "rating": 8 }),
+        )
+        .await;
+    let backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    assert_eq!(backup.version, 6);
+    assert_eq!((backup.anime.len(), backup.watched.len()), (2, 1));
+
+    let other = TestApp::new().await;
+    let body = serde_json::to_string(&backup).unwrap();
+    let (status, _) = other.send(Method::POST, "/api/restore", body.into()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let mut restored: Backup = other.ok(Method::GET, "/api/backup", Value::Null).await;
+    restored.created_at = backup.created_at;
+    assert_eq!(restored, backup);
+
+    // A backup from before the anime still restores, with none.
+    let mut old = serde_json::to_value(&backup).unwrap();
+    let fields = old.as_object_mut().unwrap();
+    fields.remove("anime");
+    fields.remove("watched");
+    fields.insert("version".into(), json!(5));
+    let (status, _) = other
+        .send(Method::POST, "/api/restore", old.to_string().into())
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(other.library().await.anime.is_empty());
+
+    // A watch of an anime the backup does not have is refused, and nothing changes.
+    let mut broken = backup.clone();
+    broken.watched[0].data.anime_id = 999;
+    let body = serde_json::to_string(&broken).unwrap();
+    let (status, _) = other.send(Method::POST, "/api/restore", body.into()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(other.library().await.anime.is_empty());
 }

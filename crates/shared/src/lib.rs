@@ -632,6 +632,248 @@ pub struct LinkPlatformGame {
     pub finished_id: Option<i64>,
 }
 
+/// Where an anime stands.
+///
+/// As with [`GameStatus`], there is no `Watched` variant: watching one to its end is recorded by hand
+/// as a [`WatchEntry`], never derived from a status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimeStatus {
+    Watching,
+    /// Meant to be watched one day: the wishes of the anime, which cost nothing.
+    Planning,
+    Paused,
+    Dropped,
+}
+
+impl AnimeStatus {
+    pub const ALL: [Self; 4] = [Self::Watching, Self::Planning, Self::Paused, Self::Dropped];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Watching => "watching",
+            Self::Planning => "planning",
+            Self::Paused => "paused",
+            Self::Dropped => "dropped",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == value)
+    }
+}
+
+/// What an anime is, as AniList tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimeFormat {
+    Tv,
+    /// Episodes of a few minutes.
+    TvShort,
+    Movie,
+    Special,
+    Ova,
+    Ona,
+    /// A music video.
+    Music,
+}
+
+impl AnimeFormat {
+    pub const ALL: [Self; 7] = [
+        Self::Tv,
+        Self::TvShort,
+        Self::Movie,
+        Self::Special,
+        Self::Ova,
+        Self::Ona,
+        Self::Music,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tv => "tv",
+            Self::TvShort => "tv_short",
+            Self::Movie => "movie",
+            Self::Special => "special",
+            Self::Ova => "ova",
+            Self::Ona => "ona",
+            Self::Music => "music",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.as_str() == value)
+    }
+}
+
+/// The season of the year an anime started airing in, as the Japanese schedule names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimeSeason {
+    Winter,
+    Spring,
+    Summer,
+    Fall,
+}
+
+impl AnimeSeason {
+    pub const ALL: [Self; 4] = [Self::Winter, Self::Spring, Self::Summer, Self::Fall];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Winter => "winter",
+            Self::Spring => "spring",
+            Self::Summer => "summer",
+            Self::Fall => "fall",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == value)
+    }
+}
+
+/// The editable part of an anime: one season or film, as AniList counts them. Updates replace every
+/// field.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AnimeInput {
+    pub title: String,
+    #[serde(default)]
+    pub title_romaji: Option<String>,
+    #[serde(default)]
+    pub title_native: Option<String>,
+    #[serde(default)]
+    pub status: Option<AnimeStatus>,
+    #[serde(default)]
+    pub format: Option<AnimeFormat>,
+    /// How many there are. `None` while nobody knows, as for one still airing.
+    #[serde(default)]
+    pub episodes: Option<u32>,
+    /// How many the user watched this time, counted by hand.
+    #[serde(default)]
+    pub progress: u32,
+    #[serde(default)]
+    pub started_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub cover_explicit: bool,
+    #[serde(default)]
+    pub banner_url: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub season: Option<AnimeSeason>,
+    #[serde(default)]
+    pub season_year: Option<i32>,
+    /// When its first episode aired.
+    #[serde(default)]
+    pub aired_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub studio: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub anilist_id: Option<i64>,
+    #[serde(default)]
+    pub mal_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Anime {
+    pub id: i64,
+    #[serde(flatten)]
+    pub data: AnimeInput,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// One time an anime was watched to its end. Recorded only by the user.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WatchInput {
+    pub anime_id: i64,
+    #[serde(default)]
+    pub started_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub finished_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub notes: String,
+    /// 1 to 10, half stars.
+    #[serde(default)]
+    pub rating: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WatchEntry {
+    pub id: i64,
+    #[serde(flatten)]
+    pub data: WatchInput,
+}
+
+/// The next episode of one still airing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextEpisode {
+    pub episode: u32,
+    pub airs_at: DateTime<Utc>,
+}
+
+/// An anime as AniList describes it, to add or to bring up to date. Nothing of it is saved until the
+/// user adds it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AnimeResult {
+    pub anilist_id: i64,
+    pub mal_id: Option<i64>,
+    /// The English title when there is one, else the romaji.
+    pub title: String,
+    pub title_romaji: Option<String>,
+    pub title_native: Option<String>,
+    /// Every other name it goes by, to search by.
+    #[serde(default)]
+    pub synonyms: Vec<String>,
+    pub format: Option<AnimeFormat>,
+    pub episodes: Option<u32>,
+    pub season: Option<AnimeSeason>,
+    pub season_year: Option<i32>,
+    pub aired_on: Option<NaiveDate>,
+    pub studio: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    pub summary: Option<String>,
+    pub cover_url: Option<String>,
+    /// AniList marks it as for adults.
+    #[serde(default)]
+    pub cover_explicit: bool,
+    pub banner_url: Option<String>,
+    pub next_episode: Option<NextEpisode>,
+}
+
+impl AnimeResult {
+    /// What adding it saves, before the user says where it stands.
+    pub fn input(&self) -> AnimeInput {
+        AnimeInput {
+            title: self.title.clone(),
+            title_romaji: self.title_romaji.clone(),
+            title_native: self.title_native.clone(),
+            format: self.format,
+            episodes: self.episodes,
+            cover_url: self.cover_url.clone(),
+            cover_explicit: self.cover_explicit,
+            banner_url: self.banner_url.clone(),
+            summary: self.summary.clone(),
+            season: self.season,
+            season_year: self.season_year,
+            aired_on: self.aired_on,
+            studio: self.studio.clone(),
+            genres: self.genres.clone(),
+            anilist_id: Some(self.anilist_id),
+            mal_id: self.mal_id,
+            ..AnimeInput::default()
+        }
+    }
+}
+
 /// Everything the desktop app needs, fetched in one request.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Library {
@@ -646,6 +888,11 @@ pub struct Library {
     /// The user's own images, each game's in the order they were added.
     #[serde(default)]
     pub gallery: Vec<GalleryImage>,
+    #[serde(default)]
+    pub anime: Vec<Anime>,
+    /// Each time an anime was watched to its end, the latest first.
+    #[serde(default)]
+    pub watched: Vec<WatchEntry>,
 }
 
 /// The kinds of file a gallery takes, by the extension its files are saved with.
@@ -1214,8 +1461,9 @@ pub struct MatchReport {
 }
 
 /// Version of [`Backup`] this build writes. Raise it when a change would make an older
-/// server read a backup wrongly; a server refuses backups newer than it knows.
-pub const BACKUP_VERSION: u32 = 5;
+/// server read a backup wrongly; a server refuses backups newer than it knows. 6 brought the anime,
+/// which an older one would leave out without a word.
+pub const BACKUP_VERSION: u32 = 6;
 
 /// Everything the database holds, as `GET /api/backup` returns it and `POST /api/restore`
 /// takes it back. Ids are kept, so the links between games, playthroughs and account games
@@ -1244,6 +1492,11 @@ pub struct Backup {
     /// What the gallery names, without the files: a zip carries those beside the JSON.
     #[serde(default)]
     pub gallery: Vec<GalleryImage>,
+    /// Missing from backups older than version 6.
+    #[serde(default)]
+    pub anime: Vec<Anime>,
+    #[serde(default)]
+    pub watched: Vec<WatchEntry>,
     /// What the desktop keeps beside the catalogue: the profile and the settings, never a key. The
     /// backend neither writes nor reads it, so it is missing from what `GET /api/backup` returns
     /// and from backups older than it, which restore the catalogue alone.

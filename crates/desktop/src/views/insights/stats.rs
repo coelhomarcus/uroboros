@@ -269,9 +269,7 @@ mod tests {
             games: vec![],
             platform_games: vec![],
             finished,
-            collections: Vec::new(),
-            up_next: Vec::new(),
-            gallery: Vec::new(),
+            ..Library::default()
         };
         let stats = Stats::new(&library, 2024);
         assert_eq!(stats.titles, 1);

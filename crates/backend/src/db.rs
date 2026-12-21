@@ -16,11 +16,12 @@ use sqlx::{
     types::Json,
 };
 use uroboros_shared::{
-    AccountArtwork, AccountList, ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork,
-    Collection, Completion, FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game,
-    GameInput, GameStatus, HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame,
-    LogoPlace, Medium, OfferPrice, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint,
-    Release, RemovedGame, StorePrice, Tier, TimeToBeat,
+    AccountArtwork, AccountList, Anime, AnimeFormat, AnimeInput, AnimeSeason, AnimeStatus,
+    ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork, Collection, Completion,
+    FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game, GameInput, GameStatus,
+    HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace, Medium, OfferPrice,
+    PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Release, RemovedGame,
+    StorePrice, Tier, TimeToBeat, WatchEntry, WatchInput,
 };
 
 use crate::{
@@ -166,6 +167,90 @@ impl From<FinishedRow> for FinishedEntry {
                 notes: row.notes,
                 rating: row.rating.and_then(|rating| rating.try_into().ok()),
                 completion: row.completion.as_deref().and_then(Completion::parse),
+            },
+        }
+    }
+}
+
+#[derive(FromRow)]
+struct AnimeRow {
+    id: i64,
+    title: String,
+    title_romaji: Option<String>,
+    title_native: Option<String>,
+    status: Option<String>,
+    format: Option<String>,
+    episodes: Option<i64>,
+    progress: i64,
+    started_on: Option<NaiveDate>,
+    notes: String,
+    cover_url: Option<String>,
+    cover_explicit: bool,
+    banner_url: Option<String>,
+    summary: Option<String>,
+    season: Option<String>,
+    season_year: Option<i32>,
+    aired_on: Option<NaiveDate>,
+    studio: Option<String>,
+    genres: Json<Vec<String>>,
+    anilist_id: Option<i64>,
+    mal_id: Option<i64>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl From<AnimeRow> for Anime {
+    fn from(row: AnimeRow) -> Self {
+        Self {
+            id: row.id,
+            data: AnimeInput {
+                title: row.title,
+                title_romaji: row.title_romaji,
+                title_native: row.title_native,
+                status: row.status.as_deref().and_then(AnimeStatus::parse),
+                format: row.format.as_deref().and_then(AnimeFormat::parse),
+                episodes: row.episodes.and_then(|count| count.try_into().ok()),
+                progress: row.progress.try_into().unwrap_or(0),
+                started_on: row.started_on,
+                notes: row.notes,
+                cover_url: row.cover_url,
+                cover_explicit: row.cover_explicit,
+                banner_url: row.banner_url,
+                summary: row.summary,
+                season: row.season.as_deref().and_then(AnimeSeason::parse),
+                season_year: row.season_year,
+                aired_on: row.aired_on,
+                studio: row.studio,
+                genres: row.genres.0,
+                anilist_id: row.anilist_id,
+                mal_id: row.mal_id,
+            },
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+struct WatchRow {
+    id: i64,
+    anime_id: i64,
+    started_on: Option<NaiveDate>,
+    finished_on: Option<NaiveDate>,
+    notes: String,
+    rating: Option<i16>,
+}
+
+impl From<WatchRow> for WatchEntry {
+    fn from(row: WatchRow) -> Self {
+        Self {
+            id: row.id,
+            data: WatchInput {
+                anime_id: row.anime_id,
+                started_on: row.started_on,
+                finished_on: row.finished_on,
+                notes: row.notes,
+                rating: row.rating.and_then(|rating| rating.try_into().ok()),
             },
         }
     }
@@ -334,6 +419,16 @@ impl Db {
         let collections = fetch_collections(&mut connection).await?;
         let up_next = fetch_up_next(&mut connection).await?;
         let gallery = fetch_gallery(&mut connection).await?;
+        let anime: Vec<AnimeRow> = sqlx::query_as("SELECT * FROM anime ORDER BY lower(title), id")
+            .fetch_all(&mut *connection)
+            .await?;
+        // The latest first, as the playthroughs.
+        let watched: Vec<WatchRow> = sqlx::query_as(
+            "SELECT * FROM anime_watches
+             ORDER BY finished_on DESC NULLS LAST, started_on DESC NULLS LAST, id DESC",
+        )
+        .fetch_all(&mut *connection)
+        .await?;
         Ok(Library {
             games: games.into_iter().map(Game::from).collect(),
             finished: finished.into_iter().map(FinishedEntry::from).collect(),
@@ -344,7 +439,114 @@ impl Db {
             collections,
             up_next,
             gallery,
+            anime: anime.into_iter().map(Anime::from).collect(),
+            watched: watched.into_iter().map(WatchEntry::from).collect(),
         })
+    }
+
+    pub async fn anime(&self, id: i64) -> Result<Anime> {
+        let mut connection = self.pool.acquire().await?;
+        fetch_anime(&mut connection, id).await
+    }
+
+    pub async fn create_anime(&self, input: &AnimeInput) -> Result<Anime> {
+        let mut transaction = self.write().await?;
+        refuse_added_anime(&mut transaction, input.anilist_id, None).await?;
+        let insert = sqlx::query(
+            "INSERT INTO anime (title, title_romaji, title_native, status, format, episodes,
+                 progress, started_on, notes, cover_url, cover_explicit, banner_url, summary, season,
+                 season_year, aired_on, studio, genres, anilist_id, mal_id, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                 $18, $19, $20, $21, $21)",
+        );
+        let id = bind_anime(insert, input)
+            .bind(Utc::now())
+            .execute(&mut *transaction)
+            .await?
+            .last_insert_rowid();
+        let anime = fetch_anime(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(anime)
+    }
+
+    pub async fn update_anime(&self, id: i64, input: &AnimeInput) -> Result<Anime> {
+        let mut transaction = self.write().await?;
+        refuse_added_anime(&mut transaction, input.anilist_id, Some(id)).await?;
+        let update = sqlx::query(
+            "UPDATE anime SET title = $1, title_romaji = $2, title_native = $3, status = $4,
+                 format = $5, episodes = $6, progress = $7, started_on = $8, notes = $9,
+                 cover_url = $10, cover_explicit = $11, banner_url = $12, summary = $13,
+                 season = $14, season_year = $15, aired_on = $16, studio = $17, genres = $18,
+                 anilist_id = $19, mal_id = $20, updated_at = $21
+             WHERE id = $22",
+        );
+        let result = bind_anime(update, input)
+            .bind(Utc::now())
+            .bind(id)
+            .execute(&mut *transaction)
+            .await?;
+        found(result.rows_affected(), "anime")?;
+        let anime = fetch_anime(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(anime)
+    }
+
+    /// Its watches go with it.
+    pub async fn delete_anime(&self, id: i64) -> Result<()> {
+        let result = sqlx::query("DELETE FROM anime WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        found(result.rows_affected(), "anime")
+    }
+
+    /// Records that the user watched an anime to its end. It leaves where it stood and its count
+    /// starts over, because the user has just said they are done with it.
+    pub async fn create_watch(&self, input: &WatchInput) -> Result<WatchEntry> {
+        let mut transaction = self.write().await?;
+        let cleared = sqlx::query(
+            "UPDATE anime SET status = NULL, started_on = NULL, progress = 0 WHERE id = $1",
+        )
+        .bind(input.anime_id)
+        .execute(&mut *transaction)
+        .await?;
+        found(cleared.rows_affected(), "anime")?;
+        let id = insert_watch(&mut transaction, input).await?;
+        transaction.commit().await?;
+        Ok(WatchEntry {
+            id,
+            data: input.clone(),
+        })
+    }
+
+    pub async fn update_watch(&self, id: i64, input: &WatchInput) -> Result<WatchEntry> {
+        self.anime(input.anime_id).await?;
+        let result = sqlx::query(
+            "UPDATE anime_watches
+             SET anime_id = $1, started_on = $2, finished_on = $3, notes = $4, rating = $5
+             WHERE id = $6",
+        )
+        .bind(input.anime_id)
+        .bind(input.started_on)
+        .bind(input.finished_on)
+        .bind(&input.notes)
+        .bind(input.rating.map(i16::from))
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        found(result.rows_affected(), "watch")?;
+        Ok(WatchEntry {
+            id,
+            data: input.clone(),
+        })
+    }
+
+    pub async fn delete_watch(&self, id: i64) -> Result<()> {
+        let result = sqlx::query("DELETE FROM anime_watches WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        found(result.rows_affected(), "watch")
     }
 
     /// Puts an image at the end of the gallery of `game_id`.
@@ -1338,6 +1540,12 @@ impl Db {
         let collections = fetch_collections(&mut transaction).await?;
         let up_next = fetch_up_next(&mut transaction).await?;
         let gallery = fetch_gallery(&mut transaction).await?;
+        let anime: Vec<AnimeRow> = sqlx::query_as("SELECT * FROM anime ORDER BY id")
+            .fetch_all(&mut *transaction)
+            .await?;
+        let watched: Vec<WatchRow> = sqlx::query_as("SELECT * FROM anime_watches ORDER BY id")
+            .fetch_all(&mut *transaction)
+            .await?;
         transaction.commit().await?;
         Ok(Backup {
             desktop: None,
@@ -1366,6 +1574,8 @@ impl Db {
             collections,
             up_next,
             gallery,
+            anime: anime.into_iter().map(Anime::from).collect(),
+            watched: watched.into_iter().map(WatchEntry::from).collect(),
         })
     }
 
@@ -1488,6 +1698,8 @@ impl Db {
     pub async fn restore(&self, backup: &Backup) -> Result<()> {
         let mut transaction = self.write().await?;
         for delete in [
+            "DELETE FROM anime_watches",
+            "DELETE FROM anime",
             "DELETE FROM gallery_images",
             "DELETE FROM up_next",
             "DELETE FROM collection_games",
@@ -1594,6 +1806,9 @@ impl Db {
 
         // In the order of the backup, which is that of each gallery.
         insert_gallery(&mut transaction, &backup.gallery).await?;
+
+        insert_anime(&mut transaction, &backup.anime).await?;
+        insert_watches(&mut transaction, &backup.watched).await?;
 
         transaction.commit().await?;
         Ok(())
@@ -1949,6 +2164,141 @@ async fn insert_finished(connection: &mut SqliteConnection, input: &FinishedInpu
     .fetch_one(connection)
     .await?;
     Ok(id)
+}
+
+async fn fetch_anime(connection: &mut SqliteConnection, id: i64) -> Result<Anime> {
+    let row: Option<AnimeRow> = sqlx::query_as("SELECT * FROM anime WHERE id = $1")
+        .bind(id)
+        .fetch_optional(connection)
+        .await?;
+    row.map(Anime::from).ok_or(Error::NotFound("anime"))
+}
+
+/// An AniList anime is in the catalogue once: adding it again would split its watches in two.
+async fn refuse_added_anime(
+    connection: &mut SqliteConnection,
+    anilist_id: Option<i64>,
+    except: Option<i64>,
+) -> Result<()> {
+    let Some(anilist_id) = anilist_id else {
+        return Ok(());
+    };
+    let added: Option<String> =
+        sqlx::query_scalar("SELECT title FROM anime WHERE anilist_id = $1 AND id IS NOT $2")
+            .bind(anilist_id)
+            .bind(except)
+            .fetch_optional(connection)
+            .await?;
+    match added {
+        Some(title) => Err(Error::Invalid(format!(
+            "{title} is already in the catalogue"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The fields of an anime, as `$1` to `$20` of an insert or an update.
+fn bind_anime<'q>(
+    query: sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments>,
+    input: &'q AnimeInput,
+) -> sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments> {
+    query
+        .bind(&input.title)
+        .bind(&input.title_romaji)
+        .bind(&input.title_native)
+        .bind(input.status.map(AnimeStatus::as_str))
+        .bind(input.format.map(AnimeFormat::as_str))
+        .bind(input.episodes.map(i64::from))
+        .bind(i64::from(input.progress))
+        .bind(input.started_on)
+        .bind(&input.notes)
+        .bind(&input.cover_url)
+        .bind(input.cover_explicit)
+        .bind(&input.banner_url)
+        .bind(&input.summary)
+        .bind(input.season.map(AnimeSeason::as_str))
+        .bind(input.season_year)
+        .bind(input.aired_on)
+        .bind(&input.studio)
+        .bind(Json(&input.genres))
+        .bind(input.anilist_id)
+        .bind(input.mal_id)
+}
+
+async fn insert_watch(connection: &mut SqliteConnection, input: &WatchInput) -> Result<i64> {
+    let id = sqlx::query_scalar(
+        "INSERT INTO anime_watches (anime_id, started_on, finished_on, notes, rating)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id",
+    )
+    .bind(input.anime_id)
+    .bind(input.started_on)
+    .bind(input.finished_on)
+    .bind(&input.notes)
+    .bind(input.rating.map(i16::from))
+    .fetch_one(connection)
+    .await?;
+    Ok(id)
+}
+
+/// Anime with the ids they had, as a restore puts them back.
+async fn insert_anime(connection: &mut SqliteConnection, anime: &[Anime]) -> Result<()> {
+    for chunk in anime.chunks(INSERT_CHUNK) {
+        let mut insert = QueryBuilder::new(
+            "INSERT INTO anime (id, title, title_romaji, title_native, status, format, episodes,
+                 progress, started_on, notes, cover_url, cover_explicit, banner_url, summary,
+                 season, season_year, aired_on, studio, genres, anilist_id, mal_id, created_at,
+                 updated_at) ",
+        );
+        insert.push_values(chunk, |mut row, anime| {
+            let data = &anime.data;
+            row.push_bind(anime.id)
+                .push_bind(&data.title)
+                .push_bind(&data.title_romaji)
+                .push_bind(&data.title_native)
+                .push_bind(data.status.map(AnimeStatus::as_str))
+                .push_bind(data.format.map(AnimeFormat::as_str))
+                .push_bind(data.episodes.map(i64::from))
+                .push_bind(i64::from(data.progress))
+                .push_bind(data.started_on)
+                .push_bind(&data.notes)
+                .push_bind(&data.cover_url)
+                .push_bind(data.cover_explicit)
+                .push_bind(&data.banner_url)
+                .push_bind(&data.summary)
+                .push_bind(data.season.map(AnimeSeason::as_str))
+                .push_bind(data.season_year)
+                .push_bind(data.aired_on)
+                .push_bind(&data.studio)
+                .push_bind(Json(&data.genres))
+                .push_bind(data.anilist_id)
+                .push_bind(data.mal_id)
+                .push_bind(anime.created_at)
+                .push_bind(anime.updated_at);
+        });
+        insert.build().execute(&mut *connection).await?;
+    }
+    Ok(())
+}
+
+/// Watches with the ids they had.
+async fn insert_watches(connection: &mut SqliteConnection, watches: &[WatchEntry]) -> Result<()> {
+    for chunk in watches.chunks(INSERT_CHUNK) {
+        let mut insert = QueryBuilder::new(
+            "INSERT INTO anime_watches (id, anime_id, started_on, finished_on, notes, rating) ",
+        );
+        insert.push_values(chunk, |mut row, entry| {
+            let data = &entry.data;
+            row.push_bind(entry.id)
+                .push_bind(data.anime_id)
+                .push_bind(data.started_on)
+                .push_bind(data.finished_on)
+                .push_bind(&data.notes)
+                .push_bind(data.rating.map(i16::from));
+        });
+        insert.build().execute(&mut *connection).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
