@@ -20,7 +20,7 @@ use uroboros_shared::{
     Collection, Completion, FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game,
     GameInput, GameStatus, HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame,
     LogoPlace, Medium, OfferPrice, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint,
-    Release, RemovedGame, StorePrice, TimeToBeat,
+    Release, RemovedGame, StorePrice, Tier, TimeToBeat,
 };
 
 use crate::{
@@ -464,6 +464,57 @@ impl Db {
         .bind(game_id)
         .execute(&mut *transaction)
         .await?;
+        let collection = fetch_collection(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(collection)
+    }
+
+    /// Puts the games of a collection in the order of `games`, which must be the games it has.
+    pub async fn order_collection(&self, id: i64, games: &[i64]) -> Result<Collection> {
+        let mut transaction = self.write().await?;
+        let current = fetch_collection(&mut transaction, id).await?;
+        let mut given = games.to_vec();
+        given.sort_unstable();
+        let mut held = current.game_ids.clone();
+        held.sort_unstable();
+        if given != held {
+            return Err(Error::Invalid(
+                "the order must have every game of the collection once".into(),
+            ));
+        }
+        for (position, game_id) in games.iter().enumerate() {
+            sqlx::query(
+                "UPDATE collection_games SET position = $1
+                 WHERE collection_id = $2 AND game_id = $3",
+            )
+            .bind(position as i64 + 1)
+            .bind(id)
+            .bind(game_id)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        let collection = fetch_collection(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(collection)
+    }
+
+    /// Gives a game of the collection a tier, or takes it away.
+    pub async fn set_collection_tier(
+        &self,
+        id: i64,
+        game_id: i64,
+        tier: Option<Tier>,
+    ) -> Result<Collection> {
+        let mut transaction = self.write().await?;
+        let result = sqlx::query(
+            "UPDATE collection_games SET tier = $1 WHERE collection_id = $2 AND game_id = $3",
+        )
+        .bind(tier.map(Tier::as_str))
+        .bind(id)
+        .bind(game_id)
+        .execute(&mut *transaction)
+        .await?;
+        found(result.rows_affected(), "game in the collection")?;
         let collection = fetch_collection(&mut transaction, id).await?;
         transaction.commit().await?;
         Ok(collection)
@@ -1337,8 +1388,8 @@ impl Db {
             for query in [
                 "UPDATE finished_entries SET game_id = $1 WHERE game_id = $2",
                 "UPDATE platform_games SET game_id = $1 WHERE game_id = $2",
-                "INSERT OR IGNORE INTO collection_games (collection_id, game_id, position)
-                 SELECT collection_id, $1, position FROM collection_games WHERE game_id = $2",
+                "INSERT OR IGNORE INTO collection_games (collection_id, game_id, position, tier)
+                 SELECT collection_id, $1, position, tier FROM collection_games WHERE game_id = $2",
                 // The queue keeps the first place either of them had.
                 "UPDATE up_next SET position = MIN(position,
                      (SELECT position FROM up_next WHERE game_id = $2))
@@ -1402,12 +1453,13 @@ impl Db {
                 .await?;
             for (position, game_id) in collection.game_ids.iter().enumerate() {
                 sqlx::query(
-                    "INSERT INTO collection_games (collection_id, game_id, position)
-                     SELECT $1, id, $3 FROM games WHERE id = $2",
+                    "INSERT INTO collection_games (collection_id, game_id, position, tier)
+                     SELECT $1, id, $3, $4 FROM games WHERE id = $2",
                 )
                 .bind(collection.id)
                 .bind(game_id)
                 .bind(position as i64 + 1)
+                .bind(collection.tiers.get(game_id).map(|tier| tier.as_str()))
                 .execute(&mut *transaction)
                 .await?;
             }
@@ -1526,12 +1578,13 @@ impl Db {
             let members: Vec<(usize, &i64)> = collection.game_ids.iter().enumerate().collect();
             for chunk in members.chunks(INSERT_CHUNK) {
                 let mut insert = QueryBuilder::new(
-                    "INSERT INTO collection_games (collection_id, game_id, position) ",
+                    "INSERT INTO collection_games (collection_id, game_id, position, tier) ",
                 );
                 insert.push_values(chunk, |mut row, (position, game_id)| {
                     row.push_bind(collection.id)
                         .push_bind(**game_id)
-                        .push_bind(*position as i64 + 1);
+                        .push_bind(*position as i64 + 1)
+                        .push_bind(collection.tiers.get(game_id).map(|tier| tier.as_str()));
                 });
                 insert.build().execute(&mut *transaction).await?;
             }
@@ -1759,22 +1812,20 @@ async fn fetch_collections(connection: &mut SqliteConnection) -> Result<Vec<Coll
     )
     .fetch_all(&mut *connection)
     .await?;
-    let members: Vec<(i64, i64)> = sqlx::query_as(
-        "SELECT collection_id, game_id FROM collection_games ORDER BY collection_id, position",
+    let members: Vec<(i64, i64, Option<String>)> = sqlx::query_as(
+        "SELECT collection_id, game_id, tier FROM collection_games
+         ORDER BY collection_id, position",
     )
     .fetch_all(&mut *connection)
     .await?;
-    let mut games: HashMap<i64, Vec<i64>> = HashMap::new();
-    for (collection, game) in members {
-        games.entry(collection).or_default().push(game);
+    let mut games: HashMap<i64, Vec<(i64, Option<String>)>> = HashMap::new();
+    for (collection, game, tier) in members {
+        games.entry(collection).or_default().push((game, tier));
     }
     Ok(rows
         .into_iter()
-        .map(|(id, name, created_at)| Collection {
-            id,
-            name,
-            game_ids: games.remove(&id).unwrap_or_default(),
-            created_at,
+        .map(|(id, name, created_at)| {
+            collection(id, name, created_at, games.remove(&id).unwrap_or_default())
         })
         .collect())
 }
@@ -1786,18 +1837,32 @@ async fn fetch_collection(connection: &mut SqliteConnection, id: i64) -> Result<
             .fetch_optional(&mut *connection)
             .await?;
     let (name, created_at) = row.ok_or(Error::NotFound("collection"))?;
-    let game_ids = sqlx::query_scalar(
-        "SELECT game_id FROM collection_games WHERE collection_id = $1 ORDER BY position",
+    let members = sqlx::query_as(
+        "SELECT game_id, tier FROM collection_games WHERE collection_id = $1 ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *connection)
     .await?;
-    Ok(Collection {
+    Ok(collection(id, name, created_at, members))
+}
+
+/// A collection from its rows: its games in order, each with the tier it may have.
+fn collection(
+    id: i64,
+    name: String,
+    created_at: DateTime<Utc>,
+    members: Vec<(i64, Option<String>)>,
+) -> Collection {
+    let tiers = (members.iter())
+        .filter_map(|(game, tier)| Some((*game, Tier::parse(tier.as_deref()?)?)))
+        .collect();
+    Collection {
         id,
         name,
-        game_ids,
+        game_ids: members.into_iter().map(|(game, _)| game).collect(),
         created_at,
-    })
+        tiers,
+    }
 }
 
 /// A name another collection has would break its unique index: refused with a reason instead.

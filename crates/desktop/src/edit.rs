@@ -107,6 +107,7 @@ pub fn apply(library: &mut Library, edit: Edit) {
             library.games.retain(|game| game.id != id);
             for collection in &mut library.collections {
                 collection.game_ids.retain(|game| *game != id);
+                collection.tiers.remove(&id);
             }
             library.up_next.retain(|game| *game != id);
             library.gallery.retain(|image| image.game_id != id);
@@ -409,6 +410,7 @@ mod tests {
             name: name.into(),
             game_ids,
             created_at: DateTime::UNIX_EPOCH,
+            tiers: Default::default(),
         };
         let mut library = Library {
             games: vec![game(1, "Celeste"), game(2, "Hades")],

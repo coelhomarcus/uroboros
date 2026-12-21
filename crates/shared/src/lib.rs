@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Where a game stands in the backlog.
 ///
@@ -703,9 +704,59 @@ impl GalleryInput {
 pub struct Collection {
     pub id: i64,
     pub name: String,
-    /// In the order they were added.
+    /// In the order the user put them in, else the one they were added in.
     pub game_ids: Vec<i64>,
     pub created_at: DateTime<Utc>,
+    /// The tier of each game the user ranked, which makes the collection a tier list. Missing from
+    /// backups older than version 5.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tiers: BTreeMap<i64, Tier>,
+}
+
+/// A tier of a tier list, the best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    S,
+    A,
+    B,
+    C,
+    D,
+}
+
+impl Tier {
+    pub const ALL: [Self; 5] = [Self::S, Self::A, Self::B, Self::C, Self::D];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::S => "s",
+            Self::A => "a",
+            Self::B => "b",
+            Self::C => "c",
+            Self::D => "d",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tier| tier.as_str() == value)
+    }
+
+    /// As tier lists write it.
+    pub fn letter(self) -> &'static str {
+        match self {
+            Self::S => "S",
+            Self::A => "A",
+            Self::B => "B",
+            Self::C => "C",
+            Self::D => "D",
+        }
+    }
+}
+
+/// The tier a game gets in a collection, or none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectionTier {
+    pub tier: Option<Tier>,
 }
 
 /// What the user names a collection.

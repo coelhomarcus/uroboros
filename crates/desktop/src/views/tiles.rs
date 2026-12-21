@@ -385,6 +385,14 @@ impl Group {
     }
 }
 
+impl Tile {
+    /// The tile is shown among the games of a collection, so its menu changes their order and tiers.
+    pub fn in_collection(mut self, collection: i64) -> Self {
+        self.menu = self.menu.in_collection(collection);
+        self
+    }
+}
+
 /// What takes the width of a [`wall`], one under the other.
 #[derive(Debug, Clone, PartialEq)]
 enum Line {

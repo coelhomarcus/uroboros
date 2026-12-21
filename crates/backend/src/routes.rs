@@ -17,11 +17,11 @@ use serde::Deserialize;
 use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, BoxArt, Collection,
-    CollectionInput, FinishedEntry, FinishedInput, FoundOffer, FriendOwner, GalleryImage,
-    GalleryInput, GalleryNote, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus,
-    Library, LinkPlatformGame, LogoPlace, MatchReport, MergeGames, NewsItem, PageArt, Platform,
-    PlatformGame, PlayStationOffer, PricePoint, Provider, RemovedGame, SearchResult, Showcase,
-    StorePrice, SyncReport, Translation, TranslationRequest,
+    CollectionInput, CollectionTier, FinishedEntry, FinishedInput, FoundOffer, FriendOwner,
+    GalleryImage, GalleryInput, GalleryNote, Game, GameInput, GameStatus, HidePlatformGame,
+    IntegrationStatus, Library, LinkPlatformGame, LogoPlace, MatchReport, MergeGames, NewsItem,
+    PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, RemovedGame,
+    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
 };
 
 use crate::{
@@ -104,6 +104,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/collections/{id}/games/{game_id}",
             put(add_to_collection).delete(remove_from_collection),
+        )
+        .route("/collections/{id}/order", put(order_collection))
+        .route(
+            "/collections/{id}/games/{game_id}/tier",
+            put(set_collection_tier),
         )
         .route("/up-next", put(set_up_next))
         .route("/games/{id}/gallery", post(add_gallery_image))
@@ -255,6 +260,27 @@ async fn remove_from_collection(
     Path((id, game_id)): Path<(i64, i64)>,
 ) -> Result<Json<Collection>> {
     Ok(Json(state.db.remove_from_collection(id, game_id).await?))
+}
+
+async fn order_collection(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(games): Json<Vec<i64>>,
+) -> Result<Json<Collection>> {
+    Ok(Json(state.db.order_collection(id, &games).await?))
+}
+
+async fn set_collection_tier(
+    State(state): State<AppState>,
+    Path((id, game_id)): Path<(i64, i64)>,
+    Json(input): Json<CollectionTier>,
+) -> Result<Json<Collection>> {
+    Ok(Json(
+        state
+            .db
+            .set_collection_tier(id, game_id, input.tier)
+            .await?,
+    ))
 }
 
 async fn add_gallery_image(
@@ -1067,6 +1093,12 @@ fn check_backup(backup: &Backup) -> Result<()> {
                     collection.id
                 ));
             }
+        }
+        if let Some(game) = (collection.tiers.keys()).find(|game| !members.contains(game)) {
+            return invalid(format!(
+                "collection {} ranks game {game}, which it does not have",
+                collection.id
+            ));
         }
     }
     if let Some(game) = repeated(&backup.up_next) {

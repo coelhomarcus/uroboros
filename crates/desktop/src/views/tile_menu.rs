@@ -8,7 +8,7 @@ use crate::{
     format,
     menu::{Menu, MenuItem, context_menu},
     state::{AppState, add_to_catalogue, change, change_game, set_hidden},
-    views::{game_page::status_icon, manage},
+    views::{collections, game_page::status_icon, manage},
 };
 
 /// What a tile stands for, by id. The menu reads the rest from the state when it opens, so that
@@ -23,6 +23,8 @@ pub struct TileMenu {
     account: Option<(Platform, String)>,
     /// The same game in other accounts, to hide there too.
     others: Vec<(Platform, String)>,
+    /// The collection the tile is shown in, whose order and tiers the menu changes.
+    collection: Option<i64>,
 }
 
 impl TileMenu {
@@ -48,6 +50,14 @@ impl TileMenu {
             account: copies.next(),
             others: copies.collect(),
             ..Self::default()
+        }
+    }
+
+    /// The tile is shown among the games of a collection.
+    pub fn in_collection(self, collection: i64) -> Self {
+        Self {
+            collection: Some(collection),
+            ..self
         }
     }
 
@@ -162,6 +172,21 @@ impl TileMenu {
                     .separator()
                     .item(item(None))
             });
+        }
+
+        let collection = (self.collection)
+            .and_then(|id| (state.library.collections.iter()).find(|c| c.id == id))
+            .zip(self.game)
+            .filter(|(collection, game)| collection.game_ids.contains(game));
+        if let Some((collection, game)) = collection {
+            menu = menu.submenu(
+                IconName::Award,
+                "Nível na coleção",
+                collections::tier_menu(collection, game),
+            );
+            if let Some(positions) = collections::position_menu(collection, game) {
+                menu = menu.submenu(IconName::ArrowUpDown, "Posição na coleção", positions);
+            }
         }
 
         if let Some(game) = managed {

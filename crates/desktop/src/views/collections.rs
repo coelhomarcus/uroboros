@@ -7,14 +7,14 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{WindowExt as _, input::Input, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::Collection;
+use uroboros_shared::{Collection, Tier};
 
 use crate::{
     edit::Edit,
     menu::{Menu, MenuItem},
     state::{AppState, change},
     theme,
-    views::game_form::text_input,
+    views::{game_form::text_input, up_next::moved},
     widgets::{confirm_removal, dialog_title, field, form_footer, open_form_dialog},
 };
 
@@ -134,4 +134,119 @@ pub fn remove(collection: &Collection, window: &mut Window, cx: &mut App) {
             });
         },
     );
+}
+
+/// Where a game goes when it is moved in its collection.
+#[derive(Clone, Copy)]
+enum Move {
+    First,
+    Earlier,
+    Later,
+    Last,
+}
+
+/// The order of `collection` with `game` moved, among the games of its tier: those are the ones it
+/// is seen beside. `None` when it is already there.
+fn moved_in(collection: &Collection, game: i64, step: Move) -> Option<Vec<i64>> {
+    let tier = collection.tiers.get(&game);
+    let peers: Vec<i64> = (collection.game_ids.iter().copied())
+        .filter(|other| collection.tiers.get(other) == tier)
+        .collect();
+    let at = peers.iter().position(|other| *other == game)?;
+    let to = match step {
+        Move::First => 0,
+        Move::Earlier => at.checked_sub(1)?,
+        Move::Later => at + 1,
+        Move::Last => peers.len().checked_sub(1)?,
+    };
+    let target = *peers.get(to)?;
+    (target != game).then(|| moved(&collection.game_ids, game, target))
+}
+
+/// The tiers `game` can have in `collection`, the one it has checked.
+pub fn tier_menu(collection: &Collection, game: i64) -> Menu {
+    let id = collection.id;
+    let current = collection.tiers.get(&game).copied();
+    let item = |tier: Option<Tier>| {
+        let label = tier.map_or("Sem nível", Tier::letter);
+        MenuItem::new(
+            label,
+            if tier.is_some() {
+                IconName::Award
+            } else {
+                IconName::CircleDashed
+            },
+        )
+        .checked(current == tier)
+        .on_click(move |window, cx| {
+            change(window, cx, "Nível atualizado", move |api| async move {
+                api.set_collection_tier(id, game, tier).await
+            });
+        })
+    };
+    Tier::ALL
+        .into_iter()
+        .fold(Menu::new().min_w(px(200.)), |menu, tier| {
+            menu.item(item(Some(tier)))
+        })
+        .separator()
+        .item(item(None))
+}
+
+/// The ways to move `game` in the order of `collection`, those that would move it at all. `None`
+/// when none would.
+pub fn position_menu(collection: &Collection, game: i64) -> Option<Menu> {
+    let id = collection.id;
+    let steps = [
+        (Move::First, "Para o início", IconName::ArrowUp),
+        (Move::Earlier, "Uma posição antes", IconName::ChevronUp),
+        (Move::Later, "Uma posição depois", IconName::ChevronDown),
+        (Move::Last, "Para o fim", IconName::ArrowDown),
+    ];
+    let items: Vec<MenuItem> = (steps.into_iter())
+        .filter_map(|(step, label, icon)| {
+            let order = moved_in(collection, game, step)?;
+            Some(MenuItem::new(label, icon).on_click(move |window, cx| {
+                let order = order.clone();
+                change(window, cx, "Ordem atualizada", move |api| async move {
+                    api.order_collection(id, order).await
+                });
+            }))
+        })
+        .collect();
+    (!items.is_empty()).then(|| {
+        (items.into_iter()).fold(Menu::new().min_w(px(220.)), |menu, item| menu.item(item))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Move, moved_in};
+    use uroboros_shared::{Collection, Tier};
+
+    #[test]
+    fn a_game_moves_among_those_of_its_tier() {
+        let collection = Collection {
+            id: 1,
+            name: "Tier".into(),
+            game_ids: vec![1, 2, 3, 4, 5],
+            created_at: chrono::Utc::now(),
+            tiers: [(1, Tier::S), (3, Tier::S), (5, Tier::S)].into(),
+        };
+        assert_eq!(
+            moved_in(&collection, 5, Move::Earlier),
+            Some(vec![1, 2, 5, 3, 4])
+        );
+        assert_eq!(
+            moved_in(&collection, 1, Move::Last),
+            Some(vec![2, 3, 4, 5, 1])
+        );
+        assert_eq!(
+            moved_in(&collection, 4, Move::First),
+            Some(vec![1, 4, 2, 3, 5])
+        );
+        // Already first, or last, among its own.
+        assert_eq!(moved_in(&collection, 1, Move::Earlier), None);
+        assert_eq!(moved_in(&collection, 4, Move::Later), None);
+    }
 }

@@ -15,11 +15,12 @@ use uroboros_backend::{
 };
 use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
-    ArtworkKind, ArtworkSource, BoxArt, Collection, CollectionInput, ErrorBody, FinishedEntry,
-    FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game,
-    GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
+    ArtworkKind, ArtworkSource, BoxArt, Collection, CollectionInput, CollectionTier, ErrorBody,
+    FinishedEntry, FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote,
+    Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
     MergeGames, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider,
-    RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
+    RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, Tier, Translation,
+    TranslationRequest,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -183,6 +184,22 @@ impl Api {
     pub async fn remove_from_collection(&self, id: i64, game_id: i64) -> ApiResult<Collection> {
         let path = format!("collections/{id}/games/{game_id}");
         self.decode(self.request(Method::DELETE, &path)?).await
+    }
+
+    pub async fn order_collection(&self, id: i64, games: Vec<i64>) -> ApiResult<Collection> {
+        self.with_body(Method::PUT, &format!("collections/{id}/order"), &games)
+            .await
+    }
+
+    pub async fn set_collection_tier(
+        &self,
+        id: i64,
+        game_id: i64,
+        tier: Option<Tier>,
+    ) -> ApiResult<Collection> {
+        let path = format!("collections/{id}/games/{game_id}/tier");
+        self.with_body(Method::PUT, &path, &CollectionTier { tier })
+            .await
     }
 
     /// Names an image already in the store as one of the gallery of `game_id`.

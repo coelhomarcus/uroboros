@@ -2252,6 +2252,64 @@ async fn backup_round_trips_through_restore() {
 }
 
 #[tokio::test]
+async fn a_collection_takes_the_order_and_the_tiers_the_user_gives() {
+    let app = TestApp::new().await;
+    app.seed().await;
+    let games = app.library().await.games;
+    let (first, second) = (games[0].id, games[1].id);
+    let made: Collection = app
+        .ok(Method::POST, "/api/collections", json!({ "name": "Tier" }))
+        .await;
+    for game in [first, second] {
+        let uri = format!("/api/collections/{}/games/{game}", made.id);
+        let _: Collection = app.ok(Method::PUT, &uri, Value::Null).await;
+    }
+    let order = format!("/api/collections/{}/order", made.id);
+    let ordered: Collection = app.ok(Method::PUT, &order, json!([second, first])).await;
+    assert_eq!(ordered.game_ids, [second, first]);
+    // An order that leaves a game out, or names another, is refused.
+    for wrong in [json!([second]), json!([second, first, 999_999])] {
+        let (status, _) = app
+            .send(Method::PUT, &order, wrong.to_string().into())
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    let tier_of = |game: i64| format!("/api/collections/{}/games/{game}/tier", made.id);
+    let ranked: Collection = app
+        .ok(Method::PUT, &tier_of(first), json!({ "tier": "s" }))
+        .await;
+    assert_eq!(ranked.tiers.get(&first), Some(&uroboros_shared::Tier::S));
+    assert_eq!(ranked.tiers.get(&second), None);
+    let (status, _) = app
+        .send(
+            Method::PUT,
+            &tier_of(999_999),
+            json!({ "tier": "a" }).to_string().into(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Both go through a backup.
+    let backup: Value = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    let (status, _) = app
+        .send(Method::POST, "/api/restore", Body::from(backup.to_string()))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let collection = app.library().await.collections.remove(0);
+    assert_eq!(collection.game_ids, [second, first]);
+    assert_eq!(
+        collection.tiers.get(&first),
+        Some(&uroboros_shared::Tier::S)
+    );
+
+    let unranked: Collection = app
+        .ok(Method::PUT, &tier_of(first), json!({ "tier": null }))
+        .await;
+    assert!(unranked.tiers.is_empty());
+}
+
+#[tokio::test]
 async fn collections_are_named_filled_and_emptied_by_hand() {
     let app = TestApp::new().await;
     app.seed().await;
@@ -2551,6 +2609,7 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
         name: name.into(),
         game_ids,
         created_at: backup.created_at,
+        tiers: Default::default(),
     };
     let mut lost_game = backup.clone();
     lost_game.collections = vec![collection("Exclusivos", vec![999_999])];

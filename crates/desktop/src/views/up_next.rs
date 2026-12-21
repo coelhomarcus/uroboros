@@ -77,7 +77,7 @@ fn set(order: Vec<i64>, message: Option<&'static str>, window: &mut Window, cx: 
 
 /// `game` taken out of `order` and put where `target` was: after it when it came from before it,
 /// before it otherwise, so that it always ends up in the place it was dropped on.
-fn moved(order: &[i64], game: i64, target: i64) -> Vec<i64> {
+pub fn moved(order: &[i64], game: i64, target: i64) -> Vec<i64> {
     let mut order = order.to_vec();
     let (Some(from), Some(to)) = (
         order.iter().position(|other| *other == game),

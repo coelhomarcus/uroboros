@@ -15,7 +15,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Collection, FinishedEntry, Game, GameStatus};
+use uroboros_shared::{Collection, FinishedEntry, Game, GameStatus, Tier};
 
 use crate::{
     format,
@@ -51,6 +51,8 @@ enum Sort {
     Shortest,
     /// Those queued to play next first, in the order of the queue, then the rest as they were added.
     UpNext,
+    /// In the order of the collection shown, under their tiers when it is a tier list.
+    Collection,
 }
 
 type Sorts = &'static [(Sort, &'static str, IconName)];
@@ -86,15 +88,66 @@ const OTHERS: Sorts = &[
     (Sort::Title, "Título", IconName::ArrowDownAZ),
 ];
 
-/// The orders that make sense on a shelf. It starts with the first.
-fn sorts_of(shelf: Option<Shelf>) -> Sorts {
-    match shelf {
-        None => EVERY,
-        Some(Shelf::Finished) => FINISHED,
-        Some(Shelf::Playing | Shelf::Ongoing) => PLAYING,
-        Some(Shelf::Backlog) => BACKLOG,
-        Some(Shelf::Paused | Shelf::Dropped | Shelf::NoStatus) => OTHERS,
+/// The order of a collection, first among the others while one is shown.
+const IN_ORDER: (Sort, &str, IconName) =
+    (Sort::Collection, "Ordem da coleção", IconName::ListOrdered);
+const EVERY_IN_ORDER: Sorts = &[
+    IN_ORDER, EVERY[0], EVERY[1], EVERY[2], EVERY[3], EVERY[4], EVERY[5],
+];
+const PLAYING_IN_ORDER: Sorts = &[IN_ORDER, PLAYING[0], PLAYING[1], PLAYING[2]];
+const BACKLOG_IN_ORDER: Sorts = &[
+    IN_ORDER, BACKLOG[0], BACKLOG[1], BACKLOG[2], BACKLOG[3], BACKLOG[4],
+];
+const OTHERS_IN_ORDER: Sorts = &[IN_ORDER, OTHERS[0], OTHERS[1], OTHERS[2]];
+
+/// The orders that make sense on a shelf, with the order of the collection while one is shown. It
+/// starts with the first. A playthrough has no place in a collection: "Zerados" keeps its own.
+fn sorts_of(shelf: Option<Shelf>, in_collection: bool) -> Sorts {
+    match (shelf, in_collection) {
+        (Some(Shelf::Finished), _) => FINISHED,
+        (None, false) => EVERY,
+        (None, true) => EVERY_IN_ORDER,
+        (Some(Shelf::Playing | Shelf::Ongoing), false) => PLAYING,
+        (Some(Shelf::Playing | Shelf::Ongoing), true) => PLAYING_IN_ORDER,
+        (Some(Shelf::Backlog), false) => BACKLOG,
+        (Some(Shelf::Backlog), true) => BACKLOG_IN_ORDER,
+        (Some(Shelf::Paused | Shelf::Dropped | Shelf::NoStatus), false) => OTHERS,
+        (Some(Shelf::Paused | Shelf::Dropped | Shelf::NoStatus), true) => OTHERS_IN_ORDER,
     }
+}
+
+/// The games of a collection in its order, under their tiers when any has one, the best first and
+/// those without one last.
+fn in_collection(collection: &Collection, games: Vec<Tile>, ids: &[i64]) -> Vec<Group> {
+    let place = |id: &i64| collection.game_ids.iter().position(|other| other == id);
+    let mut tiles: Vec<(Option<usize>, i64, Tile)> = (ids.iter().copied().zip(games))
+        .map(|(id, tile)| (place(&id), id, tile))
+        .collect();
+    tiles.sort_by_key(|(place, _, _)| place.unwrap_or(usize::MAX));
+    if collection.tiers.is_empty() {
+        return vec![Group::untitled(
+            tiles.into_iter().map(|(_, _, t)| t).collect(),
+        )];
+    }
+    let mut groups: Vec<(Option<Tier>, Vec<Tile>)> = (Tier::ALL.into_iter().map(Some))
+        .chain([None])
+        .map(|tier| (tier, Vec::new()))
+        .collect();
+    for (_, id, tile) in tiles {
+        let tier = collection.tiers.get(&id).copied();
+        if let Some((_, group)) = groups.iter_mut().find(|(other, _)| *other == tier) {
+            group.push(tile);
+        }
+    }
+    (groups.into_iter())
+        .map(|(tier, tiles)| Group {
+            title: Some(match tier {
+                Some(tier) => format!("Nível {}", tier.letter()).into(),
+                None => "Sem nível".into(),
+            }),
+            tiles,
+        })
+        .collect()
 }
 
 /// When a game was finished, as "Zerados" is divided.
@@ -289,10 +342,19 @@ impl DiaryView {
         self.back_to_top(cx);
     }
 
-    fn sort_of(&self, shelf: Option<Shelf>) -> Sort {
+    /// The orders of `shelf` as the page is now.
+    fn sorts(&self, shelf: Option<Shelf>, cx: &App) -> Sorts {
+        sorts_of(shelf, self.chosen_collection(AppState::get(cx)).is_some())
+    }
+
+    /// The order chosen for `shelf`, while it has it: the order of a collection goes with it.
+    fn sort_of(&self, shelf: Option<Shelf>, cx: &App) -> Sort {
+        let sorts = self.sorts(shelf, cx);
         (self.sorts.iter())
             .find(|(other, _)| *other == shelf)
-            .map_or(sorts_of(shelf)[0].0, |(_, sort)| *sort)
+            .map(|(_, sort)| *sort)
+            .filter(|sort| sorts.iter().any(|(other, _, _)| other == sort))
+            .unwrap_or(sorts[0].0)
     }
 
     fn set_sort(&mut self, shelf: Option<Shelf>, sort: Sort, cx: &mut Context<Self>) {
@@ -364,7 +426,8 @@ impl DiaryView {
             (Some(shelf), count)
         }));
 
-        let sort = self.sort_of(shelf);
+        let sort = self.sort_of(shelf, cx);
+        let collection = self.chosen_collection(state);
         let groups = if shelf == Some(Shelf::Finished) {
             self.finished(finishes, sort)
         } else {
@@ -380,14 +443,26 @@ impl DiaryView {
                     .collect(),
             };
             sort_games(&mut games, sort, &latest, state);
-            let tiles = games.into_iter().map(|game| match shelf {
-                Some(Shelf::Backlog) => Tile::to_play(game, state),
-                _ => {
-                    let finish = latest.get(&game.id).map(|(entry, _)| *entry);
-                    Tile::standing(game, finish, shelf.is_none())
-                }
-            });
-            vec![Group::untitled(tiles.collect())]
+            let ids: Vec<i64> = games.iter().map(|game| game.id).collect();
+            let tiles: Vec<Tile> = (games.into_iter())
+                .map(|game| {
+                    let tile = match shelf {
+                        Some(Shelf::Backlog) => Tile::to_play(game, state),
+                        _ => {
+                            let finish = latest.get(&game.id).map(|(entry, _)| *entry);
+                            Tile::standing(game, finish, shelf.is_none())
+                        }
+                    };
+                    match collection {
+                        Some(collection) => tile.in_collection(collection.id),
+                        None => tile,
+                    }
+                })
+                .collect();
+            match collection.filter(|_| sort == Sort::Collection) {
+                Some(collection) => in_collection(collection, tiles, &ids),
+                None => vec![Group::untitled(tiles)],
+            }
         };
         let groups = (groups.into_iter())
             .filter(|group| !group.tiles.is_empty())
@@ -449,8 +524,8 @@ impl DiaryView {
                 this.children(self.sale_filter(cx))
             })
             .child(sort_menu(
-                sorts_of(shelf),
-                self.sort_of(shelf),
+                self.sorts(shelf, cx),
+                self.sort_of(shelf, cx),
                 move |sort, cx| {
                     view.update(cx, |view, cx| view.set_sort(shelf, sort, cx))
                         .ok();
@@ -740,6 +815,8 @@ fn sort_games(games: &mut [&Game], sort: Sort, latest: &HashMap<i64, Finish>, st
         }),
         Sort::Released => games.sort_by_key(|game| Reverse(game.data.release_date)),
         Sort::Shortest => shortest_first(games),
+        // The collection orders its own, by place and tier, as the groups are made.
+        Sort::Collection => {}
         Sort::UpNext => {
             let queue = &state.library.up_next;
             games.sort_by_key(|game| {
@@ -863,8 +940,10 @@ mod tests {
     use chrono::{DateTime, NaiveDate};
     use uroboros_shared::{FinishedEntry, FinishedInput, Game, GameInput, TimeSource, TimeToBeat};
 
-    use super::{Period, periods, shortest_first, sorts_of, this_year};
+    use super::{Period, in_collection, periods, shortest_first, sorts_of, this_year};
     use crate::nav::Shelf;
+    use crate::views::tiles::Tile;
+    use uroboros_shared::{Collection, Tier};
 
     fn finish(id: i64, on: Option<(i32, u32, u32)>) -> FinishedEntry {
         FinishedEntry {
@@ -922,9 +1001,58 @@ mod tests {
 
     #[test]
     fn every_shelf_has_an_order_to_start_with() {
-        assert!(!sorts_of(None).is_empty());
+        assert!(!sorts_of(None, false).is_empty());
+        assert_eq!(sorts_of(None, true)[0].0, super::Sort::Collection);
         for shelf in Shelf::ALL {
-            assert!(!sorts_of(Some(shelf)).is_empty());
+            assert!(!sorts_of(Some(shelf), false).is_empty());
+            assert!(!sorts_of(Some(shelf), true).is_empty());
         }
+    }
+
+    #[test]
+    fn a_tier_list_shows_its_tiers_the_best_first_each_in_its_order() {
+        let game = |id: i64| Game {
+            id,
+            data: GameInput {
+                title: format!("Game {id}"),
+                ..GameInput::default()
+            },
+            time_to_beat: None,
+            created_at: DateTime::UNIX_EPOCH,
+            updated_at: DateTime::UNIX_EPOCH,
+        };
+        let collection = Collection {
+            id: 1,
+            name: "Tier".into(),
+            game_ids: vec![4, 3, 2, 1],
+            created_at: DateTime::UNIX_EPOCH,
+            tiers: [(1, Tier::S), (3, Tier::S), (2, Tier::B)].into(),
+        };
+        let ids = [1, 2, 3, 4];
+        let tiles = ids
+            .iter()
+            .map(|id| Tile::standing(&game(*id), None, true))
+            .collect();
+        let groups: Vec<(String, Vec<String>)> = in_collection(&collection, tiles, &ids)
+            .into_iter()
+            .filter(|group| !group.tiles.is_empty())
+            .map(|group| {
+                let title = group.title.map(|t| t.to_string()).unwrap_or_default();
+                (title, group.tiles.into_iter().map(|t| t.title).collect())
+            })
+            .collect();
+        let names = |ids: &[i64]| {
+            ids.iter()
+                .map(|id| format!("Game {id}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            groups,
+            [
+                ("Nível S".to_owned(), names(&[3, 1])),
+                ("Nível B".to_owned(), names(&[2])),
+                ("Sem nível".to_owned(), names(&[4])),
+            ]
+        );
     }
 }
