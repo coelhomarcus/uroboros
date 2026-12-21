@@ -45,7 +45,7 @@ crates/
     migrations/          SQL migrations of the SQLite file, applied when it opens. See "Database".
     src/lib.rs           `Backend`: opens the file, answers the routes in memory, runs the syncs.
     src/config.rs        `ProviderSettings`, the keys of each provider as typed in the app.
-    src/db.rs            The only module that contains SQL.
+    src/db/              The only module that contains SQL, a file per part of the catalogue.
     src/routes.rs        API handlers. Thin: validate, call db/integrations, reply.
     src/matching.rs      Title normalisation and conservative auto-matching.
     src/showcase.rs      Screenshots and description of a game, read from the stores when opened.
@@ -53,7 +53,7 @@ crates/
     src/integrations/    One module per provider, each with an overridable base URL.
   desktop/   GPUI application.
     src/boxes/           The box of a game in 3D, drawn pixel by pixel on the processor: `case.rs` what
-                         it is made of, `solid.rs` how it looks from any side, `texture.rs` its scans.
+                         it is made of, `solid/` how it looks from any side, `texture.rs` its scans.
     src/api.rs           The calls to the backend, run on a Tokio runtime, awaited from GPUI tasks.
     src/backup.rs        The copies of the catalogue the app makes by itself, and the profile and
                          settings every backup carries beside it (`complete`, `restored`).
@@ -63,6 +63,7 @@ crates/
                          emptied when the window is out of sight.
     src/index.rs         Where each game and what belongs to it is in the library, by id.
     src/instance.rs      One Uroboros at a time; a later one brings the open window forward and quits.
+    src/log.rs           Warnings, errors and panics, written to a file a day in `logs\`.
     src/logos.rs         The logos of the integrations, as app icons.
     src/menu.rs          Our menus (the gear of a page, a right click, the order of a list), drawn
                          as Steam draws its own: the kit's lines are too small.
@@ -201,7 +202,7 @@ set by each theme, since white lets the text be read only when faint.
    never write to that table. Restoring a backup (`POST /api/restore`) is such an action: it
    replaces every table in one transaction. So are undoing a removal (`POST /api/games/restore`)
    and merging duplicates (`POST /api/games/{id}/merge`), which move playthroughs with their ids.
-   `GameStatus` has no `Finished` variant on purpose: do not add one. `tests/api.rs` guards this
+   `GameStatus` has no `Finished` variant on purpose: do not add one. `tests/api/` guards this
    rule.
 2. A game may be finished many times (replays, other platforms): one `Game`, many `FinishedEntry`.
    Each says the version of the game (`platform`) and what it was played on (`played_on`), which an
@@ -243,7 +244,10 @@ set by each theme, since white lets the text be read only when faint.
   such a backup rather than leave them out.
 - `price_history` and `playstation_price_history` keep what the stores charged, once a day, for the
   lowest price a wish shows. They are what this app saw: backups leave them out, restores keep them.
-- `tests/api.rs` drives the routes against a database in memory, one per test: no setup needed.
+- `tests/api/` drives the routes against a database in memory, one per test: no setup needed.
+- `tests/fixtures/<tag>` keeps a backup and the catalogue (as SQL text, since no database file is
+  committed) that each released version wrote itself: every one must still restore and open. When a
+  backup or the schema changes shape, add the fixtures of the release with `write_fixture`.
 
 ## Integrations
 
@@ -264,7 +268,9 @@ set by each theme, since white lets the text be read only when faint.
 
 Every integration is optional. A missing key disables that provider with a clear error; it never
 stops the app. Saving the keys takes effect at once (`Providers::reconfigure`). The page of each one
-in **Configurações > Integrações** says what it brings and which of its fields are optional.
+in **Configurações > Integrações** says what it brings and which of its fields are optional, and
+whether it works: the backend keeps when each service last answered and last failed
+(`integrations::Health`), counting only the calls made on the user's keys, and "Testar" asks it.
 
 ## Conventions
 
@@ -357,9 +363,10 @@ UROBOROS_CONFIG_DIR=/tmp/uroboros-dev cargo run -p uroboros-desktop
 - Everything is in `%LOCALAPPDATA%\Uroboros`, beside `images\`: `config.json` (theme, title bar,
   friends window, profiles, whose picture is copied into `profile\`, and the groups of games told
   apart from duplicates); `uroboros.db`, the catalogue;
-  and `backups\`, the copies made once a day and around a restore (`backup.rs`, the last 14), never
-  of an empty catalogue. The files of the launcher it once was (`sessions.json`, `downloads.json`,
-  `icons\`) are left alone and never read.
+  `backups\`, the copies made once a day and around a restore (`backup.rs`, the last 14), never
+  of an empty catalogue; and `logs\`, what went wrong, a file a day (`log.rs`, the last 7). The
+  files of the launcher it once was (`sessions.json`, `downloads.json`, `icons\`) are left alone and
+  never read.
   `config::adopt_roaming_folder` brings over, once, what older versions kept in `%APPDATA%\Uroboros`.
 - The keys of the providers, `ProviderSettings`, are one JSON in Windows Credential Manager
   (`Uroboros`, `providers`), edited in **Configurações > Integrações**. Provider settings are
