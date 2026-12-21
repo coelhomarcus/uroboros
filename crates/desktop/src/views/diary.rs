@@ -15,7 +15,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Collection, FinishedEntry, Game, GameStatus, Tier};
+use uroboros_shared::{Collection, FinishedEntry, Game, GameStatus, Medium, Platform, Tier};
 
 use crate::{
     format,
@@ -249,6 +249,8 @@ pub struct DiaryView {
     collection: Option<i64>,
     /// On the backlog, only what Steam sells for less right now.
     only_on_sale: bool,
+    /// What the menu "Filtros" narrows every shelf down to.
+    narrowed: Narrowed,
     /// On "Zerados", only this year.
     period: Option<Period>,
     /// The order chosen for each shelf.
@@ -317,6 +319,7 @@ impl DiaryView {
             genre: None,
             collection: None,
             only_on_sale: false,
+            narrowed: Narrowed::default(),
             period: None,
             sorts: Vec::new(),
             scroll: crate::nav::scroll_of(Route::Catalogue, cx).into(),
@@ -338,6 +341,7 @@ impl DiaryView {
         self.genre = None;
         self.collection = None;
         self.only_on_sale = false;
+        self.narrowed = Narrowed::default();
         self.period = None;
         self.back_to_top(cx);
     }
@@ -371,8 +375,13 @@ impl DiaryView {
         let members: Option<HashSet<i64>> = self
             .chosen_collection(state)
             .map(|collection| collection.game_ids.iter().copied().collect());
+        let ratings = latest_ratings(state);
         (state.library.games.iter())
             .filter(|game| members.as_ref().is_none_or(|ids| ids.contains(&game.id)))
+            .filter(|game| {
+                self.narrowed
+                    .holds(game, ratings.get(&game.id).copied(), state)
+            })
             .filter(|game| !is_searched || format::matches(&game.data.title, &query))
             .filter(|game| {
                 self.genre.as_ref().is_none_or(|wanted| {
@@ -512,6 +521,7 @@ impl DiaryView {
             )
             .child(self.systems(cx))
             .child(self.collections(cx))
+            .child(self.narrowing(cx))
             .when(shelf == Some(Shelf::Finished), |this| {
                 this.child(self.years(cx))
             })
@@ -703,6 +713,101 @@ impl DiaryView {
     }
 
     /// The genre is chosen on the page of a game, so here it can only be taken away.
+    /// One menu for what narrows the games down beyond the system and the collection: the rating,
+    /// when the game came out, where it comes from and how the user has it. One button and not four,
+    /// so that the line of filters stays one line.
+    fn narrowing(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let narrowed = self.narrowed;
+        let active = narrowed.count();
+        let label: SharedString = match active {
+            0 => "Filtros".into(),
+            n => format!("Filtros · {n}").into(),
+        };
+        let button = Button::new("narrowing")
+            .glassy()
+            .icon(IconName::ListFilter)
+            .label(label)
+            .dropdown_caret(true);
+        let view = cx.entity().downgrade();
+        Dropdown::new(
+            "narrowing",
+            move |is_open| button.glassy_open(is_open),
+            move |_, cx| {
+                let set = |change: Narrowed| {
+                    let view = view.clone();
+                    move |_: &mut Window, cx: &mut App| {
+                        view.update(cx, |view, cx| {
+                            view.narrowed = change;
+                            view.back_to_top(cx);
+                        })
+                        .ok();
+                    }
+                };
+                let ratings = (RatingFloor::ALL.into_iter()).fold(Menu::new(), |menu, floor| {
+                    let on = narrowed.rating == Some(floor);
+                    menu.item(
+                        MenuItem::new(floor.label(), IconName::Star)
+                            .checked(on)
+                            .on_click(set(Narrowed {
+                                rating: (!on).then_some(floor),
+                                ..narrowed
+                            })),
+                    )
+                });
+                let decades =
+                    (decades(AppState::get(cx)).into_iter()).fold(Menu::new(), |menu, decade| {
+                        let on = narrowed.decade == Some(decade);
+                        menu.item(
+                            MenuItem::new(decade_label(decade), IconName::CalendarDays)
+                                .checked(on)
+                                .on_click(set(Narrowed {
+                                    decade: (!on).then_some(decade),
+                                    ..narrowed
+                                })),
+                        )
+                    });
+                let sources = (Source::ALL.into_iter()).fold(Menu::new(), |menu, source| {
+                    let on = narrowed.source == Some(source);
+                    menu.item(
+                        MenuItem::new(source.label(), source.icon())
+                            .checked(on)
+                            .on_click(set(Narrowed {
+                                source: (!on).then_some(source),
+                                ..narrowed
+                            })),
+                    )
+                });
+                let media = (Medium::ALL.into_iter()).fold(Menu::new(), |menu, medium| {
+                    let on = narrowed.medium == Some(medium);
+                    menu.item(
+                        MenuItem::new(format::medium(medium), IconName::Disc3)
+                            .checked(on)
+                            .on_click(set(Narrowed {
+                                medium: (!on).then_some(medium),
+                                ..narrowed
+                            })),
+                    )
+                });
+                Menu::new()
+                    .min_w(px(220.))
+                    .submenu(IconName::Star, "Nota", ratings.min_w(px(200.)))
+                    .submenu(
+                        IconName::CalendarDays,
+                        "Lançamento",
+                        decades.min_w(px(200.)),
+                    )
+                    .submenu(IconName::Link, "Origem", sources.min_w(px(200.)))
+                    .submenu(IconName::Disc3, "Mídia", media.min_w(px(200.)))
+                    .when(active > 0, |menu| {
+                        menu.separator().item(
+                            MenuItem::new("Limpar filtros", IconName::X)
+                                .on_click(set(Narrowed::default())),
+                        )
+                    })
+            },
+        )
+    }
+
     fn genre_chosen(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let genre = self.genre.clone()?;
         Some(choices(
@@ -830,6 +935,143 @@ fn sort_games(games: &mut [&Game], sort: Sort, latest: &HashMap<i64, Finish>, st
     }
 }
 
+/// The least rating a game must have, as the menu "Filtros" offers it, or none at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RatingFloor {
+    AtLeast(u8),
+    Unrated,
+}
+
+impl RatingFloor {
+    const ALL: [Self; 5] = [
+        Self::AtLeast(9),
+        Self::AtLeast(8),
+        Self::AtLeast(7),
+        Self::AtLeast(5),
+        Self::Unrated,
+    ];
+
+    fn label(self) -> String {
+        match self {
+            Self::AtLeast(rating) => format!("Nota {rating} ou mais"),
+            Self::Unrated => "Sem nota".to_owned(),
+        }
+    }
+
+    fn holds(self, rating: Option<u8>) -> bool {
+        match self {
+            Self::AtLeast(least) => rating.is_some_and(|rating| rating >= least),
+            Self::Unrated => rating.is_none(),
+        }
+    }
+}
+
+/// Where a game of the catalogue comes from: an account that has it, or the catalogue alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Account(Platform),
+    Catalogue,
+}
+
+impl Source {
+    const ALL: [Self; 4] = [
+        Self::Account(Platform::Steam),
+        Self::Account(Platform::Playstation),
+        Self::Account(Platform::Vndb),
+        Self::Catalogue,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Account(platform) => format::platform(platform),
+            Self::Catalogue => "Só no catálogo",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Account(_) => IconName::Link,
+            Self::Catalogue => IconName::LibraryBig,
+        }
+    }
+}
+
+/// What the menu "Filtros" narrows the diary down to. Each is one choice or none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Narrowed {
+    rating: Option<RatingFloor>,
+    /// The first year of the decade the game came out in.
+    decade: Option<i32>,
+    source: Option<Source>,
+    medium: Option<Medium>,
+}
+
+impl Narrowed {
+    fn count(self) -> usize {
+        [
+            self.rating.is_some(),
+            self.decade.is_some(),
+            self.source.is_some(),
+            self.medium.is_some(),
+        ]
+        .into_iter()
+        .filter(|on| *on)
+        .count()
+    }
+
+    /// Whether `game`, rated `rating` the last time it was finished, passes.
+    fn holds(self, game: &Game, rating: Option<u8>, state: &AppState) -> bool {
+        self.rating.is_none_or(|floor| floor.holds(rating))
+            && self.decade.is_none_or(|decade| {
+                (game.data.release_date).is_some_and(|date| date.year() / 10 * 10 == decade)
+            })
+            && self
+                .medium
+                .is_none_or(|medium| game.data.medium == Some(medium))
+            && self.source.is_none_or(|source| {
+                let mut accounts = state.platform_games_of(game.id);
+                match source {
+                    Source::Account(platform) => accounts.any(|a| a.platform == platform),
+                    Source::Catalogue => accounts.next().is_none(),
+                }
+            })
+    }
+}
+
+/// The rating of the last time each game was finished, as its tile shows it.
+fn latest_ratings(state: &AppState) -> HashMap<i64, u8> {
+    let mut ratings = HashMap::new();
+    let mut seen = HashSet::new();
+    // The library lists the finishes the latest first.
+    for entry in &state.library.finished {
+        if seen.insert(entry.data.game_id)
+            && let Some(rating) = entry.data.rating
+        {
+            ratings.insert(entry.data.game_id, rating);
+        }
+    }
+    ratings
+}
+
+/// The decades the games of the catalogue came out in, the latest first.
+fn decades(state: &AppState) -> Vec<i32> {
+    let mut decades: Vec<i32> = (state.library.games.iter())
+        .filter_map(|game| game.data.release_date)
+        .map(|date| date.year() / 10 * 10)
+        .collect();
+    decades.sort_unstable_by(|a, b| b.cmp(a));
+    decades.dedup();
+    decades
+}
+
+/// A decade as it is said: "Anos 90", "Anos 2010".
+fn decade_label(decade: i32) -> String {
+    match decade {
+        1900..=1999 => format!("Anos {}", decade % 100),
+        _ => format!("Anos {decade}"),
+    }
+}
+
 /// Narrower, the filters take two lines while there is a genre among them.
 const ROOMY: Pixels = px(1120.);
 
@@ -940,7 +1182,10 @@ mod tests {
     use chrono::{DateTime, NaiveDate};
     use uroboros_shared::{FinishedEntry, FinishedInput, Game, GameInput, TimeSource, TimeToBeat};
 
-    use super::{Period, in_collection, periods, shortest_first, sorts_of, this_year};
+    use super::{
+        Period, RatingFloor, decade_label, in_collection, periods, shortest_first, sorts_of,
+        this_year,
+    };
     use crate::nav::Shelf;
     use crate::views::tiles::Tile;
     use uroboros_shared::{Collection, Tier};
@@ -1054,5 +1299,17 @@ mod tests {
                 ("Sem nível".to_owned(), names(&[4])),
             ]
         );
+    }
+
+    #[test]
+    fn decades_and_ratings_read_as_they_are_said() {
+        assert_eq!(decade_label(1990), "Anos 90");
+        assert_eq!(decade_label(2000), "Anos 2000");
+        assert_eq!(decade_label(2020), "Anos 2020");
+        assert!(RatingFloor::AtLeast(8).holds(Some(8)));
+        assert!(!RatingFloor::AtLeast(8).holds(Some(7)));
+        assert!(!RatingFloor::AtLeast(8).holds(None));
+        assert!(RatingFloor::Unrated.holds(None));
+        assert!(!RatingFloor::Unrated.holds(Some(3)));
     }
 }
