@@ -2,8 +2,8 @@
 
 use gpui_kit::{App, SharedString, Window};
 use uroboros_shared::{
-    AddPlatformGame, GameInput, GameLink, HidePlatformGame, LogoPlace, Platform, PlatformGame,
-    RemovedGame,
+    AddPlatformGame, GameInput, GameLink, HidePlatformGame, LogoPlace, MediaKind, Platform,
+    PlatformGame, RemovedGame,
 };
 
 use super::{AppState, flatten, notify_error};
@@ -40,6 +40,36 @@ pub fn submit<T, F>(
             .ok();
         })
         .detach();
+}
+
+/// [`submit`] for a change to an anime or a manga, one at a time: one sent while another is on its
+/// way would be built from what it was before that one, and undo it. A second one is dropped.
+pub fn save_media<T, F>(
+    kind: MediaKind,
+    id: i64,
+    window: &mut Window,
+    cx: &mut App,
+    request: impl FnOnce(Api) -> F,
+    done: impl FnOnce(ApiResult<T>, &mut Window, &mut App) + 'static,
+) where
+    T: Send + 'static,
+    F: Future<Output = ApiResult<T>> + Send + 'static,
+{
+    let started = AppState::global(cx).update(cx, |state, cx| {
+        let started = state.saving_media.insert((kind, id));
+        cx.notify();
+        started
+    });
+    if !started {
+        return;
+    }
+    submit(window, cx, request, move |result, window, cx| {
+        AppState::global(cx).update(cx, |state, cx| {
+            state.saving_media.remove(&(kind, id));
+            cx.notify();
+        });
+        done(result, window, cx);
+    });
 }
 
 /// [`submit`] for changes to the library: applies what the server answered to the copy in memory

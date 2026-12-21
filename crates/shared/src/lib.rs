@@ -812,11 +812,22 @@ pub struct WatchEntry {
     pub data: WatchInput,
 }
 
-/// The next episode of one still airing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NextEpisode {
-    pub episode: u32,
-    pub airs_at: DateTime<Utc>,
+/// An anime or a manga, where something is the same for both but for which one it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    Anime,
+    Manga,
+}
+
+impl MediaKind {
+    /// As the routes and the sites name them.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Anime => "anime",
+            Self::Manga => "manga",
+        }
+    }
 }
 
 /// Where what describes an anime or a manga came from.
@@ -871,9 +882,6 @@ pub struct AnimeResult {
     pub title: String,
     pub title_romaji: Option<String>,
     pub title_native: Option<String>,
-    /// Every other name it goes by, to search by.
-    #[serde(default)]
-    pub synonyms: Vec<String>,
     pub format: Option<AnimeFormat>,
     pub episodes: Option<u32>,
     pub season: Option<AnimeSeason>,
@@ -888,7 +896,6 @@ pub struct AnimeResult {
     #[serde(default)]
     pub cover_explicit: bool,
     pub banner_url: Option<String>,
-    pub next_episode: Option<NextEpisode>,
 }
 
 impl AnimeResult {
@@ -991,7 +998,8 @@ pub struct MangaInput {
     pub chapters: Option<u32>,
     #[serde(default)]
     pub volumes: Option<u32>,
-    /// The chapters the user read this time, counted by hand.
+    /// The chapters the user read this time, counted by hand: the volumes, for one that
+    /// [counts them](Self::counts_volumes).
     #[serde(default)]
     pub progress: u32,
     #[serde(default)]
@@ -1018,6 +1026,22 @@ pub struct MangaInput {
     pub anilist_id: Option<i64>,
     #[serde(default)]
     pub mal_id: Option<i64>,
+}
+
+impl MangaInput {
+    /// Whether it is counted by volume: a light novel, whose chapters nobody counts, when its
+    /// volumes are known.
+    pub fn counts_volumes(&self) -> bool {
+        self.format == Some(MangaFormat::Novel) && self.chapters.is_none() && self.volumes.is_some()
+    }
+
+    /// How many there are of what it is counted by, when that is known.
+    pub fn total(&self) -> Option<u32> {
+        match self.counts_volumes() {
+            true => self.volumes,
+            false => self.chapters,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1792,6 +1816,10 @@ impl Backup {
             && self.collections.is_empty()
             && self.up_next.is_empty()
             && self.gallery.is_empty()
+            && self.anime.is_empty()
+            && self.watched.is_empty()
+            && self.manga.is_empty()
+            && self.read.is_empty()
     }
 }
 
@@ -1811,6 +1839,60 @@ pub struct ErrorBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A catalogue of anime or manga alone is not empty: the automatic backups skip an empty one.
+    #[test]
+    fn a_backup_of_anime_or_manga_alone_is_not_empty() {
+        let empty = r#"{ "version": 6, "created_at": "2026-12-21T00:00:00Z", "games": [],
+            "finished": [], "platform_games": [], "hidden_platform_games": [] }"#;
+        let empty: Backup = serde_json::from_str(empty).unwrap();
+        assert!(empty.is_empty());
+        let now = Utc::now();
+        let mut anime = empty.clone();
+        anime.anime.push(Anime {
+            id: 1,
+            data: AnimeInput {
+                title: "Mushishi".into(),
+                ..AnimeInput::default()
+            },
+            created_at: now,
+            updated_at: now,
+        });
+        assert!(!anime.is_empty());
+        let mut manga = empty.clone();
+        manga.manga.push(Manga {
+            id: 1,
+            data: MangaInput {
+                title: "Vagabond".into(),
+                ..MangaInput::default()
+            },
+            created_at: now,
+            updated_at: now,
+        });
+        assert!(!manga.is_empty());
+    }
+
+    #[test]
+    fn a_light_novel_is_counted_by_volume_only_when_its_chapters_are_unknown() {
+        let novel = MangaInput {
+            format: Some(MangaFormat::Novel),
+            volumes: Some(12),
+            ..MangaInput::default()
+        };
+        assert!(novel.counts_volumes());
+        assert_eq!(novel.total(), Some(12));
+        let with_chapters = MangaInput {
+            chapters: Some(80),
+            ..novel.clone()
+        };
+        assert!(!with_chapters.counts_volumes());
+        assert_eq!(with_chapters.total(), Some(80));
+        let manga = MangaInput {
+            format: Some(MangaFormat::Manga),
+            ..novel
+        };
+        assert_eq!(manga.total(), None);
+    }
 
     #[test]
     fn status_round_trips_through_its_database_name() {

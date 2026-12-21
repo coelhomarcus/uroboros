@@ -2406,16 +2406,30 @@ async fn refuse_added_anime(
     input: &AnimeInput,
     except: Option<i64>,
 ) -> Result<()> {
-    if input.anilist_id.is_none() && input.mal_id.is_none() {
+    // Only an id that changes can make it a copy: one it had already is how it was saved, and
+    // refusing it would lock what was there before this rule, such as a restored catalogue.
+    let had: Option<(Option<i64>, Option<i64>)> = match except {
+        Some(id) => {
+            sqlx::query_as("SELECT anilist_id, mal_id FROM anime WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&mut *connection)
+                .await?
+        }
+        None => None,
+    };
+    let (old_anilist, old_mal) = had.unwrap_or_default();
+    let anilist_id = input.anilist_id.filter(|id| Some(*id) != old_anilist);
+    let mal_id = input.mal_id.filter(|id| Some(*id) != old_mal);
+    if anilist_id.is_none() && mal_id.is_none() {
         return Ok(());
     }
     let added: Option<String> = sqlx::query_scalar(
         "SELECT title FROM anime WHERE (anilist_id = $1 OR mal_id = $2) AND id IS NOT $3",
     )
-    .bind(input.anilist_id)
-    .bind(input.mal_id)
+    .bind(anilist_id)
+    .bind(mal_id)
     .bind(except)
-    .fetch_optional(connection)
+    .fetch_optional(&mut *connection)
     .await?;
     match added {
         Some(title) => Err(Error::Invalid(format!(
@@ -2537,23 +2551,37 @@ async fn fetch_manga(connection: &mut SqliteConnection, id: i64) -> Result<Manga
     row.map(Manga::from).ok_or(Error::NotFound("manga"))
 }
 
-/// An manga of AniList or of MyAnimeList is in the catalogue once: adding it again would split its
+/// A manga of AniList or of MyAnimeList is in the catalogue once: adding it again would split its
 /// reads in two.
 async fn refuse_added_manga(
     connection: &mut SqliteConnection,
     input: &MangaInput,
     except: Option<i64>,
 ) -> Result<()> {
-    if input.anilist_id.is_none() && input.mal_id.is_none() {
+    // Only an id that changes can make it a copy: one it had already is how it was saved, and
+    // refusing it would lock what was there before this rule, such as a restored catalogue.
+    let had: Option<(Option<i64>, Option<i64>)> = match except {
+        Some(id) => {
+            sqlx::query_as("SELECT anilist_id, mal_id FROM manga WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&mut *connection)
+                .await?
+        }
+        None => None,
+    };
+    let (old_anilist, old_mal) = had.unwrap_or_default();
+    let anilist_id = input.anilist_id.filter(|id| Some(*id) != old_anilist);
+    let mal_id = input.mal_id.filter(|id| Some(*id) != old_mal);
+    if anilist_id.is_none() && mal_id.is_none() {
         return Ok(());
     }
     let added: Option<String> = sqlx::query_scalar(
         "SELECT title FROM manga WHERE (anilist_id = $1 OR mal_id = $2) AND id IS NOT $3",
     )
-    .bind(input.anilist_id)
-    .bind(input.mal_id)
+    .bind(anilist_id)
+    .bind(mal_id)
     .bind(except)
-    .fetch_optional(connection)
+    .fetch_optional(&mut *connection)
     .await?;
     match added {
         Some(title) => Err(Error::Invalid(format!(

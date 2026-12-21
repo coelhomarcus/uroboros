@@ -143,6 +143,17 @@ pub fn compact(count: u32) -> String {
     }
 }
 
+/// How far into a light novel the user is: "3 de 10 volumes", or of an unknown count.
+pub fn volumes(progress: u32, total: Option<u32>) -> String {
+    match total {
+        Some(total) => format!(
+            "{progress} de {}",
+            count(total as usize, "volume", "volumes")
+        ),
+        None => count(progress as usize, "volume", "volumes"),
+    }
+}
+
 /// How far a playthrough went.
 pub fn completion(completion: Completion) -> &'static str {
     match completion {

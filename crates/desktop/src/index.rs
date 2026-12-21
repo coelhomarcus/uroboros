@@ -6,7 +6,9 @@
 
 use std::collections::HashMap;
 
-use uroboros_shared::{FinishedEntry, Game, Library, PlatformGame};
+use uroboros_shared::{
+    Anime, FinishedEntry, Game, Library, Manga, PlatformGame, ReadEntry, WatchEntry,
+};
 
 /// Positions in the lists of one library. Worked out again whenever that library changes.
 #[derive(Debug, Default)]
@@ -15,6 +17,11 @@ pub struct Index {
     /// The others by the game of the catalogue they are of, in the order of the library.
     accounts: HashMap<i64, Vec<usize>>,
     finished: HashMap<i64, Vec<usize>>,
+    anime: HashMap<i64, usize>,
+    /// The watches by their anime, and the reads by their manga, in the order of the library.
+    watched: HashMap<i64, Vec<usize>>,
+    manga: HashMap<i64, usize>,
+    read: HashMap<i64, Vec<usize>>,
 }
 
 impl Index {
@@ -22,15 +29,49 @@ impl Index {
         let games = library.games.iter().enumerate();
         let accounts = library.platform_games.iter().map(|game| game.game_id);
         let finished = (library.finished.iter()).map(|entry| Some(entry.data.game_id));
+        let watched = (library.watched.iter()).map(|entry| Some(entry.data.anime_id));
+        let read = (library.read.iter()).map(|entry| Some(entry.data.manga_id));
         Self {
             games: games.map(|(position, game)| (game.id, position)).collect(),
             accounts: by_game(accounts),
             finished: by_game(finished),
+            anime: (library.anime.iter().enumerate())
+                .map(|(position, anime)| (anime.id, position))
+                .collect(),
+            watched: by_game(watched),
+            manga: (library.manga.iter().enumerate())
+                .map(|(position, manga)| (manga.id, position))
+                .collect(),
+            read: by_game(read),
         }
     }
 
     pub fn game<'a>(&self, library: &'a Library, id: i64) -> Option<&'a Game> {
         library.games.get(*self.games.get(&id)?)
+    }
+
+    pub fn anime<'a>(&self, library: &'a Library, id: i64) -> Option<&'a Anime> {
+        library.anime.get(*self.anime.get(&id)?)
+    }
+
+    pub fn watches_of<'a>(
+        &self,
+        library: &'a Library,
+        anime_id: i64,
+    ) -> impl Iterator<Item = &'a WatchEntry> + use<'a, '_> {
+        pick(&self.watched, &library.watched, anime_id)
+    }
+
+    pub fn manga<'a>(&self, library: &'a Library, id: i64) -> Option<&'a Manga> {
+        library.manga.get(*self.manga.get(&id)?)
+    }
+
+    pub fn reads_of<'a>(
+        &self,
+        library: &'a Library,
+        manga_id: i64,
+    ) -> impl Iterator<Item = &'a ReadEntry> + use<'a, '_> {
+        pick(&self.read, &library.read, manga_id)
     }
 
     pub fn accounts_of<'a>(

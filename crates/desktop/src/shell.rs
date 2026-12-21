@@ -17,7 +17,7 @@ use uroboros_shared::{GameStatus, Platform};
 use crate::{
     images,
     menu::{Dropdown, Menu, MenuItem},
-    nav::{Route, Section, Tab},
+    nav::{Route, Section, Shelf, Tab},
     state::{AppState, Phase, notify_error},
     theme::{self, TypeScale as _, color},
     toast, update,
@@ -235,6 +235,7 @@ impl Shell {
                     Some(Tab::Anime) => "Adicionar anime",
                     Some(Tab::Manga) => "Adicionar mangá",
                     _ if wishes => "Adicionar à Lista de desejos",
+                    _ if route == Route::Shelf(Shelf::Finished) => "Registrar jogo zerado",
                     _ => "Adicionar à Biblioteca",
                 })
                 .on_click(move |_, window, cx| match tab {
@@ -371,9 +372,12 @@ impl Shell {
 }
 
 /// Adds a game to what the tab shows: to the wishes, or to the shelf of the diary in sight, when a
-/// game can be added there. The accounts bring their games by themselves, so elsewhere it is the
-/// diary.
+/// game can be added there. On "Zerados" it is added finished, with its playthrough. The accounts
+/// bring their games by themselves, so elsewhere it is the diary.
 fn add_game(wishes: bool, window: &mut Window, cx: &mut App) {
+    if !wishes && AppState::get(cx).route == Route::Shelf(Shelf::Finished) {
+        return AddGame::open_finished("", window, cx);
+    }
     let status = if wishes {
         GameStatus::Wishlist
     } else {
@@ -386,22 +390,23 @@ fn add_game(wishes: bool, window: &mut Window, cx: &mut App) {
     AddGame::open(status, window, cx);
 }
 
-/// Adds an anime to the shelf in sight, else to those meant to be watched.
+/// Adds an anime to the shelf in sight, or as watched on "Assistidos", else to those meant to be
+/// watched.
 fn add_anime(window: &mut Window, cx: &mut App) {
-    let status = match AppState::get(cx).route {
-        Route::AnimeShelf(shelf) => shelf.status(),
+    let shelf = match AppState::get(cx).route {
+        Route::AnimeShelf(shelf) => Some(shelf),
         _ => None,
     };
-    AddAnime::open(status, window, cx);
+    AddAnime::open(shelf, window, cx);
 }
 
-/// Adds a manga to the shelf in sight, else to those meant to be read.
+/// Adds a manga to the shelf in sight, or as read on "Lidos", else to those meant to be read.
 fn add_manga(window: &mut Window, cx: &mut App) {
-    let status = match AppState::get(cx).route {
-        Route::MangaShelf(shelf) => shelf.status(),
+    let shelf = match AppState::get(cx).route {
+        Route::MangaShelf(shelf) => Some(shelf),
         _ => None,
     };
-    AddManga::open(status, window, cx);
+    AddManga::open(shelf, window, cx);
 }
 
 /// Side of the arrows, the easiest of the small buttons to miss.

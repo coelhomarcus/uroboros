@@ -5,7 +5,8 @@ use chrono::NaiveDate;
 use reqwest::Client;
 use serde::Deserialize;
 use uroboros_shared::{
-    AnimeFormat, AnimeResult, AnimeSeason, MalStats, MangaFormat, MangaResult, MediaSource,
+    AnimeFormat, AnimeResult, AnimeSeason, MalStats, MangaFormat, MangaResult, MediaKind,
+    MediaSource,
 };
 
 use super::{fetch_json, fetch_known};
@@ -116,6 +117,11 @@ impl Mal {
         }
     }
 
+    /// Whether it would search for `query`: it refuses one shorter than three letters.
+    pub fn takes(query: &str) -> bool {
+        query.chars().count() >= SHORTEST_QUERY
+    }
+
     pub fn is_configured(&self) -> bool {
         self.client_id.is_some()
     }
@@ -141,9 +147,9 @@ impl Mal {
         Ok(node.map(Node::into_manga))
     }
 
-    /// How the users of MyAnimeList rate an anime, or a manga with `kind` "manga", now.
-    pub async fn stats(&self, kind: &str, id: i64) -> Result<Option<MalStats>> {
-        let rated: Option<Rated> = self.one(kind, id, STATS_FIELDS).await?;
+    /// How the users of MyAnimeList rate an anime or a manga now.
+    pub async fn stats(&self, kind: MediaKind, id: i64) -> Result<Option<MalStats>> {
+        let rated: Option<Rated> = self.one(kind.as_str(), id, STATS_FIELDS).await?;
         Ok(rated.map(|rated| MalStats {
             mean: rated.mean.filter(|mean| *mean > 0.),
             rank: rated.rank,
@@ -154,7 +160,7 @@ impl Mal {
 
     async fn search(&self, kind: &str, fields: &str, query: &str) -> Result<Vec<Node>> {
         let client_id = self.client_id()?;
-        if query.chars().count() < SHORTEST_QUERY {
+        if !Self::takes(query) {
             return Ok(vec![]);
         }
         let request = (self.http.get(format!("{}/{kind}", self.api)))
@@ -231,7 +237,6 @@ impl Node {
             title,
             title_romaji,
             title_native,
-            synonyms: vec![],
             format: self.media_type.as_deref().and_then(anime_format),
             episodes: self.num_episodes.filter(|count| *count > 0),
             season: (season.as_ref())
@@ -252,7 +257,6 @@ impl Node {
             cover_url: self.cover(),
             cover_explicit: self.is_explicit(),
             banner_url: None,
-            next_episode: None,
         }
     }
 

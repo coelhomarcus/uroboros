@@ -11,14 +11,14 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Anime, AnimeInput, AnimeStatus, WatchEntry};
+use uroboros_shared::{Anime, AnimeInput, AnimeStatus, MediaKind, WatchEntry};
 
 use crate::{
     edit::Edit,
     format,
     menu::{Menu, MenuItem},
     nav::{AnimeShelf, Route},
-    state::{AppState, Phase, change, submit},
+    state::{AppState, Phase, change, save_media, submit},
     toast,
     views::{
         add_anime::AddAnime,
@@ -73,7 +73,7 @@ const EVERY: Sorts = &[
     (Sort::Aired, "Estreia", IconName::CalendarDays),
 ];
 const WATCHING: Sorts = &[
-    (Sort::Updated, "Vistos por último", IconName::Play),
+    (Sort::Updated, "Atualizados por último", IconName::Play),
     (Sort::Added, "Adicionados por último", IconName::Plus),
     (Sort::Title, "Título", IconName::ArrowDownAZ),
 ];
@@ -384,7 +384,7 @@ fn action(cx: &App) -> AnyElement {
         .disabled(!is_ready)
         .on_click(|_, window, cx| {
             let shelf = match AppState::get(cx).route {
-                Route::AnimeShelf(shelf) => shelf.status(),
+                Route::AnimeShelf(shelf) => Some(shelf),
                 _ => None,
             };
             AddAnime::open(shelf, window, cx);
@@ -451,13 +451,28 @@ impl Render for AnimeView {
 
 /// Changes an anime as the user asked and says so.
 pub fn save(id: i64, input: AnimeInput, message: &'static str, window: &mut Window, cx: &mut App) {
-    change(window, cx, message, move |api| async move {
-        api.update_anime(id, input).await
-    });
+    save_media(
+        MediaKind::Anime,
+        id,
+        window,
+        cx,
+        move |api| async move { api.update_anime(id, input).await },
+        move |result, window, cx| {
+            if let Ok(saved) = result {
+                toast::success(message, window, cx);
+                let edit = Edit::from(saved);
+                AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
+            }
+        },
+    );
 }
 
 /// Puts an anime on another shelf.
 pub fn set_status(anime: &Anime, status: Option<AnimeStatus>, window: &mut Window, cx: &mut App) {
+    // What it is now: the menu was built before the last change came in.
+    let Some(anime) = AppState::get(cx).anime(anime.id).cloned() else {
+        return;
+    };
     let mut input = anime.data.clone();
     if status == Some(AnimeStatus::Watching) && input.status != status {
         input.started_on = input.started_on.or(Some(Local::now().date_naive()));

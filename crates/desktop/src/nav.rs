@@ -365,7 +365,7 @@ impl Route {
         })
     }
 
-    /// The page of one game or anime, which the arrows and Esc leave.
+    /// The page of one game, anime or manga, which the arrows and Esc leave.
     pub fn is_page_of_one(self) -> bool {
         matches!(
             self,

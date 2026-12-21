@@ -3,6 +3,7 @@
 
 use gpui_kit::component::h_flex;
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::MediaKind;
 
 use crate::{
     format,
@@ -13,10 +14,16 @@ use crate::{
 
 /// The card, when MyAnimeList can be asked and knows what the page shows. Its lines are there from
 /// the start, so nothing moves when the numbers come.
-pub fn card(is_manga: bool, mal_id: Option<i64>, cx: &App) -> Option<Div> {
+pub fn card(kind: MediaKind, mal_id: Option<i64>, cx: &mut App) -> Option<Div> {
+    let mal_id = mal_id.filter(|_| AppState::get(cx).integrations.mal)?;
+    if !AppState::get(cx).mal_stats.contains_key(&(kind, mal_id)) {
+        // Not asked yet, such as when the key was saved with the page open: asked once now.
+        cx.defer(move |cx| {
+            AppState::global(cx).update(cx, |state, cx| state.load_mal_stats(kind, mal_id, cx));
+        });
+    }
     let state = AppState::get(cx);
-    let mal_id = mal_id.filter(|_| state.integrations.mal)?;
-    let stats = state.mal_stats.get(&(is_manga, mal_id));
+    let stats = state.mal_stats.get(&(kind, mal_id));
     let value = |text: Option<String>| -> AnyElement {
         match stats {
             None | Some(Loaded::Pending) => h_flex()
@@ -68,7 +75,7 @@ pub fn card(is_manga: bool, mal_id: Option<i64>, cx: &App) -> Option<Div> {
     )
 }
 
-/// Its page on MyAnimeList, `kind` being "anime" or "manga".
-pub fn page(kind: &str, mal_id: i64) -> String {
-    format!("https://myanimelist.net/{kind}/{mal_id}")
+/// Its page on MyAnimeList.
+pub fn page(kind: MediaKind, mal_id: i64) -> String {
+    format!("https://myanimelist.net/{}/{mal_id}", kind.as_str())
 }

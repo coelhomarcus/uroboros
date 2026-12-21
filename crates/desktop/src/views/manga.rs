@@ -11,14 +11,14 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Manga, MangaInput, MangaStatus, ReadEntry};
+use uroboros_shared::{Manga, MangaInput, MangaStatus, MediaKind, ReadEntry};
 
 use crate::{
     edit::Edit,
     format,
     menu::{Menu, MenuItem},
     nav::{MangaShelf, Route},
-    state::{AppState, Phase, change, submit},
+    state::{AppState, Phase, change, save_media, submit},
     toast,
     views::{
         add_manga::AddManga,
@@ -72,12 +72,12 @@ const EVERY: Sorts = &[
     (Sort::Title, "Título", IconName::ArrowDownAZ),
     (Sort::Aired, "Publicação", IconName::CalendarDays),
 ];
-const WATCHING: Sorts = &[
-    (Sort::Updated, "Lidos recentemente", IconName::BookOpen),
+const READING: Sorts = &[
+    (Sort::Updated, "Atualizados por último", IconName::BookOpen),
     (Sort::Added, "Adicionados por último", IconName::Plus),
     (Sort::Title, "Título", IconName::ArrowDownAZ),
 ];
-const WATCHED: Sorts = &[
+const READ: Sorts = &[
     (Sort::Read, "Lidos por último", IconName::CircleCheck),
     (Sort::Rating, "Maior nota", IconName::Star),
     (Sort::Title, "Título", IconName::ArrowDownAZ),
@@ -91,8 +91,8 @@ const OTHERS: Sorts = &[
 fn sorts_of(shelf: Option<MangaShelf>) -> Sorts {
     match shelf {
         None => EVERY,
-        Some(MangaShelf::Reading) => WATCHING,
-        Some(MangaShelf::Read) => WATCHED,
+        Some(MangaShelf::Reading) => READING,
+        Some(MangaShelf::Read) => READ,
         Some(_) => OTHERS,
     }
 }
@@ -376,7 +376,7 @@ fn action(cx: &App) -> AnyElement {
         .disabled(!is_ready)
         .on_click(|_, window, cx| {
             let shelf = match AppState::get(cx).route {
-                Route::MangaShelf(shelf) => shelf.status(),
+                Route::MangaShelf(shelf) => Some(shelf),
                 _ => None,
             };
             AddManga::open(shelf, window, cx);
@@ -443,13 +443,28 @@ impl Render for MangaView {
 
 /// Changes a manga as the user asked and says so.
 pub fn save(id: i64, input: MangaInput, message: &'static str, window: &mut Window, cx: &mut App) {
-    change(window, cx, message, move |api| async move {
-        api.update_manga(id, input).await
-    });
+    save_media(
+        MediaKind::Manga,
+        id,
+        window,
+        cx,
+        move |api| async move { api.update_manga(id, input).await },
+        move |result, window, cx| {
+            if let Ok(saved) = result {
+                toast::success(message, window, cx);
+                let edit = Edit::from(saved);
+                AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
+            }
+        },
+    );
 }
 
 /// Puts a manga on another shelf.
 pub fn set_status(manga: &Manga, status: Option<MangaStatus>, window: &mut Window, cx: &mut App) {
+    // What it is now: the menu was built before the last change came in.
+    let Some(manga) = AppState::get(cx).manga(manga.id).cloned() else {
+        return;
+    };
     let mut input = manga.data.clone();
     if status == Some(MangaStatus::Reading) && input.status != status {
         input.started_on = input.started_on.or(Some(Local::now().date_naive()));
@@ -466,7 +481,7 @@ pub fn remove(manga: &Manga, window: &mut Window, cx: &mut App) {
         0 => String::new(),
         n => format!(
             " e {}",
-            format::count(n, "registro de lido", "registros de lido")
+            format::count(n, "registro de leitura", "registros de leitura")
         ),
     };
     confirm_removal(

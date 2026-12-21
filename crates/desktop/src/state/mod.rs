@@ -8,7 +8,7 @@ mod navigation;
 mod prices;
 
 pub use actions::{
-    add_to_catalogue, change, change_game, remove_game, save_logo_place, set_hidden,
+    add_to_catalogue, change, change_game, remove_game, save_logo_place, save_media, set_hidden,
     show_all_hidden, submit, sync_account, sync_accounts, undo_game,
 };
 
@@ -167,9 +167,11 @@ pub struct AppState {
     /// The logos and banners looked up for the pages opened since the app started, by what they are
     /// looked up by: the title and the Steam app.
     pub page_art: HashMap<(String, Option<i64>), Loaded<PageArt>>,
-    /// How MyAnimeList rates the anime and manga opened since the app started, by whether it is a
-    /// manga and its id there. Never saved: the numbers change.
-    pub mal_stats: HashMap<(bool, i64), Loaded<uroboros_shared::MalStats>>,
+    /// How MyAnimeList rates the anime and manga opened since the app started, by what they are and
+    /// their id there. Never saved: the numbers change.
+    pub mal_stats: HashMap<(uroboros_shared::MediaKind, i64), Loaded<uroboros_shared::MalStats>>,
+    /// The anime and manga with a change on its way, which takes no other until it is done.
+    saving_media: std::collections::HashSet<(uroboros_shared::MediaKind, i64)>,
     /// The icon of each game asked for, by its id: `None` once looked for and not found.
     pub icons: HashMap<i64, Option<String>>,
     /// How far the check of the art of every page went, while it runs: done and in all.
@@ -231,6 +233,7 @@ impl AppState {
             achievements: HashMap::new(),
             page_art: HashMap::new(),
             mal_stats: HashMap::new(),
+            saving_media: std::collections::HashSet::new(),
             icons: HashMap::new(),
             page_art_check: None,
             boxes: HashMap::new(),
@@ -439,22 +442,27 @@ impl AppState {
         self.index.game(&self.library, id)
     }
 
+    /// Whether an anime or a manga has a change on its way: its buttons wait for it.
+    pub fn is_saving(&self, kind: uroboros_shared::MediaKind, id: i64) -> bool {
+        self.saving_media.contains(&(kind, id))
+    }
+
     pub fn manga(&self, id: i64) -> Option<&uroboros_shared::Manga> {
-        self.library.manga.iter().find(|manga| manga.id == id)
+        self.index.manga(&self.library, id)
     }
 
     /// Each time a manga was read to its end, the latest first.
     pub fn reads_of(&self, manga_id: i64) -> impl Iterator<Item = &uroboros_shared::ReadEntry> {
-        (self.library.read.iter()).filter(move |entry| entry.data.manga_id == manga_id)
+        self.index.reads_of(&self.library, manga_id)
     }
 
     pub fn anime(&self, id: i64) -> Option<&uroboros_shared::Anime> {
-        self.library.anime.iter().find(|anime| anime.id == id)
+        self.index.anime(&self.library, id)
     }
 
     /// Each time an anime was watched to its end, the latest first.
     pub fn watches_of(&self, anime_id: i64) -> impl Iterator<Item = &uroboros_shared::WatchEntry> {
-        (self.library.watched.iter()).filter(move |entry| entry.data.anime_id == anime_id)
+        self.index.watches_of(&self.library, anime_id)
     }
 
     pub fn finished_of(&self, game_id: i64) -> impl Iterator<Item = &FinishedEntry> {

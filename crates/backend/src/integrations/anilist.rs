@@ -1,13 +1,13 @@
 //! AniList: what describes an anime or a manga, by its GraphQL API. Reading it is public, so it needs
 //! no key and no account is ever read: the catalogue of both is filled by hand.
 
-use chrono::{DateTime, NaiveDate};
+use chrono::NaiveDate;
 use reqwest::Client;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use uroboros_shared::{
-    AnimeFormat, AnimeResult, AnimeSeason, MangaFormat, MangaResult, MediaSource, NextEpisode,
+    AnimeFormat, AnimeResult, AnimeSeason, MangaFormat, MangaResult, MediaSource,
 };
 
 use super::{fetch_json, fetch_known};
@@ -30,13 +30,12 @@ const MANGA_FIELDS: &str = "
 
 /// The fields of an anime the catalogue keeps, in every query.
 const MEDIA_FIELDS: &str = "
-    id idMal format episodes season seasonYear genres isAdult bannerImage synonyms
+    id idMal format episodes season seasonYear genres isAdult bannerImage
     title { romaji english native }
     startDate { year month day }
     studios(isMain: true) { nodes { name } }
     description(asHtml: false)
     coverImage { extraLarge large }
-    nextAiringEpisode { episode airingAt }
 ";
 
 pub struct AniList {
@@ -88,14 +87,11 @@ struct Media {
     studios: Option<Studios>,
     #[serde(default)]
     genres: Vec<String>,
-    #[serde(default)]
-    synonyms: Vec<String>,
     description: Option<String>,
     cover_image: Option<Cover>,
     banner_image: Option<String>,
     #[serde(default)]
     is_adult: bool,
-    next_airing_episode: Option<Airing>,
     chapters: Option<u32>,
     volumes: Option<u32>,
     country_of_origin: Option<String>,
@@ -155,14 +151,6 @@ struct Studio {
 struct Cover {
     extra_large: Option<String>,
     large: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Airing {
-    episode: u32,
-    /// Seconds since the epoch.
-    airing_at: i64,
 }
 
 impl AniList {
@@ -305,7 +293,6 @@ impl Media {
             title,
             title_romaji: romaji,
             title_native: native,
-            synonyms: self.synonyms,
             format: self.format.as_deref().and_then(format),
             episodes: self.episodes.filter(|count| *count > 0),
             season: self.season.as_deref().and_then(season),
@@ -324,12 +311,6 @@ impl Media {
             cover_url: cover,
             cover_explicit: self.is_adult,
             banner_url: self.banner_image,
-            next_episode: self.next_airing_episode.and_then(|airing| {
-                Some(NextEpisode {
-                    episode: airing.episode,
-                    airs_at: DateTime::from_timestamp(airing.airing_at, 0)?,
-                })
-            }),
         }
     }
 }
@@ -375,7 +356,7 @@ fn season(value: &str) -> Option<AnimeSeason> {
 
 /// The description as text. Even without HTML, AniList leaves line breaks and emphasis as tags.
 fn plain(description: &str) -> String {
-    let with_breaks = description
+    let with_breaks = without_spoilers(description)
         .replace("<br>", "\n")
         .replace("<br/>", "\n")
         .replace("<br />", "\n");
@@ -402,7 +383,43 @@ fn plain(description: &str) -> String {
             lines.push(line);
         }
     }
-    lines.join("\n").trim().to_owned()
+    decode_entities(lines.join("\n").trim())
+}
+
+/// Takes out what AniList marks as a spoiler, `~!` to `!~`: a synopsis is read before watching.
+fn without_spoilers(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("~!") {
+        kept.push_str(&rest[..start]);
+        rest = match rest[start..].find("!~") {
+            Some(end) => &rest[start + end + 2..],
+            // Never closed: the rest is the spoiler.
+            None => "",
+        };
+    }
+    kept.push_str(rest);
+    kept
+}
+
+/// The characters AniList leaves written as HTML entities.
+fn decode_entities(text: &str) -> String {
+    const ENTITIES: [(&str, &str); 7] = [
+        ("&quot;", "\""),
+        ("&#039;", "'"),
+        ("&#39;", "'"),
+        ("&apos;", "'"),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&nbsp;", " "),
+    ];
+    let decoded = ENTITIES
+        .iter()
+        .fold(text.to_owned(), |text, (entity, character)| {
+            text.replace(entity, character)
+        });
+    // Last, so that an ampersand it brings back is not read as the start of another.
+    decoded.replace("&amp;", "&")
 }
 
 #[cfg(test)]
@@ -415,6 +432,15 @@ mod tests {
             plain("A <i>quiet</i> town.<br>\n<br>\nThen 3 < 4.<br>(Source: Crunchyroll)"),
             "A quiet town.\n\nThen 3 < 4.\n(Source: Crunchyroll)"
         );
+    }
+
+    #[test]
+    fn spoilers_and_entities_do_not_reach_the_synopsis() {
+        assert_eq!(
+            plain("Tom &amp; Jerry&#039;s ~!he dies!~ story.<br>~!unclosed"),
+            "Tom & Jerry's  story."
+        );
+        assert_eq!(decode_entities("&amp;lt;"), "&lt;");
     }
 
     #[test]

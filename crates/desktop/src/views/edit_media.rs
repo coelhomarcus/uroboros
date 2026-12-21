@@ -1,0 +1,240 @@
+//! Dialog to change what an anime or a manga is: its title, how many episodes, chapters or volumes it
+//! has, and what the user wrote of it. Where it stands and how far the user got change on its page;
+//! what describes it, on AniList or MyAnimeList.
+
+use gpui_kit::component::{
+    WindowExt as _, h_flex,
+    input::{Input, InputState, Textarea, TextareaState},
+    v_flex,
+};
+use gpui_kit::{prelude::*, *};
+use uroboros_shared::MediaKind;
+
+use crate::{
+    edit::Edit,
+    state::{AppState, notify_error, save_media},
+    theme, toast,
+    views::game_form::text_input,
+    widgets::{dialog_title, field, form_footer, open_form_dialog},
+};
+
+/// Everything the user can change in the form.
+type Fields = [SharedString; 4];
+
+pub struct EditMedia {
+    kind: MediaKind,
+    id: i64,
+    title: Entity<InputState>,
+    /// Episodes of an anime, chapters of a manga.
+    total: Entity<InputState>,
+    /// Of a manga only.
+    volumes: Entity<InputState>,
+    notes: Entity<TextareaState>,
+    saving: bool,
+    opened: Option<Fields>,
+}
+
+/// What the form starts from, as the catalogue has it now.
+struct Shown {
+    title: String,
+    total: Option<u32>,
+    volumes: Option<u32>,
+    notes: String,
+}
+
+impl EditMedia {
+    pub fn open(kind: MediaKind, id: i64, window: &mut Window, cx: &mut App) {
+        let state = AppState::get(cx);
+        let shown = match kind {
+            MediaKind::Anime => state.anime(id).map(|anime| Shown {
+                title: anime.data.title.clone(),
+                total: anime.data.episodes,
+                volumes: None,
+                notes: anime.data.notes.clone(),
+            }),
+            MediaKind::Manga => state.manga(id).map(|manga| Shown {
+                title: manga.data.title.clone(),
+                total: manga.data.chapters,
+                volumes: manga.data.volumes,
+                notes: manga.data.notes.clone(),
+            }),
+        };
+        let Some(shown) = shown else {
+            return;
+        };
+        let name: SharedString = shown.title.clone().into();
+        let form = cx.new(|cx| Self::new(kind, id, shown, window, cx));
+        let edited = form.clone();
+        let is_dirty = move |cx: &App| edited.read(cx).is_dirty(cx);
+        let action = match kind {
+            MediaKind::Anime => "Editar anime",
+            MediaKind::Manga => "Editar mangá",
+        };
+        open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
+            let on_enter = form.clone();
+            let saved = form.clone();
+            let saving = form.read(cx).saving;
+            dialog
+                .title(dialog_title(action, Some(name.clone())))
+                .w(theme::DIALOG_SM)
+                .centered()
+                .footer(form_footer(None, "Salvar", saving, move |window, cx| {
+                    saved.update(cx, |form, cx| form.save(window, cx));
+                }))
+                .on_ok(move |_, window, cx| {
+                    on_enter.update(cx, |form, cx| form.save(window, cx));
+                    false
+                })
+                .child(form.clone())
+        });
+    }
+
+    fn new(
+        kind: MediaKind,
+        id: i64,
+        shown: Shown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let number = |value: Option<u32>| value.map(|n| n.to_string()).unwrap_or_default();
+        let mut form = Self {
+            kind,
+            id,
+            title: text_input(&shown.title, "Título", window, cx),
+            total: text_input(&number(shown.total), "Não se sabe", window, cx),
+            volumes: text_input(&number(shown.volumes), "Não se sabe", window, cx),
+            notes: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(5)
+                    .placeholder("O que quiser lembrar: onde assistir, com quem, de onde parou...")
+                    .default_value(shown.notes)
+            }),
+            saving: false,
+            opened: None,
+        };
+        form.opened = Some(form.fields(cx));
+        form
+    }
+
+    fn fields(&self, cx: &App) -> Fields {
+        [
+            self.title.read(cx).value(),
+            self.total.read(cx).value(),
+            self.volumes.read(cx).value(),
+            self.notes.read(cx).value(),
+        ]
+    }
+
+    fn is_dirty(&self, cx: &App) -> bool {
+        self.opened.as_ref() != Some(&self.fields(cx))
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let title = self.title.read(cx).value().trim().to_owned();
+        if title.is_empty() {
+            return notify_error("O título não pode ficar vazio.", window, cx);
+        }
+        let count = |input: &Entity<InputState>| -> Result<Option<u32>, ()> {
+            let text = input.read(cx).value();
+            let text = text.trim();
+            match text {
+                "" => Ok(None),
+                _ => text
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .map(Some)
+                    .ok_or(()),
+            }
+        };
+        let (Ok(total), Ok(volumes)) = (count(&self.total), count(&self.volumes)) else {
+            return notify_error(
+                "Use um número inteiro maior que zero, ou deixe vazio.",
+                window,
+                cx,
+            );
+        };
+        let notes = self.notes.read(cx).value().trim().to_owned();
+        let (kind, id) = (self.kind, self.id);
+        let state = AppState::get(cx);
+        // What it is now, with only what the form changes: where it stands stays as it is.
+        let request = match kind {
+            MediaKind::Anime => state.anime(id).map(|anime| {
+                let mut input = anime.data.clone();
+                input.title = title;
+                input.episodes = total;
+                input.notes = notes;
+                input.progress = total.map_or(input.progress, |total| input.progress.min(total));
+                Request::Anime(Box::new(input))
+            }),
+            MediaKind::Manga => state.manga(id).map(|manga| {
+                let mut input = manga.data.clone();
+                input.title = title;
+                input.chapters = total;
+                input.volumes = volumes;
+                input.notes = notes;
+                let total = input.total();
+                input.progress = total.map_or(input.progress, |total| input.progress.min(total));
+                Request::Manga(Box::new(input))
+            }),
+        };
+        let Some(request) = request else {
+            return;
+        };
+        self.saving = true;
+        cx.notify();
+        let form = cx.entity().downgrade();
+        save_media(
+            kind,
+            id,
+            window,
+            cx,
+            move |api| async move {
+                match request {
+                    Request::Anime(input) => api.update_anime(id, *input).await.map(Edit::from),
+                    Request::Manga(input) => api.update_manga(id, *input).await.map(Edit::from),
+                }
+            },
+            move |result, window, cx| {
+                form.update(cx, |form, cx| {
+                    form.saving = false;
+                    cx.notify();
+                })
+                .ok();
+                if let Ok(edit) = result {
+                    window.close_dialog(cx);
+                    toast::success("Alterações salvas", window, cx);
+                    AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
+                }
+            },
+        );
+    }
+}
+
+enum Request {
+    Anime(Box<uroboros_shared::AnimeInput>),
+    Manga(Box<uroboros_shared::MangaInput>),
+}
+
+impl Render for EditMedia {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let counts = match self.kind {
+            MediaKind::Anime => {
+                h_flex().child(field("Episódios", Input::new(&self.total)).flex_1())
+            }
+            MediaKind::Manga => h_flex()
+                .gap_3()
+                .child(field("Capítulos", Input::new(&self.total)).flex_1())
+                .child(field("Volumes", Input::new(&self.volumes)).flex_1()),
+        };
+        v_flex()
+            .pt_2()
+            .gap_5()
+            .child(field("Título", Input::new(&self.title)))
+            .child(counts)
+            .child(field("Anotações", Textarea::new(&self.notes)))
+    }
+}

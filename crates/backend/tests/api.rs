@@ -4076,7 +4076,6 @@ async fn anime_are_looked_up_on_anilist_without_a_key() {
         first.summary.as_deref(),
         Some("After the party defeated the Demon King...\n\n(Source: Crunchyroll)")
     );
-    assert_eq!(first.next_episode.map(|next| next.episode), Some(5));
     // Without an English title, the romaji is the title and is not repeated.
     assert_eq!(found[1].title, "Only Romaji");
     assert_eq!(found[1].title_romaji, None);
@@ -4526,4 +4525,91 @@ async fn myanimelist_without_a_client_id_says_so_and_anilist_errors_stay() {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     let status: IntegrationStatus = app.ok(Method::GET, "/api/integrations", Value::Null).await;
     assert!(!status.mal);
+}
+
+#[tokio::test]
+async fn an_id_of_myanimelist_is_kept_once_but_never_locks_what_has_it() {
+    let app = TestApp::new().await;
+    let first: Anime = app
+        .ok(
+            Method::POST,
+            "/api/anime",
+            json!({ "title": "Frieren", "mal_id": 52991, "episodes": 28 }),
+        )
+        .await;
+    let second: Anime = app
+        .ok(Method::POST, "/api/anime", json!({ "title": "Só o nome" }))
+        .await;
+    // Linking another to the same anime of MyAnimeList is refused.
+    let (status, _) = app
+        .send(
+            Method::PUT,
+            &format!("/api/anime/{}", second.id),
+            Body::from(json!({ "title": "Só o nome", "mal_id": 52991 }).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // The one that has it changes as it likes.
+    let mut counted = first.data.clone();
+    counted.progress = 3;
+    let counted: Anime = app
+        .ok(
+            Method::PUT,
+            &format!("/api/anime/{}", first.id),
+            json!(counted),
+        )
+        .await;
+    assert_eq!(counted.data.progress, 3);
+
+    // A backup with the same id of MyAnimeList twice would lock both: it is refused.
+    let mut backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    backup.anime[1].data.mal_id = Some(52991);
+    let body = serde_json::to_string(&backup).unwrap();
+    let (status, _) = app.send(Method::POST, "/api/restore", body.into()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn when_myanimelist_cannot_answer_for_anilist_its_failure_is_what_shows() {
+    let app = TestApp::new().await;
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mal/anime"))
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&app.providers)
+        .await;
+    // MyAnimeList fails too: the error of AniList, asked first, stays.
+    let (status, body) = app
+        .send(Method::GET, "/api/anime/search?q=frieren", Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(String::from_utf8_lossy(&body).contains("AniList"));
+    // Too short for MyAnimeList: no empty list hides the failure.
+    let (status, _) = app
+        .send(Method::GET, "/api/anime/search?q=86", Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn a_light_novel_whose_chapters_nobody_counts_is_counted_by_volume() {
+    let app = TestApp::new().await;
+    let novel: Manga = app
+        .ok(
+            Method::POST,
+            "/api/manga",
+            json!({ "title": "Mushoku Tensei", "format": "novel", "volumes": 26, "progress": 26 }),
+        )
+        .await;
+    let uri = format!("/api/manga/{}", novel.id);
+    let mut too_far = novel.data.clone();
+    too_far.progress = 27;
+    let (status, _) = app
+        .send(Method::PUT, &uri, Body::from(json!(too_far).to_string()))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }

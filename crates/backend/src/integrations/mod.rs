@@ -1,4 +1,4 @@
-//! Clients for third-party services: of games, and AniList for anime.
+//! Clients for third-party services: of games, and AniList and MyAnimeList for anime and manga.
 
 mod anilist;
 mod deepl;
@@ -24,9 +24,9 @@ use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, AnimeResult,
     Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FoundOffer, FriendOwner,
-    FriendsProblem, IntegrationStatus, MalStats, MangaResult, MediaSource, NewsItem, PageArt,
-    Platform, PlatformGame, PlayStationOffer, Provider, SearchResult, Showcase, StorePrice,
-    TimeToBeat,
+    FriendsProblem, IntegrationStatus, MalStats, MangaResult, MediaKind, MediaSource, NewsItem,
+    PageArt, Platform, PlatformGame, PlayStationOffer, Provider, SearchResult, Showcase,
+    StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -294,9 +294,12 @@ impl Integrations {
         match source {
             MediaSource::Mal => self.mal.search_anime(query).await,
             MediaSource::Anilist => match self.anilist.search(query).await {
-                Err(error) if self.mal.is_configured() => {
+                Err(error) if self.falls_back(query) => {
                     tracing::warn!(%error, "AniList failed, searching MyAnimeList instead");
-                    self.mal.search_anime(query).await.map_err(|_| error)
+                    self.mal.search_anime(query).await.map_err(|mal| {
+                        tracing::warn!(error = %mal, "MyAnimeList failed too");
+                        error
+                    })
                 }
                 found => found,
             },
@@ -308,10 +311,15 @@ impl Integrations {
         self.mal.anime(mal_id).await
     }
 
-    /// How the users of MyAnimeList rate an anime, or a manga when `is_manga`.
-    pub async fn mal_stats(&self, is_manga: bool, mal_id: i64) -> Result<Option<MalStats>> {
-        let kind = if is_manga { "manga" } else { "anime" };
+    /// How the users of MyAnimeList rate an anime or a manga.
+    pub async fn mal_stats(&self, kind: MediaKind, mal_id: i64) -> Result<Option<MalStats>> {
         self.mal.stats(kind, mal_id).await
+    }
+
+    /// Whether MyAnimeList can answer for AniList when it fails at `query`. One too short for it
+    /// would only hide the failure of AniList behind no results.
+    fn falls_back(&self, query: &str) -> bool {
+        self.mal.is_configured() && mal::Mal::takes(query)
     }
 
     /// What AniList says of one anime now, to bring one of the catalogue up to date.
@@ -325,9 +333,12 @@ impl Integrations {
         match source {
             MediaSource::Mal => self.mal.search_manga(query).await,
             MediaSource::Anilist => match self.anilist.search_manga(query).await {
-                Err(error) if self.mal.is_configured() => {
+                Err(error) if self.falls_back(query) => {
                     tracing::warn!(%error, "AniList failed, searching MyAnimeList instead");
-                    self.mal.search_manga(query).await.map_err(|_| error)
+                    self.mal.search_manga(query).await.map_err(|mal| {
+                        tracing::warn!(error = %mal, "MyAnimeList failed too");
+                        error
+                    })
                 }
                 found => found,
             },

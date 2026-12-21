@@ -19,7 +19,7 @@ use uroboros_shared::{
     CollectionInput, CollectionTier, ErrorBody, FinishedEntry, FinishedInput, FoundOffer,
     FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput, HidePlatformGame,
     IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga, MangaInput, MangaResult,
-    MatchReport, MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame,
+    MatchReport, MediaKind, MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame,
     PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput, RemovedGame, SearchResult,
     Showcase, StorePrice, SyncReport, Tier, Translation, TranslationRequest, WatchEntry,
     WatchInput,
@@ -184,10 +184,10 @@ impl Api {
         self.get(&format!("anime/mal/{mal_id}")).await
     }
 
-    /// How the users of MyAnimeList rate an anime, or a manga when `is_manga`, now.
-    pub async fn mal_stats(self, is_manga: bool, mal_id: i64) -> ApiResult<MalStats> {
-        let kind = if is_manga { "manga" } else { "anime" };
-        self.get(&format!("{kind}/mal/{mal_id}/stats")).await
+    /// How the users of MyAnimeList rate an anime or a manga now.
+    pub async fn mal_stats(self, kind: MediaKind, mal_id: i64) -> ApiResult<MalStats> {
+        self.get(&format!("{}/mal/{mal_id}/stats", kind.as_str()))
+            .await
     }
 
     /// What AniList says of one anime now.

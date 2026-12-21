@@ -8,10 +8,13 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Anime, Manga, ReadEntry, ReadInput, WatchEntry, WatchInput};
+use uroboros_shared::{
+    Anime, AnimeInput, Manga, MangaInput, ReadEntry, ReadInput, WatchEntry, WatchInput,
+};
 
 use crate::{
     edit::Edit,
+    nav::Route,
     state::{AppState, notify_error, submit},
     theme::{self, TypeScale as _, color},
     toast,
@@ -26,19 +29,38 @@ use crate::{
 /// Everything the user can change in the form.
 type Fields = ([SharedString; 3], Option<u8>);
 
-/// What was seen to its end.
-#[derive(Clone, Copy)]
+/// What was seen to its end: one of the catalogue, or one added with this record, which saving the
+/// form creates first. Until then nothing is in the catalogue, so giving up leaves nothing behind.
+#[derive(Clone)]
 enum Work {
     Anime(i64),
     Manga(i64),
+    NewAnime(Box<AnimeInput>),
+    NewManga(Box<MangaInput>),
 }
 
 impl Work {
+    fn is_manga(&self) -> bool {
+        matches!(self, Self::Manga(_) | Self::NewManga(_))
+    }
+
     /// Its title, cover and who made it, as the catalogue has them now.
-    fn shown(self, cx: &App) -> Option<(String, Option<String>, bool, Option<String>)> {
+    fn shown(&self, cx: &App) -> Option<(String, Option<String>, bool, Option<String>)> {
         let state = AppState::get(cx);
         match self {
-            Self::Anime(id) => state.anime(id).map(|anime| {
+            Self::NewAnime(data) => Some((
+                data.title.clone(),
+                data.cover_url.clone(),
+                data.cover_explicit,
+                data.studio.clone(),
+            )),
+            Self::NewManga(data) => Some((
+                data.title.clone(),
+                data.cover_url.clone(),
+                data.cover_explicit,
+                data.authors.clone(),
+            )),
+            Self::Anime(id) => state.anime(*id).map(|anime| {
                 let data = &anime.data;
                 (
                     data.title.clone(),
@@ -47,7 +69,7 @@ impl Work {
                     data.studio.clone(),
                 )
             }),
-            Self::Manga(id) => state.manga(id).map(|manga| {
+            Self::Manga(id) => state.manga(*id).map(|manga| {
                 let data = &manga.data;
                 (
                     data.title.clone(),
@@ -99,6 +121,31 @@ impl WatchForm {
             window,
             cx,
         );
+    }
+
+    /// Adds an anime the user has watched already, with the record of it, in one go.
+    pub fn open_new_anime(anime: AnimeInput, window: &mut Window, cx: &mut App) {
+        let title = anime.title.clone();
+        let work = Work::NewAnime(Box::new(anime));
+        let record = Self::today();
+        Self::open("Registrar assistido", work, title, None, record, window, cx);
+    }
+
+    /// Adds a manga the user has read already, with the record of it, in one go.
+    pub fn open_new_manga(manga: MangaInput, window: &mut Window, cx: &mut App) {
+        let title = manga.title.clone();
+        let work = Work::NewManga(Box::new(manga));
+        let record = Self::today();
+        Self::open("Registrar lido", work, title, None, record, window, cx);
+    }
+
+    fn today() -> Record {
+        Record {
+            started_on: None,
+            finished_on: Some(Local::now().date_naive()),
+            notes: String::new(),
+            rating: None,
+        }
     }
 
     pub fn open_edit(entry: &WatchEntry, window: &mut Window, cx: &mut App) {
@@ -204,9 +251,9 @@ impl WatchForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = match work {
-            Work::Anime(_) => "O que achou? O final, os personagens, com quem assistiu...",
-            Work::Manga(_) => "O que achou? O final, os personagens, a arte...",
+        let placeholder = match work.is_manga() {
+            false => "O que achou? O final, os personagens, com quem assistiu...",
+            true => "O que achou? O final, os personagens, a arte...",
         };
         let mut form = Self {
             work,
@@ -260,7 +307,8 @@ impl WatchForm {
         }
         let notes = self.notes.read(cx).value().trim().to_owned();
         let rating = self.rating.read(cx).rating;
-        let (entry_id, work) = (self.entry_id, self.work);
+        let (entry_id, work) = (self.entry_id, self.work.clone());
+        let is_manga = work.is_manga();
         self.saving = true;
         cx.notify();
         let form = cx.entity().downgrade();
@@ -268,34 +316,68 @@ impl WatchForm {
             window,
             cx,
             move |api| async move {
-                Ok(match work {
-                    Work::Anime(anime_id) => {
-                        let input = WatchInput {
-                            anime_id,
-                            started_on,
-                            finished_on,
-                            notes,
-                            rating,
-                        };
-                        match entry_id {
-                            Some(id) => Edit::Watch(api.update_watch(id, input).await?),
-                            None => Edit::WatchCreated(api.create_watch(input).await?),
-                        }
+                // What is new is added first, then its record: the one is no use without the other.
+                let mut edits = Vec::new();
+                let mut opened = None;
+                let id = match work {
+                    Work::Anime(id) | Work::Manga(id) => id,
+                    Work::NewAnime(input) => {
+                        let anime = api.create_anime(*input).await?;
+                        opened = Some(Route::AnimePage(anime.id));
+                        let id = anime.id;
+                        edits.push(Edit::from(anime));
+                        id
                     }
-                    Work::Manga(manga_id) => {
-                        let input = ReadInput {
-                            manga_id,
-                            started_on,
-                            finished_on,
-                            notes,
-                            rating,
-                        };
-                        match entry_id {
-                            Some(id) => Edit::Read(api.update_read(id, input).await?),
-                            None => Edit::ReadCreated(api.create_read(input).await?),
-                        }
+                    Work::NewManga(input) => {
+                        let manga = api.create_manga(*input).await?;
+                        opened = Some(Route::MangaPage(manga.id));
+                        let id = manga.id;
+                        edits.push(Edit::from(manga));
+                        id
                     }
-                })
+                };
+                let recorded = if is_manga {
+                    let input = ReadInput {
+                        manga_id: id,
+                        started_on,
+                        finished_on,
+                        notes,
+                        rating,
+                    };
+                    match entry_id {
+                        Some(id) => api.update_read(id, input).await.map(Edit::Read),
+                        None => api.create_read(input).await.map(Edit::ReadCreated),
+                    }
+                } else {
+                    let input = WatchInput {
+                        anime_id: id,
+                        started_on,
+                        finished_on,
+                        notes,
+                        rating,
+                    };
+                    match entry_id {
+                        Some(id) => api.update_watch(id, input).await.map(Edit::Watch),
+                        None => api.create_watch(input).await.map(Edit::WatchCreated),
+                    }
+                };
+                // Added but not recorded: what was added is kept, and the form stays open on it
+                // with the error, to be saved again.
+                let failed = match recorded {
+                    Ok(edit) => {
+                        edits.push(edit);
+                        None
+                    }
+                    Err(error) if edits.is_empty() => return Err(error),
+                    Err(error) => {
+                        let added = match is_manga {
+                            true => Work::Manga(id),
+                            false => Work::Anime(id),
+                        };
+                        Some((error, added))
+                    }
+                };
+                Ok((edits, opened, failed))
             },
             move |result, window, cx| {
                 form.update(cx, |form, cx| {
@@ -303,26 +385,38 @@ impl WatchForm {
                     cx.notify();
                 })
                 .ok();
-                let Ok(edit) = result else {
+                let Ok((edits, opened, failed)) = result else {
                     return;
                 };
+                AppState::global(cx).update(cx, |state, cx| state.apply(edits, cx));
+                if let Some((error, added)) = failed {
+                    notify_error(error.to_string(), window, cx);
+                    form.update(cx, |form, cx| {
+                        form.work = added;
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
                 window.close_dialog(cx);
-                match (entry_id, work) {
-                    (None, Work::Anime(_)) => toast::finished("Assistido registrado", window, cx),
-                    (None, Work::Manga(_)) => toast::finished("Lido registrado", window, cx),
+                match (entry_id, is_manga) {
+                    (None, false) => toast::finished("Assistido registrado", window, cx),
+                    (None, true) => toast::finished("Lido registrado", window, cx),
                     (Some(_), _) => toast::success("Registro atualizado", window, cx),
                 }
-                AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
+                if let Some(route) = opened {
+                    AppState::navigate(route, cx);
+                }
             },
         );
     }
 
     fn footer(form: &Entity<Self>, cx: &App) -> Div {
         let this = form.read(cx);
-        let label = match (this.entry_id, this.work) {
+        let label = match (this.entry_id, this.work.is_manga()) {
             (Some(_), _) => "Salvar",
-            (None, Work::Anime(_)) => "Registrar assistido",
-            (None, Work::Manga(_)) => "Registrar lido",
+            (None, false) => "Registrar assistido",
+            (None, true) => "Registrar lido",
         };
         let saving = this.saving;
         let form = form.clone();

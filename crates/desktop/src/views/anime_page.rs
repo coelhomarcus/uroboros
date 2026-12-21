@@ -1,88 +1,35 @@
-//! The page of an anime, laid out as that of a game: the banner with its name over it, where it stands
-//! and how far the user is beside it, and two columns under them, what is read on the left and what
-//! it is on the right.
+//! The page of an anime: what it fills in of the layout of [`super::media_page`], which leads with
+//! the cover as AniList does. Its shelf, the episodes the user counted, the record of each time it
+//! was seen to its end and what it is.
 
-use std::sync::Arc;
+use crate::views::{add_anime::AddAnime, edit_media::EditMedia, media_page};
 
 use chrono::Local;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Disableable as _, Selectable as _, h_flex, scroll::ScrollableElement as _, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Anime, AnimeStatus, WatchEntry};
+use uroboros_shared::{Anime, AnimeStatus, MediaKind, WatchEntry};
 
 use crate::{
     format,
-    images::{Cache, ImageSize, Picture},
     menu::{Dropdown, Menu, MenuItem},
-    shell::game_page_width,
-    state::{AppState, submit},
+    state::{AppState, save_media, submit},
     theme::{self, TypeScale as _, color},
     toast,
     views::{
         anime::{self, status_icon, status_menu},
-        game_page::banner,
         mal, manage,
-        tiles::PAGE_PADDING,
         watch_form::WatchForm,
     },
     widgets::{
-        Button, Glassy as _, action_button, aspect_ratio, block_title, empty_state, fact_card,
-        icon_only, no_art, panel, placeholder, section_title, stars, tag,
+        Button, Glassy as _, action_button, block_title, empty_state, fact_card, icon_only, panel,
+        section_title, stars, tag,
     },
 };
 
-/// From this width of the page on, what the anime is gets a column of its own.
-const WIDE_PAGE: Pixels = px(860.);
-/// Past this the lines of text are too long to follow. Only the banner goes on to the edges.
-const MAX_PAGE: Pixels = px(1560.);
-const COLUMN_GAP: Pixels = px(32.);
 const SECTION_GAP: Pixels = px(32.);
-/// Of the line with the action of the page, under the banner.
-const BAR: Pixels = px(84.);
 /// Of the side of the buttons that count episodes.
 const STEP_BUTTON: f32 = 28.;
-
-/// The widths of the page, worked out from that of the window.
-#[derive(Clone, Copy)]
-struct Room {
-    page: Pixels,
-    text: Pixels,
-    side: Pixels,
-    is_wide: bool,
-}
-
-impl Room {
-    fn of(window: &Window, cx: &App) -> Self {
-        let page = game_page_width(window, cx).min(MAX_PAGE);
-        let inner = page - PAGE_PADDING * 2.;
-        let is_wide = page >= WIDE_PAGE;
-        let side = match is_wide {
-            true => (inner * 0.3).clamp(px(280.), px(400.)).round(),
-            false => inner,
-        };
-        let text = match is_wide {
-            true => inner - side - COLUMN_GAP,
-            false => inner,
-        };
-        Self {
-            page,
-            text,
-            side,
-            is_wide,
-        }
-    }
-
-    fn centered(self) -> Div {
-        div()
-            .relative()
-            .flex_none()
-            .w(self.page)
-            .mx_auto()
-            .px(PAGE_PADDING)
-    }
-}
 
 pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(anime) = AppState::get(cx).anime(id).cloned() else {
@@ -94,164 +41,46 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element();
     };
     let watches: Vec<WatchEntry> = AppState::get(cx).watches_of(id).cloned().collect();
-    let room = Room::of(window, cx);
-    let scroll = window.use_keyed_state(
-        SharedString::from(format!("anime-scroll-{id}")),
-        cx,
-        |_, _| ScrollHandle::default(),
-    );
-    let scroll = scroll.read(cx).clone();
-
-    let bar = h_flex()
-        .size_full()
-        .gap_6()
-        .child(action(&anime, &watches))
-        .child(progress(&anime))
-        .child(div().flex_1())
-        .child(gear(&anime));
-    let about = v_flex()
-        .w(room.text)
-        .child(synopsis(&anime))
-        .child(history(&anime, &watches))
-        .children((!anime.data.notes.trim().is_empty()).then(|| notes(&anime)));
-    let side = v_flex()
-        .flex_none()
-        .w(room.side)
-        .gap_4()
-        .child(facts(&anime))
-        .children(mal::card(false, anime.data.mal_id, cx));
-    let columns = if room.is_wide {
-        h_flex()
-            .items_start()
-            .gap(COLUMN_GAP)
-            .child(about)
-            .child(side)
-    } else {
-        v_flex().child(about).child(side)
-    };
-    div()
-        .relative()
-        .size_full()
-        .child(
-            div()
-                .id(SharedString::from(format!("anime-page-{id}")))
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&scroll)
-                .child(
-                    v_flex()
-                        .child(hero(&anime, room, window, cx))
-                        .child(room.centered().h(BAR).child(bar))
-                        .child(room.centered().py_4().pb_16().child(columns)),
-                ),
-        )
-        .vertical_scrollbar(&scroll)
-        .into_any_element()
-}
-
-enum Backdrop {
-    Loading,
-    Image(Arc<RenderImage>),
-    None,
-}
-
-/// The banner of AniList, else the cover blurred into colour: even an explicit cover the user keeps
-/// hidden is only colour then.
-fn backdrop(anime: &Anime, cx: &mut App) -> Backdrop {
     let data = &anime.data;
-    if let Some(url) = data.banner_url.as_deref() {
-        match Cache::Banners.picture(url, ImageSize::Hero, cx) {
-            Picture::Ready(image) => return Backdrop::Image(image),
-            Picture::Loading => return Backdrop::Loading,
-            Picture::Missing => {}
-        }
-    }
-    match (data.cover_url.as_deref()).map(|url| Cache::Covers.picture(url, ImageSize::Blur, cx)) {
-        Some(Picture::Ready(image)) => Backdrop::Image(image),
-        Some(Picture::Loading) => Backdrop::Loading,
-        Some(Picture::Missing) | None => Backdrop::None,
-    }
-}
-
-/// The backdrop with the name of the anime over it.
-fn hero(anime: &Anime, room: Room, window: &Window, cx: &mut App) -> Div {
-    let width = game_page_width(window, cx);
-    let height = banner::height(window, cx);
-    let image = match backdrop(anime, cx) {
-        Backdrop::Image(image) => image,
-        Backdrop::Loading => {
-            return frame(height)
-                .child(
-                    placeholder()
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .rounded_none(),
-                )
-                .child(name(anime, room, height));
-        }
-        Backdrop::None => return frame(height).bg(no_art()).child(name(anime, room, height)),
+    // Watched to its end and on no shelf now: watching it again is all there is to do.
+    let done = watches.first().filter(|_| data.status.is_none());
+    let parts = media_page::Parts {
+        key: format!("anime-{id}"),
+        title: data.title.clone(),
+        other_title: (data.title_romaji.clone()).or(data.title_native.clone()),
+        banner_url: data.banner_url.clone(),
+        cover_url: data.cover_url.clone(),
+        cover_explicit: data.cover_explicit,
+        actions: match done {
+            Some(_) => watch_again(&anime),
+            None => action(&anime, &watches),
+        },
+        progress: match done {
+            Some(last) => Some(media_page::done_panel(
+                "Assistido",
+                (data.episodes)
+                    .filter(|n| *n > 1)
+                    .map(|n| format!("Todos os {n} episódios")),
+                last.data.finished_on,
+                watches.len(),
+            )),
+            None => progress(&anime, cx),
+        },
+        gear: gear(&anime).into_any_element(),
+        synopsis: synopsis(&anime),
+        side: [
+            Some(facts(&anime)),
+            mal::card(MediaKind::Anime, data.mal_id, cx),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        main: [Some(history(&anime, &watches)), notes(&anime)]
+            .into_iter()
+            .flatten()
+            .collect(),
     };
-    // As wide as the page, cut at the top and bottom: faces are mostly in the upper part.
-    let drawn = (width / aspect_ratio(&image)).max(height);
-    let top = ((height - drawn) * 0.35).min(px(0.));
-    let shade = color(theme::BACKGROUND);
-    frame(height)
-        .bg(no_art())
-        .child(
-            img(image)
-                .absolute()
-                .left_0()
-                .top(top)
-                .w(width)
-                .h(drawn)
-                .object_fit(ObjectFit::Cover),
-        )
-        .child(div().absolute().inset_0().bg(linear_gradient(
-            180.,
-            linear_color_stop(shade.opacity(0.), 0.35),
-            linear_color_stop(shade.opacity(0.92), 1.),
-        )))
-        .child(name(anime, room, height))
-}
-
-fn frame(height: Pixels) -> Div {
-    div()
-        .relative()
-        .flex_none()
-        .w_full()
-        .h(height)
-        .overflow_hidden()
-}
-
-/// The name of the anime at the bottom of the banner, with the one it has in Japanese under it.
-fn name(anime: &Anime, room: Room, height: Pixels) -> Div {
-    let other = (anime.data.title_romaji.clone()).or(anime.data.title_native.clone());
-    div().absolute().left_0().right_0().top_0().h(height).child(
-        room.centered().h_full().child(
-            v_flex()
-                .size_full()
-                .justify_end()
-                .pb_6()
-                .gap_1()
-                .child(
-                    div()
-                        .text_step(theme::DISPLAY)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(color(theme::STRONG))
-                        .line_clamp(2)
-                        .text_ellipsis()
-                        .child(anime.data.title.clone()),
-                )
-                .children(other.map(|other| {
-                    div()
-                        .text_step(theme::SECTION)
-                        .text_color(color(theme::TEXT))
-                        .truncate()
-                        .child(other)
-                })),
-        ),
-    )
+    media_page::layout(parts, window, cx)
 }
 
 /// The shelf of the anime, which changes it, and the button that records it watched.
@@ -265,6 +94,7 @@ fn action(anime: &Anime, watches: &[WatchEntry]) -> Div {
             let label = current.map_or("Sem situação", format::anime_status);
             let icon = current.map_or(IconName::CircleDashed, status_icon);
             action_button(Button::new("anime-shelf").tinted_glass(tint))
+                .w_full()
                 .icon(icon)
                 .label(label)
                 .dropdown_caret(true)
@@ -280,66 +110,93 @@ fn action(anime: &Anime, watches: &[WatchEntry]) -> Div {
             _ => "Assistiu de novo",
         })
         .on_click(move |_, window, cx| WatchForm::open_new(&recorded, window, cx));
-    h_flex().flex_none().gap_2().child(shelf).child(record)
+    v_flex()
+        .gap_2()
+        .child(shelf.w_full())
+        .child(record.w_full())
+}
+
+/// The one button of an anime watched and on no shelf: it goes back among those being watched, its
+/// count from the start.
+fn watch_again(anime: &Anime) -> Div {
+    let again = anime.clone();
+    v_flex().child(
+        action_button(Button::new("watch-again").accented())
+            .w_full()
+            .icon(IconName::Play)
+            .label("Assistir novamente")
+            .on_click(move |_, window, cx| {
+                anime::set_status(&again, Some(AnimeStatus::Watching), window, cx);
+            }),
+    )
 }
 
 /// How many episodes the user watched this time, and the buttons that count them.
-fn progress(anime: &Anime) -> Div {
+fn progress(anime: &Anime, cx: &App) -> Option<Div> {
     let data = &anime.data;
+    // A count on its way: the next one waits for it.
+    let busy = AppState::get(cx).is_saving(MediaKind::Anime, anime.id);
     let total = data.episodes;
     let is_film = total == Some(1);
     let label = match total {
         Some(total) => format!("{} / {total}", data.progress),
         None => data.progress.to_string(),
     };
-    let (less, more) = (anime.clone(), anime.clone());
-    h_flex().flex_none().gap_3().when(!is_film, |this| {
-        this.child(
-            v_flex()
-                .child(
-                    div()
-                        .text_step(theme::LABEL)
-                        .text_color(color(theme::MUTED))
-                        .child("Episódios"),
-                )
-                .child(
-                    div()
-                        .text_step(theme::SECTION)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(theme::STRONG))
-                        .child(label),
-                ),
-        )
-        .child(
-            h_flex()
-                .gap_1()
-                .child(
-                    icon_only(
-                        Button::new("episode-less").glassy(),
-                        IconName::Minus,
-                        STEP_BUTTON,
+    let id = anime.id;
+    (!is_film).then(|| {
+        h_flex()
+            .justify_between()
+            .gap_3()
+            .child(
+                v_flex()
+                    .child(
+                        div()
+                            .text_step(theme::LABEL)
+                            .text_color(color(theme::MUTED))
+                            .child("Episódios"),
                     )
-                    .tooltip("Um episódio a menos")
-                    .disabled(data.progress == 0)
-                    .on_click(move |_, window, cx| count(&less, -1, window, cx)),
-                )
-                .child(
-                    icon_only(
-                        Button::new("episode-more").glassy(),
-                        IconName::Plus,
-                        STEP_BUTTON,
+                    .child(
+                        div()
+                            .text_step(theme::SECTION)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(theme::STRONG))
+                            .child(label),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        icon_only(
+                            Button::new("episode-less").glassy(),
+                            IconName::Minus,
+                            STEP_BUTTON,
+                        )
+                        .tooltip("Um episódio a menos")
+                        .disabled(busy || data.progress == 0)
+                        .on_click(move |_, window, cx| count(id, -1, window, cx)),
                     )
-                    .tooltip("Assisti mais um")
-                    .disabled(total.is_some_and(|total| data.progress >= total))
-                    .on_click(move |_, window, cx| count(&more, 1, window, cx)),
-                ),
-        )
+                    .child(
+                        icon_only(
+                            Button::new("episode-more").glassy(),
+                            IconName::Plus,
+                            STEP_BUTTON,
+                        )
+                        .tooltip("Assisti mais um")
+                        .disabled(busy || total.is_some_and(|total| data.progress >= total))
+                        .on_click(move |_, window, cx| count(id, 1, window, cx)),
+                    ),
+            )
     })
 }
 
 /// Counts an episode more or less. The first one puts the anime among those being watched, and the
 /// last one asks whether it was watched to its end: only the user records that.
-fn count(anime: &Anime, by: i32, window: &mut Window, cx: &mut App) {
+fn count(id: i64, by: i32, window: &mut Window, cx: &mut App) {
+    // What it is now, not what the page showed: a count may have come in since.
+    let Some(anime) = AppState::get(cx).anime(id).cloned() else {
+        return;
+    };
     let mut input = anime.data.clone();
     let counted = input.progress.saturating_add_signed(by);
     input.progress = match input.episodes {
@@ -354,8 +211,9 @@ fn count(anime: &Anime, by: i32, window: &mut Window, cx: &mut App) {
         input.started_on = input.started_on.or(Some(Local::now().date_naive()));
     }
     let is_last = by > 0 && input.episodes == Some(input.progress);
-    let id = anime.id;
-    submit(
+    save_media(
+        MediaKind::Anime,
+        id,
         window,
         cx,
         move |api| async move { api.update_anime(id, input).await },
@@ -383,12 +241,34 @@ fn gear(anime: &Anime) -> impl IntoElement + use<> {
             (None, Some(_)) => Some("Atualizar pelo MyAnimeList"),
             (None, None) => None,
         };
+        let (edited, linked) = (anime.id, anime.id);
+        let menu = menu
+            .item(
+                MenuItem::new("Editar", IconName::Pencil).on_click(move |window, cx| {
+                    EditMedia::open(MediaKind::Anime, edited, window, cx)
+                }),
+            )
+            .item(
+                MenuItem::new(
+                    match source {
+                        Some(_) => "Trocar o vínculo",
+                        None => "Buscar no AniList ou no MyAnimeList",
+                    },
+                    IconName::Link,
+                )
+                .on_click(move |window, cx| AddAnime::open_link(linked, window, cx)),
+            );
         let menu = match source {
             Some(label) => menu.item(
                 MenuItem::new(label, IconName::RefreshCw)
                     .on_click(move |window, cx| refresh(&refreshed, window, cx)),
             ),
             None => menu,
+        };
+        // Where it is on the sites, apart from what changes it.
+        let menu = match data.anilist_id.is_some() || data.mal_id.is_some() {
+            true => menu.separator(),
+            false => menu,
         };
         let menu = match data.anilist_id {
             Some(anilist_id) => menu.item(
@@ -401,15 +281,11 @@ fn gear(anime: &Anime) -> impl IntoElement + use<> {
         let menu = match data.mal_id {
             Some(mal_id) => menu.item(
                 MenuItem::new("Abrir no MyAnimeList", IconName::ExternalLink)
-                    .on_click(move |_, cx| cx.open_url(&mal::page("anime", mal_id))),
+                    .on_click(move |_, cx| cx.open_url(&mal::page(MediaKind::Anime, mal_id))),
             ),
             None => menu,
         };
-        let menu = match source.is_some() || data.mal_id.is_some() {
-            true => menu.separator(),
-            false => menu,
-        };
-        menu.item(
+        menu.separator().item(
             MenuItem::new("Remover do catálogo", IconName::Trash)
                 .on_click(move |window, cx| anime::remove(&removed, window, cx)),
         )
@@ -419,12 +295,19 @@ fn gear(anime: &Anime) -> impl IntoElement + use<> {
 /// Takes what AniList says of the anime now, such as how many episodes there are once it ends. Where
 /// the user stands with it, and what they wrote, stays.
 fn refresh(anime: &Anime, window: &mut Window, cx: &mut App) {
+    // What it is now: the menu was built before the last change came in.
+    let current = AppState::get(cx).anime(anime.id).cloned();
+    let Some(anime) = current.as_ref() else {
+        return;
+    };
     let (anilist_id, mal_id) = (anime.data.anilist_id, anime.data.mal_id);
     if anilist_id.is_none() && mal_id.is_none() {
         return;
     }
     let (id, mine) = (anime.id, anime.data.clone());
-    submit(
+    save_media(
+        MediaKind::Anime,
+        id,
         window,
         cx,
         move |api| async move {
@@ -458,18 +341,16 @@ fn section(content: impl IntoElement) -> Div {
     div().pb(SECTION_GAP).child(content)
 }
 
-fn synopsis(anime: &Anime) -> Div {
-    let text = (anime.data.summary.clone())
-        .unwrap_or_else(|| "O AniList não tem sinopse deste anime.".to_owned());
-    section(
-        v_flex().gap_3().child(section_title("Sinopse")).child(
-            div()
-                .text_step(theme::BODY)
-                .text_color(color(theme::TEXT))
-                .whitespace_normal()
-                .child(text),
-        ),
-    )
+/// The synopsis, or why there is none.
+fn synopsis(anime: &Anime) -> String {
+    let data = &anime.data;
+    // Where it came from is where the synopsis would have come from.
+    let missing = match (data.anilist_id, data.mal_id) {
+        (Some(_), _) => "O AniList não tem sinopse deste anime.",
+        (None, Some(_)) => "O MyAnimeList não tem sinopse deste anime.",
+        (None, None) => "Sem sinopse: foi adicionado só pelo nome.",
+    };
+    data.summary.clone().unwrap_or_else(|| missing.to_owned())
 }
 
 /// Each time the anime was watched to its end, the latest first, with how it went.
@@ -591,8 +472,11 @@ fn remove_watch(id: i64, window: &mut Window, cx: &mut App) {
     );
 }
 
-fn notes(anime: &Anime) -> Div {
-    section(
+fn notes(anime: &Anime) -> Option<Div> {
+    if anime.data.notes.trim().is_empty() {
+        return None;
+    }
+    Some(section(
         v_flex().gap_3().child(section_title("Anotações")).child(
             div()
                 .text_step(theme::BODY)
@@ -600,33 +484,13 @@ fn notes(anime: &Anime) -> Div {
                 .whitespace_normal()
                 .child(anime.data.notes.clone()),
         ),
-    )
+    ))
 }
 
 /// What the anime is, as AniList describes it.
 fn facts(anime: &Anime) -> Div {
     let data = &anime.data;
-    let row = |label: &'static str, value: String| {
-        h_flex()
-            .gap_3()
-            .items_start()
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(96.))
-                    .text_step(theme::CAPTION)
-                    .text_color(color(theme::MUTED))
-                    .child(label),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_step(theme::CAPTION)
-                    .text_color(color(theme::TEXT))
-                    .child(value),
-            )
-    };
+    let row = media_page::fact;
     let rows = [
         data.format
             .map(|f| ("Formato", format::anime_format(f).to_owned())),
@@ -663,7 +527,10 @@ fn facts(anime: &Anime) -> Div {
             div()
                 .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
-                .child("Adicionado só pelo nome, sem dados do AniList nem do MyAnimeList."),
+                .child(
+                    "Adicionado só pelo nome. A engrenagem busca os dados dele no AniList ou no \
+                     MyAnimeList.",
+                ),
         )
     })
 }

@@ -18,11 +18,27 @@ use crate::{
     widgets::{Glassy as _, action_button},
 };
 
-/// The shelf of the game, which changes it, and the button that records it finished.
+/// The shelf of the game, which changes it, and the button that records it finished. A game finished
+/// and on no shelf now has only the way back to playing it: the shelf would say "Sem situação" and
+/// the button would ask for another playthrough nobody is having.
 pub fn action(game: &Game, finished: &[FinishedEntry]) -> Div {
     let id = game.id;
     let current = game.data.status;
     let data = game.data.clone();
+    if current.is_none() && !finished.is_empty() {
+        let mut input = data;
+        input.status = Some(GameStatus::Playing);
+        input.started_on = Some(chrono::Local::now().date_naive());
+        return h_flex().child(
+            action_button(Button::new("play-again").accented())
+                .icon(IconName::Play)
+                .label("Jogar novamente")
+                .on_click(move |_, window, cx| {
+                    let input = input.clone();
+                    change_game(id, input, "De volta a Jogando", window, cx);
+                }),
+        );
+    }
     let shelf = Dropdown::new(
         "shelf",
         move |is_open| {

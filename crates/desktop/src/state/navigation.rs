@@ -1,7 +1,7 @@
 //! Where the window is: the pages, the history of the arrows and the tabs of the settings.
 
 use gpui_kit::{App, Context};
-use uroboros_shared::GameStatus;
+use uroboros_shared::{GameStatus, MediaKind};
 
 use super::{AppState, Loaded, SettingsTab};
 use crate::nav::{Route, Section, Tab};
@@ -112,18 +112,16 @@ impl AppState {
             self.load_game_page(id, cx);
         }
         let mal = match route {
-            Route::AnimePage(id) => self
-                .anime(id)
+            Route::AnimePage(id) => (self.anime(id))
                 .and_then(|a| a.data.mal_id)
-                .map(|m| (false, m)),
-            Route::MangaPage(id) => self
-                .manga(id)
+                .map(|m| (MediaKind::Anime, m)),
+            Route::MangaPage(id) => (self.manga(id))
                 .and_then(|m| m.data.mal_id)
-                .map(|m| (true, m)),
+                .map(|m| (MediaKind::Manga, m)),
             _ => None,
         };
-        if let Some((is_manga, mal_id)) = mal {
-            self.load_mal_stats(is_manga, mal_id, cx);
+        if let Some((kind, mal_id)) = mal {
+            self.load_mal_stats(kind, mal_id, cx);
         }
     }
 
@@ -136,8 +134,10 @@ impl AppState {
     }
 
     /// How MyAnimeList rates what a page shows, once a run: the numbers do not change by the minute.
-    fn load_mal_stats(&mut self, is_manga: bool, mal_id: i64, cx: &mut Context<Self>) {
-        let key = (is_manga, mal_id);
+    /// Also asked by a page that finds them missing: the key may have been saved, or the id brought
+    /// in, after it opened.
+    pub fn load_mal_stats(&mut self, kind: MediaKind, mal_id: i64, cx: &mut Context<Self>) {
+        let key = (kind, mal_id);
         if !self.integrations.mal
             || matches!(
                 self.mal_stats.get(&key),
@@ -148,7 +148,7 @@ impl AppState {
         }
         let Some(api) = self.api() else { return };
         self.mal_stats.insert(key, Loaded::Pending);
-        let request = api.spawn(move |api| api.mal_stats(is_manga, mal_id));
+        let request = api.spawn(move |api| api.mal_stats(kind, mal_id));
         cx.spawn(async move |this, cx| {
             let result = super::flatten(request.await);
             this.update(cx, |this, cx| {

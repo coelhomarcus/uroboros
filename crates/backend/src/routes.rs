@@ -20,10 +20,10 @@ use uroboros_shared::{
     Backup, BoxArt, Collection, CollectionInput, CollectionTier, FinishedEntry, FinishedInput,
     FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput, GameStatus,
     HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, LogoPlace, MalStats, Manga,
-    MangaInput, MangaResult, MatchReport, MediaSource, MergeGames, NewsItem, PageArt, Platform,
-    PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput, RemovedGame,
-    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest, WatchEntry,
-    WatchInput,
+    MangaInput, MangaResult, MatchReport, MediaKind, MediaSource, MergeGames, NewsItem, PageArt,
+    Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput,
+    RemovedGame, SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
+    WatchEntry, WatchInput,
 };
 
 use crate::{
@@ -517,7 +517,11 @@ async fn mal_anime_stats(
     State(state): State<AppState>,
     Path(mal_id): Path<i64>,
 ) -> Result<Json<MalStats>> {
-    match state.integrations().mal_stats(false, mal_id).await? {
+    match state
+        .integrations()
+        .mal_stats(MediaKind::Anime, mal_id)
+        .await?
+    {
         Some(stats) => Ok(Json(stats)),
         None => Err(Error::NotFound("MyAnimeList anime")),
     }
@@ -537,7 +541,11 @@ async fn mal_manga_stats(
     State(state): State<AppState>,
     Path(mal_id): Path<i64>,
 ) -> Result<Json<MalStats>> {
-    match state.integrations().mal_stats(true, mal_id).await? {
+    match state
+        .integrations()
+        .mal_stats(MediaKind::Manga, mal_id)
+        .await?
+    {
         Some(stats) => Ok(Json(stats)),
         None => Err(Error::NotFound("MyAnimeList manga")),
     }
@@ -1223,10 +1231,7 @@ fn clean_manga(mut input: MangaInput) -> Result<MangaInput> {
     if input.chapters == Some(0) || input.volumes == Some(0) {
         return Err(Error::Invalid("a manga has at least one chapter".into()));
     }
-    if input
-        .chapters
-        .is_some_and(|chapters| input.progress > chapters)
-    {
+    if input.total().is_some_and(|total| input.progress > total) {
         return Err(Error::Invalid(
             "the chapters read are more than there are".into(),
         ));
@@ -1239,36 +1244,32 @@ fn clean_manga(mut input: MangaInput) -> Result<MangaInput> {
 }
 
 fn clean_read(input: ReadInput) -> Result<ReadInput> {
-    let watch = clean_watch(WatchInput {
-        anime_id: input.manga_id,
-        started_on: input.started_on,
-        finished_on: input.finished_on,
-        notes: String::new(),
-        rating: input.rating,
-    })?;
-    Ok(ReadInput {
-        started_on: watch.started_on,
-        finished_on: watch.finished_on,
-        rating: watch.rating,
-        ..input
-    })
+    check_record(input.started_on, input.finished_on, input.rating)?;
+    Ok(input)
 }
 
 fn clean_watch(input: WatchInput) -> Result<WatchInput> {
-    if let (Some(start), Some(finish)) = (input.started_on, input.finished_on)
+    check_record(input.started_on, input.finished_on, input.rating)?;
+    Ok(input)
+}
+
+/// What a watch and a read share: the dates in order and a rating of 1 to 10.
+fn check_record(
+    started_on: Option<chrono::NaiveDate>,
+    finished_on: Option<chrono::NaiveDate>,
+    rating: Option<u8>,
+) -> Result<()> {
+    if let (Some(start), Some(finish)) = (started_on, finished_on)
         && finish < start
     {
         return Err(Error::Invalid(
             "the finish date is before the start date".into(),
         ));
     }
-    if input
-        .rating
-        .is_some_and(|rating| !(1..=10).contains(&rating))
-    {
+    if rating.is_some_and(|rating| !(1..=10).contains(&rating)) {
         return Err(Error::Invalid("rating must be between 1 and 10".into()));
     }
-    Ok(input)
+    Ok(())
 }
 
 fn clean_text(value: Option<String>) -> Option<String> {
@@ -1411,7 +1412,7 @@ fn check_backup(backup: &Backup) -> Result<()> {
             return invalid(format!("gallery image {} names no file", image.id));
         }
     }
-    let (mut anime, mut on_anilist) = (HashSet::new(), HashSet::new());
+    let (mut anime, mut on_anilist, mut on_mal) = (HashSet::new(), HashSet::new(), HashSet::new());
     for one in &backup.anime {
         if !anime.insert(one.id) {
             return invalid(format!("anime {} appears twice", one.id));
@@ -1419,7 +1420,9 @@ fn check_backup(backup: &Backup) -> Result<()> {
         if one.data.title.trim().is_empty() {
             return invalid(format!("anime {} has no title", one.id));
         }
-        if one.data.anilist_id.is_some_and(|id| !on_anilist.insert(id)) {
+        if one.data.anilist_id.is_some_and(|id| !on_anilist.insert(id))
+            || one.data.mal_id.is_some_and(|id| !on_mal.insert(id))
+        {
             return invalid(format!("anime {} is in the catalogue twice", one.id));
         }
         if one.data.episodes == Some(0) {
@@ -1438,7 +1441,7 @@ fn check_backup(backup: &Backup) -> Result<()> {
             return invalid(format!("watch {} has an invalid rating", watch.id));
         }
     }
-    let (mut manga, mut on_anilist) = (HashSet::new(), HashSet::new());
+    let (mut manga, mut on_anilist, mut on_mal) = (HashSet::new(), HashSet::new(), HashSet::new());
     for one in &backup.manga {
         if !manga.insert(one.id) {
             return invalid(format!("manga {} appears twice", one.id));
@@ -1446,7 +1449,9 @@ fn check_backup(backup: &Backup) -> Result<()> {
         if one.data.title.trim().is_empty() {
             return invalid(format!("manga {} has no title", one.id));
         }
-        if one.data.anilist_id.is_some_and(|id| !on_anilist.insert(id)) {
+        if one.data.anilist_id.is_some_and(|id| !on_anilist.insert(id))
+            || one.data.mal_id.is_some_and(|id| !on_mal.insert(id))
+        {
             return invalid(format!("manga {} is in the catalogue twice", one.id));
         }
         if one.data.chapters == Some(0) || one.data.volumes == Some(0) {

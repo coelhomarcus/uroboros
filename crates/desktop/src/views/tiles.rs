@@ -251,6 +251,8 @@ enum Details {
         /// The episodes or chapters seen this time, and how many there are.
         progress: u32,
         total: Option<u32>,
+        /// A light novel counted by volume.
+        by_volume: bool,
         /// When it was last seen to its end and the rating it got.
         done: Option<(Option<NaiveDate>, Option<u8>)>,
         /// The shelf it is on is not the one on screen, so its cover says which.
@@ -434,6 +436,7 @@ impl Tile {
                 shelf: data.status.map(anime_view::shelf),
                 progress: data.progress,
                 total: data.episodes,
+                by_volume: false,
                 done: watch.map(|entry| (entry.data.finished_on, entry.data.rating)),
                 is_named,
             },
@@ -485,7 +488,8 @@ impl Tile {
                 medium: Medium::Manga,
                 shelf: data.status.map(manga_view::shelf),
                 progress: data.progress,
-                total: data.chapters,
+                total: data.total(),
+                by_volume: data.counts_volumes(),
                 done: read.map(|entry| (entry.data.finished_on, entry.data.rating)),
                 is_named,
             },
@@ -1033,11 +1037,13 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
             medium,
             progress,
             total,
+            by_volume,
             done,
             ..
         } => (*progress > 0)
             .then(|| match medium {
                 Medium::Anime => format::episodes(*progress, *total),
+                Medium::Manga if *by_volume => format::volumes(*progress, *total),
                 Medium::Manga => format::chapters(*progress, *total),
             })
             .or_else(|| done.and_then(|(on, _)| on).map(format::date)),
@@ -1219,6 +1225,7 @@ fn note(details: &Details) -> Option<Div> {
             total,
             done,
             is_named,
+            ..
         } => {
             // Being watched or read says more than how the last time went, and how far it got most.
             if let Some(current) = shelf.filter(|shelf| shelf.is_current) {
@@ -1400,7 +1407,8 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
                         "Nota" => IconName::Star,
                         "Situação" | "Lista" => IconName::Layers,
                         "Plataforma" => IconName::Gamepad2,
-                        "Formato" => IconName::Tv,
+                        // That of what the list is of: a TV for anime, a book for manga.
+                        "Formato" => kind_icon,
                         "Episódios" | "Capítulos" => IconName::ListOrdered,
                         "Duração" | "Tempo para zerar" => IconName::Clock,
                         "Preço" => IconName::Gift,
