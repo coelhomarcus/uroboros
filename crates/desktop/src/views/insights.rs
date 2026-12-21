@@ -2,6 +2,7 @@
 //!
 //! It is laid on three columns at every width the window allows, and each card takes one or two of
 //! them, so that cards of a row line up and none stretches across the page alone.
+mod awaited;
 mod charts;
 mod genres;
 mod screenshots;
@@ -102,6 +103,7 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
             .child(showcase::header(&me, None, cx))
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
+            .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(block(grid.span(3), screenshots::SECTION_HEIGHT))
             .child(divider("Meu ano"))
             .child(cards(&[grid.span(3)]))
@@ -169,6 +171,7 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
         .child(showcase::header(&me, Some(&s), cx))
         .child(showcase::now_playing(&s, cx).w(grid.span(3)))
         .child(super::up_next::section(cx).w(grid.span(3)))
+        .child(awaited::section(cx).w(grid.span(3)))
         .child(screenshots::section(cx))
         .child(divider("Meu ano").child(year_selector(selected, year, years)))
         .child(row([charts::monthly(&s, grid.span(3))]))
