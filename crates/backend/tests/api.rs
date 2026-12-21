@@ -3,6 +3,7 @@
 use std::{
     collections::HashMap,
     io::{Cursor, Write as _},
+    path::PathBuf,
 };
 
 use axum::{
@@ -2516,6 +2517,222 @@ async fn the_gallery_names_the_files_of_the_user_in_the_order_they_came() {
     let gallery = app.library().await.gallery;
     assert_eq!(gallery.len(), 1);
     assert_eq!(gallery[0].game_id, second);
+}
+
+/// A backup and a catalogue as each released version wrote them, made by that version itself and
+/// kept in `tests/fixtures/<tag>`: whatever changes later, they must still come back whole. A new
+/// one is made when the shape of a backup or of the database changes, with [`write_fixture`].
+const RELEASED: [(&str, &str, &str); 5] = [
+    (
+        "v0.17.0",
+        include_str!("fixtures/v0.17.0/backup.json"),
+        include_str!("fixtures/v0.17.0/catalogue.sql"),
+    ),
+    (
+        "v0.18.0",
+        include_str!("fixtures/v0.18.0/backup.json"),
+        include_str!("fixtures/v0.18.0/catalogue.sql"),
+    ),
+    (
+        "v0.26.0",
+        include_str!("fixtures/v0.26.0/backup.json"),
+        include_str!("fixtures/v0.26.0/catalogue.sql"),
+    ),
+    (
+        "v0.27.0",
+        include_str!("fixtures/v0.27.0/backup.json"),
+        include_str!("fixtures/v0.27.0/catalogue.sql"),
+    ),
+    (
+        "v0.30.1",
+        include_str!("fixtures/v0.30.1/backup.json"),
+        include_str!("fixtures/v0.30.1/catalogue.sql"),
+    ),
+];
+
+/// What a backup of the seeded catalogue must bring back: its games and playthroughs, by id.
+fn assert_same_catalogue(tag: &str, written: &Value, restored: &Library) {
+    let titles = |games: &[Value]| -> Vec<(i64, String)> {
+        games
+            .iter()
+            .map(|game| {
+                (
+                    game["id"].as_i64().unwrap(),
+                    game["title"].as_str().unwrap().into(),
+                )
+            })
+            .collect()
+    };
+    // By id: the library comes in its own order.
+    let mut written_games = titles(written["games"].as_array().unwrap());
+    written_games.sort();
+    let mut restored_games: Vec<(i64, String)> = (restored.games.iter())
+        .map(|game| (game.id, game.data.title.clone()))
+        .collect();
+    restored_games.sort();
+    assert_eq!(restored_games, written_games, "{tag}: games");
+    let mut written_finished: Vec<(i64, i64, String)> = (written["finished"].as_array().unwrap())
+        .iter()
+        .map(|entry| {
+            (
+                entry["id"].as_i64().unwrap(),
+                entry["game_id"].as_i64().unwrap(),
+                entry["finished_on"].as_str().unwrap_or_default().into(),
+            )
+        })
+        .collect();
+    let mut restored_finished: Vec<(i64, i64, String)> = (restored.finished.iter())
+        .map(|entry| {
+            let finished_on = entry.data.finished_on.map(|day| day.to_string());
+            (
+                entry.id,
+                entry.data.game_id,
+                finished_on.unwrap_or_default(),
+            )
+        })
+        .collect();
+    written_finished.sort();
+    restored_finished.sort();
+    assert_eq!(restored_finished, written_finished, "{tag}: playthroughs");
+    for kind in ["anime", "manga", "collections"] {
+        let written = written[kind].as_array().map_or(0, Vec::len);
+        let restored = match kind {
+            "anime" => restored.anime.len(),
+            "manga" => restored.manga.len(),
+            _ => restored.collections.len(),
+        };
+        assert_eq!(restored, written, "{tag}: {kind}");
+    }
+}
+
+#[tokio::test]
+async fn restores_the_backup_of_every_released_version() {
+    for (tag, backup, _) in RELEASED {
+        let written: Value = serde_json::from_str(backup).unwrap();
+        let app = TestApp::with_credentials(Credentials::default()).await;
+        let (status, body) = app
+            .send(Method::POST, "/api/restore", backup.to_owned().into())
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::NO_CONTENT,
+            "{tag}: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_same_catalogue(tag, &written, &app.library().await);
+    }
+}
+
+/// The migrations since each release open the catalogue it left, with nothing lost and every link
+/// still whole.
+#[tokio::test]
+async fn opens_the_catalogue_of_every_released_version() {
+    for (tag, backup, catalogue) in RELEASED {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("uroboros.db");
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true);
+        let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(catalogue.to_owned()))
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let db = Db::open(&path)
+            .await
+            .unwrap_or_else(|error| panic!("{tag}: {error:#}"));
+        let written: Value = serde_json::from_str(backup).unwrap();
+        assert_same_catalogue(tag, &written, &db.library().await.unwrap());
+        let pool = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(&path),
+        )
+        .await
+        .unwrap();
+        let broken: Vec<(String,)> =
+            sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert!(broken.is_empty(), "{tag}: broken links in {broken:?}");
+    }
+}
+
+/// Writes the fixtures of this version into `$FIXTURE_DIR`: `backup.json` and `catalogue.db`, which
+/// goes in as text, `sqlite3 catalogue.db .dump > catalogue.sql`, since no database file is
+/// committed. Run it when a backup or the database changes shape, and add the tag to [`RELEASED`]:
+///
+/// `FIXTURE_DIR=… cargo test -p uroboros-backend --test api write_fixture -- --ignored`
+#[tokio::test]
+#[ignore = "writes the fixtures of a release"]
+async fn write_fixture() {
+    let app = TestApp::new().await;
+    app.seed().await;
+    let library = app.library().await;
+    let collection: Collection = app
+        .ok(
+            Method::POST,
+            "/api/collections",
+            json!({ "name": "Favoritos" }),
+        )
+        .await;
+    for game in library.games.iter().take(2) {
+        let _: Collection = app
+            .ok(
+                Method::PUT,
+                &format!("/api/collections/{}/games/{}", collection.id, game.id),
+                Value::Null,
+            )
+            .await;
+    }
+    let anime: Anime = app
+        .ok(
+            Method::POST,
+            "/api/anime",
+            json!({ "title": "Cowboy Bebop", "format": "tv", "episodes": 26 }),
+        )
+        .await;
+    let _: WatchEntry = app
+        .ok(
+            Method::POST,
+            "/api/watched",
+            json!({ "anime_id": anime.id, "finished_on": "2026-04-02", "rating": 10 }),
+        )
+        .await;
+    let manga: Manga = app
+        .ok(Method::POST, "/api/manga", json!({ "title": "Yotsuba&!" }))
+        .await;
+    let _: ReadEntry = app
+        .ok(
+            Method::POST,
+            "/api/read",
+            json!({ "manga_id": manga.id, "finished_on": "2026-05-01" }),
+        )
+        .await;
+
+    let backup: Value = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    let out = PathBuf::from(std::env::var("FIXTURE_DIR").expect("FIXTURE_DIR"));
+    std::fs::write(
+        out.join("backup.json"),
+        serde_json::to_string_pretty(&backup).unwrap(),
+    )
+    .unwrap();
+    let file = Backend::open(&out.join("catalogue.db"), &ProviderSettings::default())
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/restore")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(backup.to_string()))
+        .unwrap();
+    let (status, body) = file.call(request).await;
+    assert!(
+        status.is_success(),
+        "{status} {}",
+        String::from_utf8_lossy(&body)
+    );
 }
 
 /// Backups of the app that still read JAST Store and measured sessions restore without them.
