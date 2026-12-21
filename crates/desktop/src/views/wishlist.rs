@@ -151,11 +151,12 @@ pub fn plus_label(game: &PlatformGame, state: &AppState) -> Option<String> {
 }
 
 fn offer_label(offer: &uroboros_shared::PlayStationOffer) -> Option<String> {
+    // The badge has the plus of PlayStation Plus: the label says only what it gives.
     if let Some(tier) = offer.catalog {
-        return Some(format!("PS Plus {}", format::plus_tier(tier)));
+        return Some(format::plus_tier(tier).to_owned());
     }
     let members = offer.plus_price.as_ref()?;
-    Some(format!("-{}% PS Plus", members.discount_percent))
+    Some(format!("-{}%", members.discount_percent))
 }
 
 /// Everything wished for, each game once. Two accounts wish for the same game when both are linked

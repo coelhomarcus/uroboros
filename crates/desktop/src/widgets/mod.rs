@@ -15,8 +15,8 @@ pub use art::{
     whole,
 };
 pub use badges::{
-    account_logo, discount_badge, meter, platform_icon, platform_logo, platform_tag, star,
-    star_fill, stars, status_badge, status_label, system_icon, system_tag, tag,
+    account_logo, discount_badge, meter, platform_icon, platform_logo, platform_tag, plus_badge,
+    star, star_fill, stars, status_badge, status_label, system_icon, system_tag, tag,
 };
 pub use buttons::{
     ICON_BUTTON, ICON_BUTTON_XS, REFRESH_TURN, action_button, bar_activity_button, bar_button,

@@ -93,6 +93,33 @@ pub fn platform_icon(platform: Platform) -> Icon {
     Icon::empty().data(logo)
 }
 
+/// The plus of PlayStation Plus, in the colour of the text.
+fn plus_icon() -> Icon {
+    Icon::empty().data(include_bytes!(
+        "../../assets/platforms/playstation_plus.svg"
+    ))
+}
+
+/// What PlayStation Plus gives of a game: its catalogue, or a price for members. In the yellow of
+/// PlayStation Plus, with its plus, so it never reads as a sale anyone gets.
+pub fn plus_badge(label: impl Into<SharedString>) -> Div {
+    let tint = color(theme::GOLD);
+    h_flex()
+        .flex_none()
+        .min_w_0()
+        .gap_1()
+        .px_1p5()
+        .rounded(theme::RADIUS_XS)
+        .border_1()
+        .border_color(tint.opacity(0.5))
+        .bg(color(theme::SURFACE).blend(tint.opacity(0.22)))
+        .text_step(theme::LABEL)
+        .font_weight(FontWeight::BOLD)
+        .text_color(tint)
+        .child(plus_icon().size(px(10.)).flex_none())
+        .child(div().min_w_0().truncate().child(label.into()))
+}
+
 /// Drawn on a grid of 16 pixels, so this is the size it is sharp at.
 pub fn system_icon(system: &str) -> Option<Icon> {
     Some(systems::find(system)?.icon().size(px(16.)))

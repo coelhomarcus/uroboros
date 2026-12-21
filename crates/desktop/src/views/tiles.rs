@@ -21,7 +21,7 @@ use crate::{
     views::{tile_menu::TileMenu, wish_dialog, wishlist::Wish},
     widgets::{
         Shape, accent_outline, artwork, discount_badge, group_heading, placeholder, platform_icon,
-        platform_tag, sheen, stars, status_badge, system_icon, system_tag, tag,
+        platform_tag, plus_badge, sheen, stars, status_badge, system_icon, system_tag, tag,
     },
 };
 
@@ -1052,22 +1052,6 @@ fn replay(time: usize) -> Option<Div> {
 }
 
 /// The wishlists a game is on. Two names do not fit in a column: then only the logos say it.
-/// What PlayStation Plus gives of a wished game: its catalogue, or a price for members.
-fn plus_badge(label: String) -> Div {
-    div()
-        .flex_none()
-        .min_w_0()
-        .truncate()
-        .px_1p5()
-        .py_0p5()
-        .rounded(theme::RADIUS_XS)
-        .bg(color(theme::BACKGROUND).opacity(0.88))
-        .text_step(theme::LABEL)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color(theme::GOLD))
-        .child(label)
-}
-
 /// That the user already has a wished game, and where, said where the eye goes first.
 fn owned_badge(on: String) -> Stateful<Div> {
     h_flex()
