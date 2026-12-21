@@ -440,7 +440,7 @@ fn restore(view: WeakEntity<SettingsView>, content: String, window: &mut Window,
                 // The copy of the day may be of what was just replaced. The restore is done: without
                 // this copy there is still the file it came from.
                 if let Err(error) = backup::write(&api, None).await {
-                    eprintln!("cannot copy the restored catalogue: {error:#}");
+                    tracing::warn!("cannot copy the restored catalogue: {error:#}");
                 }
                 Ok(())
             }

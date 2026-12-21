@@ -73,7 +73,7 @@ pub fn install_pending() {
     if let Some(update) = manager.get_update_pending_restart() {
         let args: Vec<String> = env::args().skip(1).collect();
         if let Err(error) = manager.apply_updates_and_restart_with_args(&update, args) {
-            eprintln!("cannot install the downloaded update: {error}");
+            tracing::warn!("cannot install the downloaded update: {error}");
         }
     }
 }
@@ -217,7 +217,7 @@ impl Updates {
         let installed =
             manager.wait_exit_then_apply_updates(&update, true, self.reopens, Vec::<String>::new());
         if let Err(error) = installed {
-            eprintln!("cannot install the update: {error}");
+            tracing::warn!("cannot install the update: {error}");
         }
     }
 }

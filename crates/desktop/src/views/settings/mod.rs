@@ -3,7 +3,7 @@ use appearance::ThemeSelect;
 use appearance::appearance;
 use appearance::theme_select;
 use backups::{automatic_backups, written};
-use general::updates;
+use general::{diagnostics, updates};
 use integrations::Group;
 use integrations::INTEGRATIONS;
 
@@ -169,6 +169,7 @@ impl Render for SettingsView {
                 updates(cx).into_any_element(),
                 self.covers(cx).into_any_element(),
                 self.image_cache(window, cx).into_any_element(),
+                diagnostics().into_any_element(),
             ],
             SettingsTab::Catalogue => vec![
                 catalogue::catalogue(window, cx).into_any_element(),

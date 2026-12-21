@@ -7,9 +7,9 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::{prelude::*, *};
 use uroboros_backend::sync::BoxPhase;
 
-use super::{Section, SettingsView, section, setting_row};
+use super::{Section, SettingsView, open_folder, section, setting_row};
 use crate::{
-    format,
+    config, format, log,
     state::{AppState, notify_error},
     update,
     widgets::Glassy as _,
@@ -128,4 +128,20 @@ pub(super) fn updates(cx: &App) -> Section {
                     }
                 }),
         ))
+}
+
+/// Where to look when something went wrong without saying so.
+pub(super) fn diagnostics() -> Section {
+    section("Diagnóstico").child(setting_row(
+        "Registro de erros",
+        format!(
+            "Os avisos e erros dos últimos {} dias, um arquivo por dia.",
+            log::KEPT
+        ),
+        Button::new("logs-folder")
+            .glassy()
+            .icon(IconName::FolderOpen)
+            .label("Abrir pasta")
+            .on_click(|_, window, cx| open_folder(config::log_dir, window, cx)),
+    ))
 }

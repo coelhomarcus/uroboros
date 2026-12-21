@@ -21,6 +21,10 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
 thiserror.workspace = true
+# The app has no console on Windows: what goes wrong is written to a file a day.
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
 tokio = { workspace = true, features = ["fs", "io-util", "sync"] }
 # The same version as the `vpk` of `packaging/package.ps1`, which makes what this reads.
 velopack = "=1.2.161"

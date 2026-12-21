@@ -428,7 +428,7 @@ impl AppState {
                     this.profiles.clone_from(&profiles);
                     runtime().spawn_blocking(move || {
                         if let Err(error) = crate::profile::cache_accounts(&profiles) {
-                            eprintln!("cannot cache account profiles: {error:#}");
+                            tracing::warn!("cannot cache account profiles: {error:#}");
                         }
                     });
                     cx.notify();

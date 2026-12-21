@@ -106,7 +106,7 @@ pub fn save_providers(settings: &ProviderSettings) -> Result<()> {
         || previous.playstation.npsso != settings.playstation.npsso)
         && let Err(error) = crate::profile::cache_accounts(&[])
     {
-        eprintln!("cannot clear cached account profiles: {error:#}");
+        tracing::warn!("cannot clear cached account profiles: {error:#}");
     }
     Ok(())
 }
@@ -135,6 +135,11 @@ pub fn database_path() -> Result<PathBuf> {
 /// The copies of the catalogue the app makes by itself.
 pub fn backup_dir() -> Result<PathBuf> {
     Ok(config_dir()?.join("backups"))
+}
+
+/// What went wrong, a file a day. See [`crate::log`].
+pub fn log_dir() -> Result<PathBuf> {
+    Ok(config_dir()?.join("logs"))
 }
 
 /// The user's own images of their games, each named by its content. See [`crate::album`].
@@ -201,7 +206,7 @@ pub fn adopt_roaming_folder() {
         return;
     }
     if let Err(error) = move_into(&old, &new) {
-        eprintln!("cannot bring the folder of the app over: {error:#}");
+        tracing::warn!("cannot bring the folder of the app over: {error:#}");
     }
 }
 

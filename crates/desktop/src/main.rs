@@ -14,6 +14,7 @@ mod hint;
 mod images;
 mod index;
 mod instance;
+mod log;
 mod logos;
 mod menu;
 mod motion;
@@ -43,6 +44,8 @@ fn main() {
     let just_updated = update::startup();
     config::adopt_legacy_folders();
     config::adopt_roaming_folder();
+    // After the folders were brought over, since the log is written in one of them.
+    log::init();
     // A Uroboros is already open: it comes to the front, and this one is not needed.
     if instance::hand_over() {
         return;

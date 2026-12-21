@@ -105,7 +105,7 @@ pub fn init(portrait: Option<(Shows, Arc<RenderImage>)>, cx: &mut App) {
     if let Some(dir) = config::image_cache_dir() {
         runtime().spawn_blocking(move || {
             if let Err(error) = trim_disk_cache(&dir, MAX_ON_DISK) {
-                eprintln!("cannot trim the image cache: {error:#}");
+                tracing::warn!("cannot trim the image cache: {error:#}");
             }
         });
     }

@@ -40,11 +40,11 @@ const PREFIX: &str = "uroboros-";
 pub async fn run_daily(api: Api) {
     // Once at the start too: images removed while the app was closed, or a copy deleted by hand.
     if let Err(error) = sweep(&api, None).await {
-        eprintln!("cannot clean the gallery: {error:#}");
+        tracing::warn!("cannot clean the gallery: {error:#}");
     }
     loop {
         if let Err(error) = daily(&api).await {
-            eprintln!("cannot make the daily backup: {error:#}");
+            tracing::warn!("cannot make the daily backup: {error:#}");
         }
         tokio::time::sleep(CHECK_EVERY).await;
     }
@@ -97,7 +97,7 @@ pub async fn write(api: &Api, reason: Option<&str>) -> Result<()> {
     tokio::fs::write(&path, &content).await?;
     prune(&dir).await?;
     if let Err(error) = sweep(api, Some(&content)).await {
-        eprintln!("cannot clean the gallery: {error:#}");
+        tracing::warn!("cannot clean the gallery: {error:#}");
     }
     Ok(())
 }
@@ -134,7 +134,7 @@ async fn sweep(api: &Api, current: Option<&str>) -> Result<()> {
     }
     let removed = tokio::task::spawn_blocking(move || crate::album::prune(&keep)).await??;
     if removed > 0 {
-        eprintln!("removed {removed} images nothing names any more");
+        tracing::info!("removed {removed} images nothing names any more");
     }
     Ok(())
 }

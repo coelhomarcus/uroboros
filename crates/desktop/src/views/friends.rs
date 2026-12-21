@@ -119,7 +119,7 @@ fn show_main_window(cx: &mut App) {
 /// Only worth a line in the log: at worst the window opens in its first place.
 fn save_place(cx: &App) {
     if let Err(error) = AppState::get(cx).config.save() {
-        eprintln!("cannot save the place of the friends window: {error:#}");
+        tracing::warn!("cannot save the place of the friends window: {error:#}");
     }
 }
 
