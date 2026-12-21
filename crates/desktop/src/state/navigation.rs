@@ -4,7 +4,7 @@ use gpui_kit::{App, Context};
 use uroboros_shared::GameStatus;
 
 use super::{AppState, SettingsTab};
-use crate::nav::{Route, Tab};
+use crate::nav::{Route, Section, Tab};
 
 impl AppState {
     pub fn navigate(route: Route, cx: &mut App) {
@@ -20,6 +20,13 @@ impl AppState {
     pub fn open_tab(tab: Tab, cx: &mut App) {
         let state = Self::get(cx);
         let target = state.history.target(tab, state.route);
+        Self::navigate(target, cx);
+    }
+
+    /// Opens a section of the games where it was left.
+    pub fn open_section(section: Section, cx: &mut App) {
+        let state = Self::get(cx);
+        let target = state.history.section_target(section, state.route);
         Self::navigate(target, cx);
     }
 
@@ -59,7 +66,7 @@ impl AppState {
             for page in [Route::Game(id), Route::Wished(id)] {
                 state.history.forget(page, state.route);
                 if state.route == page {
-                    let fallback = page.tab().map_or(Route::Catalogue, Tab::start);
+                    let fallback = page.home().unwrap_or(Route::Catalogue);
                     let previous = state.history.back(page).unwrap_or(fallback);
                     state.history.forget(page, previous);
                     state.show(previous, cx);

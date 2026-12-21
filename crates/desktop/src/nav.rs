@@ -1,6 +1,7 @@
-//! Where the user is: the pages, the tabs at the top of the window that group them, and the way
-//! back through them.
+//! Where the user is: the pages, the tabs at the top of the window that group them, the sections of
+//! a tab that has more than one, and the way back through them.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::{App, Global, ScrollHandle};
 use uroboros_shared::{Game, GameStatus, Platform};
 
@@ -40,6 +41,8 @@ pub enum Route {
     /// The same page on one of its tabs.
     Shelf(Shelf),
     Game(i64),
+    /// The anime the user watches. Empty until the catalogue has anime.
+    Anime,
     // Accounts.
     Platform(Platform),
     /// In none of the tabs: a button of its own opens it.
@@ -126,31 +129,24 @@ impl Shelf {
     }
 }
 
-/// The parts of the app.
+/// The parts of the app, named at the top of the window by medium.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Profile,
-    Gallery,
-    Wishes,
-    Diary,
+    Games,
+    Anime,
     Accounts,
 }
 
 impl Tab {
     #[cfg(test)]
-    pub const ALL: [Self; 5] = [
-        Self::Profile,
-        Self::Diary,
-        Self::Wishes,
-        Self::Gallery,
-        Self::Accounts,
-    ];
+    pub const ALL: [Self; 4] = [Self::Profile, Self::Games, Self::Anime, Self::Accounts];
 
     /// Those named at the top. The accounts are looked at now and then, so they open from an icon
     /// beside the gear instead.
-    pub const NAMED: [Self; 4] = [Self::Profile, Self::Diary, Self::Wishes, Self::Gallery];
+    pub const NAMED: [Self; 3] = [Self::Profile, Self::Games, Self::Anime];
 
-    /// The wishes and the diary are walls of covers, and have the whole window.
+    /// The walls of covers have the whole window.
     pub fn has_sidebar(self) -> bool {
         self == Self::Accounts
     }
@@ -158,10 +154,17 @@ impl Tab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Profile => "Perfil",
-            Self::Wishes => "Lista de desejos",
-            Self::Diary => "Biblioteca",
-            Self::Gallery => "Galeria",
+            Self::Games => "Jogos",
+            Self::Anime => "Animes",
             Self::Accounts => "Contas",
+        }
+    }
+
+    /// What its menu at the top offers, in order. Empty for a tab of one page.
+    pub fn sections(self) -> &'static [Section] {
+        match self {
+            Self::Games => &Section::ALL,
+            Self::Profile | Self::Anime | Self::Accounts => &[],
         }
     }
 
@@ -169,24 +172,76 @@ impl Tab {
     pub fn start(self) -> Route {
         match self {
             Self::Profile => Route::Profile,
-            Self::Gallery => Route::Gallery,
-            Self::Wishes => Route::Wishlist(Wishes::All),
-            Self::Diary => Route::Catalogue,
+            Self::Games => Section::Diary.start(),
+            Self::Anime => Route::Anime,
             Self::Accounts => Route::Platform(Platform::Steam),
+        }
+    }
+}
+
+/// The parts of the tab of games, chosen from its menu at the top. Each keeps the page it was left
+/// at, as a tab does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Diary,
+    Wishes,
+    Gallery,
+}
+
+impl Section {
+    pub const ALL: [Self; 3] = [Self::Diary, Self::Wishes, Self::Gallery];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Diary => "Biblioteca",
+            Self::Wishes => "Lista de desejos",
+            Self::Gallery => "Galeria",
+        }
+    }
+
+    pub fn icon(self) -> IconName {
+        match self {
+            Self::Diary => IconName::LibraryBig,
+            Self::Wishes => IconName::Heart,
+            Self::Gallery => IconName::Camera,
+        }
+    }
+
+    /// The page it opens at.
+    pub fn start(self) -> Route {
+        match self {
+            Self::Diary => Route::Catalogue,
+            Self::Wishes => Route::Wishlist(Wishes::All),
+            Self::Gallery => Route::Gallery,
         }
     }
 }
 
 impl Route {
     pub fn tab(self) -> Option<Tab> {
+        if self.section().is_some() {
+            return Some(Tab::Games);
+        }
         Some(match self {
-            Self::Wishlist(_) | Self::Wished(_) => Tab::Wishes,
             Self::Profile => Tab::Profile,
-            Self::Gallery => Tab::Gallery,
-            Self::Catalogue | Self::Shelf(_) | Self::Game(_) => Tab::Diary,
+            Self::Anime => Tab::Anime,
             Self::Platform(_) => Tab::Accounts,
-            Self::Settings => return None,
+            _ => return None,
         })
+    }
+
+    pub fn section(self) -> Option<Section> {
+        Some(match self {
+            Self::Wishlist(_) | Self::Wished(_) => Section::Wishes,
+            Self::Gallery => Section::Gallery,
+            Self::Catalogue | Self::Shelf(_) | Self::Game(_) => Section::Diary,
+            _ => return None,
+        })
+    }
+
+    /// The first page of the part of the app it is in: of its section, else of its tab.
+    pub fn home(self) -> Option<Route> {
+        (self.section().map(Section::start)).or(self.tab().map(Tab::start))
     }
 }
 
@@ -200,6 +255,8 @@ pub struct History {
     forward: Vec<Route>,
     /// The page each tab was left at, to return to it.
     left_at: Vec<(Tab, Route)>,
+    /// The same for each section.
+    section_left_at: Vec<(Section, Route)>,
 }
 
 impl History {
@@ -237,16 +294,27 @@ impl History {
         !self.forward.is_empty()
     }
 
-    /// Where a click on `tab` goes: the page it was left at, or its first one when it is already
-    /// the current tab.
+    /// Where a click on `tab` goes: the page it was left at, or, when it is already the current
+    /// tab, the first page of the section in sight.
     pub fn target(&self, tab: Tab, current: Route) -> Route {
         if current.tab() == Some(tab) {
-            return tab.start();
+            return current.home().unwrap_or(tab.start());
         }
         self.left_at
             .iter()
             .find_map(|(other, route)| (*other == tab).then_some(*route))
             .unwrap_or(tab.start())
+    }
+
+    /// Where choosing `section` goes, as a tab does.
+    pub fn section_target(&self, section: Section, current: Route) -> Route {
+        if current.section() == Some(section) {
+            return section.start();
+        }
+        self.section_left_at
+            .iter()
+            .find_map(|(other, route)| (*other == section).then_some(*route))
+            .unwrap_or(section.start())
     }
 
     /// Takes out a page that has nothing to show any more. What is left never repeats the page it
@@ -260,12 +328,17 @@ impl History {
             }
         }
         self.left_at.retain(|(_, route)| *route != gone);
+        self.section_left_at.retain(|(_, route)| *route != gone);
     }
 
     fn note(&mut self, route: Route) {
         if let Some(tab) = route.tab() {
             self.left_at.retain(|(other, _)| *other != tab);
             self.left_at.push((tab, route));
+        }
+        if let Some(section) = route.section() {
+            self.section_left_at.retain(|(other, _)| *other != section);
+            self.section_left_at.push((section, route));
         }
     }
 }
@@ -274,7 +347,7 @@ impl History {
 mod tests {
     use uroboros_shared::Platform;
 
-    use super::{History, Route, Tab, Wishes};
+    use super::{History, Route, Section, Tab, Wishes};
 
     #[test]
     fn goes_back_and_forward_until_another_page_is_chosen() {
@@ -316,25 +389,64 @@ mod tests {
         assert!(!history.can_go_forward());
         assert_eq!(history.back(Route::Catalogue), None);
         assert_eq!(
-            history.target(Tab::Diary, Route::Settings),
+            history.target(Tab::Games, Route::Settings),
             Route::Catalogue
         );
     }
 
     #[test]
-    fn profile_keeps_its_own_place_beside_the_diary() {
-        assert_eq!(
-            Tab::NAMED,
-            [Tab::Profile, Tab::Diary, Tab::Wishes, Tab::Gallery]
-        );
-        assert!(!Tab::Gallery.has_sidebar());
+    fn profile_keeps_its_own_place_beside_the_games() {
+        assert_eq!(Tab::NAMED, [Tab::Profile, Tab::Games, Tab::Anime]);
+        assert!(!Tab::Games.has_sidebar() && !Tab::Anime.has_sidebar());
         let mut history = History::default();
         let shelf = Route::Shelf(super::Shelf::Playing);
         history.leave(shelf);
         history.leave(Route::Profile);
-        assert_eq!(history.target(Tab::Diary, Route::Settings), shelf);
+        assert_eq!(history.target(Tab::Games, Route::Settings), shelf);
         assert_eq!(history.target(Tab::Profile, shelf), Route::Profile);
         assert!(!Tab::Profile.has_sidebar());
+    }
+
+    #[test]
+    fn each_section_of_the_games_keeps_its_own_place() {
+        let mut history = History::default();
+        let shelf = Route::Shelf(super::Shelf::Backlog);
+        let on_sale = Route::Wishlist(Wishes::OnSale);
+        history.leave(shelf);
+        history.leave(on_sale);
+        history.leave(Route::Gallery);
+        // Now in the profile.
+        assert_eq!(history.target(Tab::Games, Route::Profile), Route::Gallery);
+        assert_eq!(
+            history.section_target(Section::Diary, Route::Gallery),
+            shelf
+        );
+        assert_eq!(
+            history.section_target(Section::Wishes, Route::Gallery),
+            on_sale
+        );
+        // In the section already, its first page.
+        assert_eq!(
+            history.section_target(Section::Wishes, on_sale),
+            Route::Wishlist(Wishes::All)
+        );
+        // In the tab already, the first page of the section in sight.
+        assert_eq!(
+            history.target(Tab::Games, on_sale),
+            Route::Wishlist(Wishes::All)
+        );
+        assert_eq!(history.target(Tab::Games, Route::Game(1)), Route::Catalogue);
+    }
+
+    #[test]
+    fn a_section_starts_at_a_page_of_its_own() {
+        for section in Section::ALL {
+            assert_eq!(section.start().section(), Some(section));
+            assert_eq!(section.start().tab(), Some(Tab::Games));
+            assert!(Tab::Games.sections().contains(&section));
+        }
+        assert_eq!(Route::Wished(1).section(), Some(Section::Wishes));
+        assert_eq!(Route::Anime.section(), None);
     }
 
     #[test]

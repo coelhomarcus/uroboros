@@ -16,7 +16,8 @@ use uroboros_shared::{GameStatus, Platform};
 
 use crate::{
     images,
-    nav::{Route, Tab},
+    menu::{Dropdown, Menu, MenuItem},
+    nav::{Route, Section, Tab},
     state::{AppState, Phase, notify_error},
     theme::{self, TypeScale as _, color},
     toast, update,
@@ -217,8 +218,10 @@ impl Shell {
             .glassy_open(route.tab() == Some(Tab::Accounts))
             .tooltip("Contas")
             .on_click(|_, _, cx| AppState::open_tab(Tab::Accounts, cx));
-        let add = (state.phase == Phase::Ready).then(|| {
-            let wishes = route.tab() == Some(Tab::Wishes);
+        // Nothing can be added to the anime yet.
+        let can_add = state.phase == Phase::Ready && route.tab() != Some(Tab::Anime);
+        let add = can_add.then(|| {
+            let wishes = route.section() == Some(Section::Wishes);
             bar_button("add-game", bar_icons::ADD)
                 .tooltip(if wishes {
                     "Adicionar à Lista de desejos"
@@ -310,19 +313,20 @@ impl Shell {
             return self.settings.clone().into_any_element();
         }
         match state.phase.clone() {
-            Phase::Loading => match route.tab() {
-                Some(Tab::Profile) => {
+            Phase::Loading => match (route.tab(), route.section()) {
+                (Some(Tab::Profile), _) => {
                     crate::views::insights::loading(window, cx).into_any_element()
                 }
-                Some(Tab::Diary) => page_head::skeleton(
+                (_, Some(Section::Diary)) => page_head::skeleton(
                     Some(crate::views::diary::summary(cx)),
                     Shape::Portrait,
                     window,
                 )
                 .into_any_element(),
-                Some(Tab::Wishes) => {
+                (_, Some(Section::Wishes)) => {
                     page_head::skeleton(None, Shape::Tall, window).into_any_element()
                 }
+                (Some(Tab::Anime), _) => crate::views::anime::render().into_any_element(),
                 _ => tiles::skeleton(window).into_any_element(),
             },
             Phase::Failed(message) => {
@@ -339,6 +343,7 @@ impl Shell {
             Phase::Ready => match route {
                 Route::Profile => crate::views::insights::render(window, cx),
                 Route::Gallery => crate::views::gallery_page::render(window, cx),
+                Route::Anime => crate::views::anime::render().into_any_element(),
                 Route::Catalogue | Route::Shelf(_) => self.diary.clone().into_any_element(),
                 Route::Wishlist(_) => self.wishlist.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
@@ -372,28 +377,77 @@ fn add_game(wishes: bool, window: &mut Window, cx: &mut App) {
 /// Side of the arrows, the easiest of the small buttons to miss.
 const NAV_BUTTON: f32 = 25.;
 
-fn tab_button(tab: Tab, current: Route) -> Stateful<Div> {
+fn tab_button(tab: Tab, current: Route) -> AnyElement {
     let active = current.tab() == Some(tab);
-    h_flex()
+    let label = h_flex()
         .id(tab.label())
-        .relative()
-        .h(TITLE_BAR_HEIGHT)
-        .px_3()
+        .h_full()
+        .pl_3()
+        .when(tab.sections().is_empty(), |this| this.pr_3())
         .cursor_pointer()
-        .text_step(theme::BODY)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color(if active { theme::STRONG } else { theme::MUTED }))
-        .hover(|this| this.text_color(color(theme::STRONG)))
         .on_click(move |_, window, cx| {
-            // On the first page of the tab already, the click goes back to its top.
-            if AppState::get(cx).route == tab.start() {
-                let scroll = crate::nav::scroll_of(tab.start(), cx);
-                crate::motion::to_top(scroll, window, cx);
-            } else {
-                AppState::open_tab(tab, cx);
-            }
+            // The menu of the tab is for the arrow beside the name.
+            cx.stop_propagation();
+            open_tab(tab, window, cx);
         })
-        .child(tab.label())
+        .child(tab.label());
+    let tab_text = move |this: Stateful<Div>, open: bool| {
+        let strong = active || open;
+        this.relative()
+            .h(TITLE_BAR_HEIGHT)
+            .text_step(theme::BODY)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color(if strong { theme::STRONG } else { theme::MUTED }))
+            .hover(|this| this.text_color(color(theme::STRONG)))
+    };
+    if tab.sections().is_empty() {
+        return tab_text(h_flex().id(("tab", tab as usize)), false)
+            .child(label)
+            .into_any_element();
+    }
+    Dropdown::new(
+        ("tab-menu", tab as usize),
+        move |is_open| {
+            tab_text(h_flex().id(("tab", tab as usize)), is_open)
+                .child(label)
+                .child(
+                    div()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .pl_1()
+                        .pr_3()
+                        .cursor_pointer()
+                        .child(Icon::new(IconName::ChevronDown).small()),
+                )
+        },
+        move |_, cx| {
+            let current = AppState::get(cx).route.section();
+            tab.sections().iter().fold(Menu::new(), |menu, section| {
+                let section = *section;
+                menu.item(
+                    MenuItem::new(section.label(), section.icon())
+                        .checked(current == Some(section))
+                        .on_click(move |_, cx| AppState::open_section(section, cx)),
+                )
+            })
+        },
+    )
+    .h_full()
+    .into_any_element()
+}
+
+/// On the first page of the part in sight already, a click on its tab goes back to the top.
+fn open_tab(tab: Tab, window: &mut Window, cx: &mut App) {
+    let route = AppState::get(cx).route;
+    let home = (route.tab() == Some(tab)).then(|| route.home()).flatten();
+    match home {
+        Some(home) if home == route => {
+            let scroll = crate::nav::scroll_of(home, cx);
+            crate::motion::to_top(scroll, window, cx);
+        }
+        _ => AppState::open_tab(tab, cx),
+    }
 }
 
 impl Render for Shell {
@@ -402,7 +456,7 @@ impl Render for Shell {
         let route = AppState::get(cx).route;
         let (last, t) = crate::motion::changed("route", route, crate::motion::PAGE, window, cx);
         let same_page = last.is_some_and(|old| {
-            old.tab() == route.tab()
+            (old.tab(), old.section()) == (route.tab(), route.section())
                 && !matches!(old, Route::Game(_) | Route::Wished(_))
                 && !matches!(route, Route::Game(_) | Route::Wished(_))
         });

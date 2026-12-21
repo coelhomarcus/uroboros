@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod add_game;
+pub mod anime;
 pub mod artwork_picker;
 pub mod box_picker;
 pub mod collections;
