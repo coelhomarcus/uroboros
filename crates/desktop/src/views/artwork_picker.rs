@@ -9,7 +9,6 @@ use gpui_kit::component::{
     scroll::ScrollableElement as _,
     searchable_list::{SearchableListItem, SearchableVec},
     select::{Select, SelectEvent, SelectState},
-    spinner::Spinner,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -21,7 +20,10 @@ use crate::{
     images::{Cache, ImageSize},
     state::{AppState, change_game, flatten},
     theme::{self, TypeScale as _, color},
-    widgets::{Glassy as _, choice, choices, dialog_body_height, dialog_title, empty_state, whole},
+    widgets::{
+        Glassy as _, choice, choices, dialog_body_height, dialog_title, empty_state, placeholder,
+        whole,
+    },
 };
 
 type GameSelect = SelectState<SearchableVec<GameOption>>;
@@ -321,14 +323,33 @@ impl ArtworkPicker {
         )
     }
 
+    /// The columns of the gallery, and the width and height of each tile, by the kind of image. The
+    /// width follows from the dialog, so a row fills it.
+    fn tile_size(&self) -> (f32, Pixels, Pixels, Cache) {
+        let (columns, ratio, cache) = match self.kind {
+            ArtworkKind::Cover => (5., 1.5, Cache::Covers),
+            ArtworkKind::Hero => (2., 120. / 370., Cache::Banners),
+            ArtworkKind::Logo => (3., 0.5, Cache::Logos),
+        };
+        let room = theme::DIALOG_LG - theme::DIALOG_FRAME - theme::SCROLL_GUTTER;
+        let width = ((room - GAP * (columns - 1.)) / columns).floor();
+        (columns, width, (width * ratio).floor(), cache)
+    }
+
     fn gallery(&self, cx: &mut Context<Self>) -> AnyElement {
         let source = source_name(self.source);
+        let (columns, width, height, cache) = self.tile_size();
         let images = match &self.images {
+            // The tiles that will come, in their places, so that nothing moves when they do.
             None => {
-                return h_flex()
+                let tiles = (0..columns as usize * WAITING_ROWS)
+                    .map(|_| placeholder().w(width).h(height).rounded(theme::RADIUS));
+                return v_flex()
                     .flex_1()
-                    .justify_center()
-                    .child(Spinner::new())
+                    .min_h_0()
+                    .overflow_hidden()
+                    .pr(theme::SCROLL_GUTTER)
+                    .child(h_flex().flex_none().flex_wrap().gap(GAP).children(tiles))
                     .into_any_element();
             }
             Some(Err(ApiError::NotConfigured(_))) => {
@@ -368,15 +389,6 @@ impl ArtworkPicker {
             )
             .into_any_element();
         }
-        // Columns and proportions of each kind; the width follows from the dialog, so a row fills it.
-        let (columns, ratio, cache) = match self.kind {
-            ArtworkKind::Cover => (5., 1.5, Cache::Covers),
-            ArtworkKind::Hero => (2., 120. / 370., Cache::Banners),
-            ArtworkKind::Logo => (3., 0.5, Cache::Logos),
-        };
-        let room = theme::DIALOG_LG - theme::DIALOG_FRAME - theme::SCROLL_GUTTER;
-        let width = ((room - GAP * (columns - 1.)) / columns).floor();
-        let height = (width * ratio).floor();
         // Logos come in every shape, and most are white: whole, over the darkest of the theme.
         let is_logo = self.kind == ArtworkKind::Logo;
         let tiles: Vec<_> = images
@@ -456,6 +468,8 @@ impl Render for ArtworkPicker {
 }
 
 const GAP: Pixels = px(12.);
+/// Rows of tiles shown while the images are looked up.
+const WAITING_ROWS: usize = 3;
 
 fn source_name(source: ArtworkSource) -> &'static str {
     match source {

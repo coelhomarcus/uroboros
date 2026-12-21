@@ -19,7 +19,7 @@ use crate::{
     format,
     state::{AppState, flatten},
     theme::{self, TypeScale as _, color},
-    widgets::{Glassy as _, choice, choices, cover_image, empty_state, tag},
+    widgets::{Glassy as _, Shape, choice, choices, cover_image, empty_state, placeholder, tag},
 };
 
 /// Pause in the typing that starts a search.
@@ -165,11 +165,13 @@ impl SearchPanel {
                 "IGDB cobre quase tudo, VNDB é melhor para visual novels e Steam para PC.",
             )
             .into_any_element(),
-            Results::Loading => h_flex()
+            // Results as they will come, at their size, so that nothing moves when they do.
+            Results::Loading => v_flex()
                 .flex_1()
-                .justify_center()
-                .py_16()
-                .child(Spinner::new())
+                .min_h_0()
+                .overflow_hidden()
+                .pr(theme::SCROLL_GUTTER)
+                .children((0..WAITING_ROWS).map(waiting_row))
                 .into_any_element(),
             Results::Failed(error) => {
                 let text = match error {
@@ -256,7 +258,7 @@ impl SearchPanel {
                 &result.title,
                 result.cover_url.as_deref(),
                 result.cover_explicit,
-                px(76.),
+                COVER,
                 cx,
             ))
             .child(
@@ -298,6 +300,46 @@ impl SearchPanel {
             .child(h_flex().flex_none().gap_2().children(actions))
             .into_any_element()
     }
+}
+
+/// Results shown while a search runs.
+const WAITING_ROWS: usize = 4;
+const COVER: Pixels = px(76.);
+
+/// A result that has not come yet: its cover, title, details, summary and systems as blocks.
+fn waiting_row(index: usize) -> Div {
+    let line = |width: Pixels, height: Pixels| placeholder().w(width).h(height);
+    // Not all alike, or they read as a pattern rather than as text.
+    let title = [px(220.), px(300.), px(180.), px(260.)][index % 4];
+    h_flex()
+        .flex_none()
+        .items_start()
+        .gap_4()
+        .py_4()
+        .pr_3()
+        .border_b_1()
+        .border_color(color(theme::BORDER))
+        .child(
+            placeholder()
+                .flex_none()
+                .w(COVER)
+                .h(Shape::Portrait.height(COVER)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .child(line(title, theme::BODY.line - px(4.)))
+                .child(line(px(140.), theme::CAPTION.line - px(4.)))
+                .child(placeholder().w_full().h(theme::CAPTION.line - px(4.)))
+                .child(line(px(320.), theme::CAPTION.line - px(4.)))
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .children([px(44.), px(56.), px(38.)].map(|w| line(w, px(16.)))),
+                ),
+        )
 }
 
 impl Render for SearchPanel {
