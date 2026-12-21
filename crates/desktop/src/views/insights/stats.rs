@@ -16,8 +16,6 @@ pub(super) struct Stats {
     pub developers: Vec<(String, usize)>,
     /// Every genre of the games finished in the year, the most played first.
     pub genres: Vec<Genre>,
-    /// Each game finished in the year once, with the best rating it got in it, the best first.
-    pub finished_games: Vec<(i64, Option<u8>)>,
     pub backlog: usize,
     pub timed: usize,
     pub seconds: u64,
@@ -73,7 +71,6 @@ impl Stats {
         let mut platforms = HashMap::new();
         let mut developers = HashMap::new();
         let mut genres: HashMap<&str, Genre> = HashMap::new();
-        let mut best: HashMap<i64, Option<u8>> = HashMap::new();
         let mut titles = HashSet::new();
         let mut games = HashMap::new();
         let mut playing = Vec::new();
@@ -128,8 +125,6 @@ impl Stats {
             if let Some(r) = rating {
                 stats.ratings[usize::from(r - 1)] += 1;
             }
-            let kept = best.entry(f.game_id).or_default();
-            *kept = (*kept).max(rating);
             let game = games.get(&f.game_id);
             for name in game.into_iter().flat_map(|g| &g.genres) {
                 let name = name.trim();
@@ -174,8 +169,6 @@ impl Stats {
         (stats.genres).sort_unstable_by(|a, b| {
             (b.finished.cmp(&a.finished)).then_with(|| a.name.cmp(&b.name))
         });
-        stats.finished_games = best.into_iter().collect();
-        (stats.finished_games).sort_unstable_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
         stats
     }
 
@@ -334,10 +327,5 @@ mod tests {
         assert_eq!(names, [("RPG", 3), ("Action", 1), ("Puzzle", 1)]);
         // Puzzle has a 10 but a single rating; RPG has three, averaging 8.
         assert_eq!(stats.best_genre().map(|g| g.name.as_str()), Some("RPG"));
-        // A replay counts once, with its best rating.
-        assert_eq!(
-            stats.finished_games,
-            [(1, Some(10)), (3, Some(10)), (2, Some(6))]
-        );
     }
 }

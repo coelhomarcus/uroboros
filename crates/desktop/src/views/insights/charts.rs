@@ -67,7 +67,7 @@ pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
     let step = high.div_ceil(4).max(1);
     let tint = color(theme::SUCCESS);
     let axis = px(22.);
-    // The card is two columns wide when there is room: the bars and the names of the months widen.
+    // The card spans the page when there is room: the bars and the names of the months widen.
     let wide = width > px(480.);
     let thickness = if wide { px(20.) } else { px(10.) };
     let grid = v_flex()

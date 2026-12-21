@@ -1,9 +1,9 @@
-//! The personal page. Choices belong to the local profile, counts to the live catalogue.
+//! The personal page: who the user is and what they play, from the live catalogue.
 //!
 //! It is laid on three columns at every width the window allows, and each card takes one or two of
 //! them, so that cards of a row line up and none stretches across the page alone.
 mod charts;
-mod highlights;
+mod genres;
 mod screenshots;
 mod showcase;
 mod stats;
@@ -12,14 +12,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
 
-use super::profile_settings::change;
 use crate::{
     format, motion, profile,
     state::AppState,
     theme::{self, TypeScale as _, color},
     widgets::{self, Button, Glassy as _, panel, section_title},
 };
-use highlights::Choice;
 use stats::Stats;
 use std::rc::Rc;
 
@@ -106,9 +104,9 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(block(grid.span(3), screenshots::SECTION_HEIGHT))
             .child(divider("Meu ano"))
+            .child(cards(&[grid.span(3)]))
             .child(cards(&[grid.span(1), grid.span(1), grid.span(1)]))
-            .child(cards(&[grid.span(2), grid.span(1)]))
-            .child(cards(&[grid.span(1), grid.span(1), grid.span(1)])),
+            .child(cards(&[grid.span(1), grid.span(1)])),
     )
 }
 
@@ -173,17 +171,13 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
         .child(super::up_next::section(cx).w(grid.span(3)))
         .child(screenshots::section(cx))
         .child(divider("Meu ano").child(year_selector(selected, year, years)))
+        .child(row([charts::monthly(&s, grid.span(3))]))
         .child(row([
-            highlights::game_of_the_year(Choice::Released, &s, year, one, cx),
-            highlights::game_of_the_year(Choice::Mine, &s, year, one, cx),
-            highlights::genres(&s, one),
-        ]))
-        .child(row([
-            charts::monthly(&s, grid.span(2)),
             charts::ratings(&s, one),
+            genres::genres(&s, one),
+            charts::backlog(&s, one),
         ]))
         .child(row([
-            charts::backlog(&s, one),
             charts::ranking(
                 IconName::Layers,
                 "Zerados por sistema",
