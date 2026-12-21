@@ -7,7 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use chrono::{Datelike as _, Local, NaiveDate};
+use chrono::Datelike as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, VirtualListScrollHandle, h_flex,
@@ -22,7 +22,6 @@ use crate::{
     hint::Hint as _,
     menu::{Dropdown, Menu, MenuItem},
     nav::{Route, Shelf},
-    profile,
     state::{AppState, Phase},
     systems,
     views::{
@@ -33,8 +32,7 @@ use crate::{
         tiles::{self, Group, Head, PAGE_PADDING, Tile},
     },
     widgets::{
-        Glassy as _, choice, choices, empty_state, layout_toggle, profile_picture, sort_menu, tab,
-        tab_bar, toggle,
+        Glassy as _, choice, choices, empty_state, layout_toggle, sort_menu, tab, tab_bar, toggle,
     },
 };
 
@@ -550,7 +548,7 @@ impl DiaryView {
         } else {
             page_head::filters(left, right)
         };
-        page_head::layout(summary(cx), shelves(shelf, counts, cx), filters)
+        page_head::layout(shelves(shelf, counts, cx), Some(action(cx)), filters)
     }
 
     fn systems(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1075,47 +1073,16 @@ fn decade_label(decade: i32) -> String {
 /// Narrower, the filters take two lines while there is a genre among them.
 const ROOMY: Pixels = px(1120.);
 
-/// Who the diary is of, in one line what it adds up to, and the way to record a finished game.
-pub(crate) fn summary(cx: &mut App) -> Div {
-    let state = AppState::get(cx);
-    let me = profile::shown(&profile::current(&state.config), &state.profiles);
-    let is_ready = state.phase == Phase::Ready;
-    let finished = &state.library.finished;
-    let this_year = this_year(finished, Local::now().date_naive());
-    let facts = [
-        Some(format::count(finished.len(), "zerado", "zerados")),
-        (this_year > 0).then(|| format!("{this_year} este ano")),
-    ];
-    let facts: Vec<String> = facts.into_iter().flatten().collect();
-    let picture = profile_picture(&me, cx);
-    h_flex()
-        .h(page_head::SUMMARY)
-        .gap_4()
-        .child(div().flex_none().size(page_head::SUMMARY).child(picture))
-        .child(if is_ready {
-            page_head::names(me.name, facts.join(" · "))
-        } else {
-            page_head::names_with_detail(
-                me.name,
-                h_flex()
-                    .h(crate::theme::BODY.line)
-                    .child(crate::widgets::placeholder().w(px(140.)).h(px(16.))),
-            )
-        })
-        .child(
-            Button::new("record-finish")
-                .accented()
-                .icon(IconName::Trophy)
-                .label("Registrar zerado")
-                .disabled(!is_ready)
-                .on_click(|_, window, cx| FinishPicker::open(window, cx)),
-        )
-}
-
-fn this_year(finished: &[FinishedEntry], today: NaiveDate) -> usize {
-    (finished.iter())
-        .filter(|entry| Period::of(entry) == Period::Year(today.year()))
-        .count()
+/// What the diary leads with, at the right of its tabs: recording a finished game.
+fn action(cx: &App) -> AnyElement {
+    let is_ready = AppState::get(cx).phase == Phase::Ready;
+    Button::new("record-finish")
+        .accented()
+        .icon(IconName::Trophy)
+        .label("Registrar zerado")
+        .disabled(!is_ready)
+        .on_click(|_, window, cx| FinishPicker::open(window, cx))
+        .into_any_element()
 }
 
 /// A tab for each shelf. Those few use are only there with something on them.
@@ -1184,7 +1151,6 @@ mod tests {
 
     use super::{
         Period, RatingFloor, decade_label, in_collection, periods, shortest_first, sorts_of,
-        this_year,
     };
     use crate::nav::Shelf;
     use crate::views::tiles::Tile;
@@ -1216,8 +1182,6 @@ mod tests {
                 (Period::Undated, 1),
             ]
         );
-        let today = NaiveDate::from_ymd_opt(2024, 12, 31).unwrap();
-        assert_eq!(this_year(&entries, today), 2);
     }
 
     #[test]

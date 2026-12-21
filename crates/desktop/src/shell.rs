@@ -317,14 +317,11 @@ impl Shell {
                 (Some(Tab::Profile), _) => {
                     crate::views::insights::loading(window, cx).into_any_element()
                 }
-                (_, Some(Section::Diary)) => page_head::skeleton(
-                    Some(crate::views::diary::summary(cx)),
-                    Shape::Portrait,
-                    window,
-                )
-                .into_any_element(),
+                (_, Some(Section::Diary)) => {
+                    page_head::skeleton(Shape::Portrait, window).into_any_element()
+                }
                 (_, Some(Section::Wishes)) => {
-                    page_head::skeleton(None, Shape::Tall, window).into_any_element()
+                    page_head::skeleton(Shape::Tall, window).into_any_element()
                 }
                 (Some(Tab::Anime), _) => crate::views::anime::render().into_any_element(),
                 _ => tiles::skeleton(window).into_any_element(),

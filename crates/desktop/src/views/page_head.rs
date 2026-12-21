@@ -1,20 +1,20 @@
-//! What is over the covers of a [`tiles::wall`]: whose page it is, its tabs and what narrows them
-//! down. The same in the diary and in the wishes, so that going from one to the other moves nothing.
+//! What is over the covers of a [`tiles::wall`]: its tabs, what the page leads with, and what
+//! narrows them down. The same in the diary, the wishes and the anime, so that going from one to
+//! another moves nothing.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    theme::{self, TypeScale as _, color},
+    theme::{self, color},
     views::tiles::{self, PAGE_PADDING},
     widgets::{Shape, placeholder},
 };
 
 // The list of covers has to know these heights before anything is drawn.
-const PADDING: Pixels = px(28.);
-/// Of the name of the page, what it adds up to and what is beside them.
-pub const SUMMARY: Pixels = px(56.);
-const TABS_GAP: Pixels = px(20.);
+/// Over the tabs, which follow the title bar as the second line of its navigation. A tab is taller
+/// than its name, so the name stands as far from the bar as the filters stand from the tabs.
+const PADDING: Pixels = px(12.);
 const TABS: Pixels = px(40.);
 pub const FILTERS_GAP: Pixels = px(16.);
 pub const FILTERS: Pixels = px(32.);
@@ -23,14 +23,29 @@ pub const END: Pixels = px(20.);
 
 /// With the filters on this many lines.
 pub fn height(filter_lines: usize) -> Pixels {
-    PADDING + SUMMARY + TABS_GAP + TABS + (FILTERS_GAP + FILTERS) * filter_lines as f32
+    PADDING + TABS + (FILTERS_GAP + FILTERS) * filter_lines as f32
 }
 
-pub fn layout(summary: impl IntoElement, tabs: Div, filters: Div) -> AnyElement {
+/// The tabs, with what the page leads with at their right, and what narrows them down under them.
+/// Who the page is of and what it adds up to are on the profile, not here.
+pub fn layout(tabs: Div, aside: Option<AnyElement>, filters: Div) -> AnyElement {
     v_flex()
         .pt(PADDING)
-        .child(summary)
-        .child(tabs.h(TABS).mt(TABS_GAP))
+        .child(
+            h_flex()
+                .h(TABS)
+                .child(tabs.flex_1().min_w_0().overflow_hidden())
+                // On the line of the tabs, which runs under it too.
+                .children(aside.map(|aside| {
+                    h_flex()
+                        .flex_none()
+                        .h_full()
+                        .pl_4()
+                        .border_b_1()
+                        .border_color(color(theme::BORDER))
+                        .child(aside)
+                })),
+        )
         .child(filters.mt(FILTERS_GAP))
         .into_any_element()
 }
@@ -44,38 +59,8 @@ pub fn filters(left: Div, right: Div) -> Div {
         .child(right)
 }
 
-/// The name of the page and a line about it.
-pub fn names(title: impl Into<SharedString>, details: impl Into<SharedString>) -> Div {
-    names_with_detail(
-        title,
-        div()
-            .truncate()
-            .text_color(color(theme::MUTED))
-            .child(crate::motion::counter(details)),
-    )
-}
-
-pub(super) fn names_with_detail(title: impl Into<SharedString>, detail: impl IntoElement) -> Div {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .child(
-            div()
-                .truncate()
-                .text_step(theme::HEADING)
-                .font_weight(FontWeight::BOLD)
-                .text_color(color(theme::STRONG))
-                .child(title.into()),
-        )
-        .child(detail)
-}
-
 /// The page while the catalogue loads: blocks at the sizes of what comes.
-pub fn skeleton(summary: Option<Div>, shape: Shape, window: &Window) -> Div {
-    let names = v_flex()
-        .gap_2()
-        .child(placeholder().w(px(180.)).h(px(24.)))
-        .child(placeholder().w(px(140.)).h(px(14.)));
+pub fn skeleton(shape: Shape, window: &Window) -> Div {
     let tabs = (0..3).map(|_| placeholder().w(px(84.)).h(px(16.)));
     v_flex()
         .size_full()
@@ -83,14 +68,8 @@ pub fn skeleton(summary: Option<Div>, shape: Shape, window: &Window) -> Div {
         .px(PAGE_PADDING)
         .pt(PADDING)
         .child(
-            summary
-                .unwrap_or_else(|| h_flex().h(SUMMARY).child(names))
-                .flex_none(),
-        )
-        .child(
             h_flex()
                 .flex_none()
-                .mt(TABS_GAP)
                 .h(TABS)
                 .gap_6()
                 .border_b_1()

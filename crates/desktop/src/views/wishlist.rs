@@ -372,39 +372,38 @@ fn total<'p>(prices: impl Iterator<Item = &'p StorePrice>) -> Option<Total> {
 }
 
 /// The total on the right of the head: what the wishes cost, and what the sales of today save.
-fn total_block(total: &Total, wishes: usize) -> Div {
+fn total_line(total: &Total, wishes: usize) -> AnyElement {
     let saved = total.usual - total.now;
     let detail = match saved {
-        0 => format!("valor total · {} de {wishes} com preço", total.priced),
+        0 => "valor total".to_owned(),
         _ => format!(
             "sem as promoções, {}",
             format::money(total.usual, &total.currency)
         ),
     };
-    v_flex()
+    h_flex()
+        .id("wish-total")
         .flex_none()
-        .items_end()
-        .justify_center()
-        .h(page_head::SUMMARY)
+        .gap_2()
         .child(
             div()
-                .text_step(theme::LEAD)
+                .text_step(theme::BODY)
                 .font_weight(FontWeight::BOLD)
                 .text_color(color(theme::STRONG))
                 .child(format::money(total.now, &total.currency)),
         )
         .child(
             div()
-                .id("wish-total")
                 .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
-                .child(detail)
-                .hint(format!(
-                    "O que a Steam cobra hoje por {} de {wishes} desejados. As outras lojas não \
-                     dizem o preço.",
-                    total.priced
-                )),
+                .child(detail),
         )
+        .hint(format!(
+            "O que a Steam cobra hoje por {} de {wishes} desejados. As outras lojas não dizem o \
+             preço.",
+            total.priced
+        ))
+        .into_any_element()
 }
 
 /// The part of the calendar a release falls in, as the title of its group in "Lançamentos": the next
@@ -442,19 +441,6 @@ fn calendar_group(release: Release, today: NaiveDate) -> String {
         }
         DatePrecision::Year => date.year().to_string(),
     }
-}
-
-/// The next game to come out, for the line under the name of the page.
-fn next_out(coming: &[(&Wish, Release)], today: NaiveDate) -> Option<String> {
-    let (wish, release) = coming.first()?;
-    let date = release.date?;
-    let when = match (release.precision, (date - today).num_days()) {
-        (DatePrecision::Day, 0) => "hoje".to_owned(),
-        (DatePrecision::Day, 1) => "amanhã".to_owned(),
-        (DatePrecision::Day, days @ 2..=30) => format!("em {days} dias"),
-        _ => format::release(*release),
-    };
-    Some(format!("Próximo lançamento: {}, {when}", wish.title()))
 }
 
 /// The wishlists the page can be narrowed down to.
@@ -547,8 +533,6 @@ struct Contents {
     groups: Vec<Group>,
     /// How many each tab has with the filters.
     counts: [(Wishes, usize); Wishes::ALL.len()],
-    /// Whatever the filters.
-    next_out: Option<String>,
     /// The wishlists with something on them.
     lists: Vec<List>,
     /// The tab has wishes, though the filters may leave none.
@@ -619,7 +603,6 @@ impl WishlistView {
             let count = found.iter().filter(|wish| holds(tab, wish)).count();
             (tab, count)
         });
-        let next_out = next_out(&upcoming(every.iter(), today), today);
         let total = total(found.iter().filter_map(|wish| wish.price(state)))
             .map(|total| (total, found.len()));
         let lists = (List::ALL.into_iter())
@@ -660,7 +643,6 @@ impl WishlistView {
         Contents {
             groups,
             counts,
-            next_out,
             lists,
             has_any: every.iter().any(|wish| holds(shown, wish)),
             total,
@@ -671,18 +653,10 @@ impl WishlistView {
         &self,
         shown: Wishes,
         counts: &[(Wishes, usize)],
-        next_out: Option<String>,
         lists: &[List],
         total: Option<&(Total, usize)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let details = next_out
-            .unwrap_or_else(|| "As listas de desejos das suas contas em um lugar só".to_owned());
-        let summary = h_flex()
-            .h(page_head::SUMMARY)
-            .gap_6()
-            .child(page_head::names("Lista de desejos", details))
-            .children(total.map(|(total, wishes)| total_block(total, *wishes)));
         let tabs = tab_bar(
             counts.iter().position(|(v, _)| *v == shown),
             counts.iter().map(|&(target, count)| {
@@ -715,7 +689,8 @@ impl WishlistView {
                 })
             }))
             .child(layout_toggle(cx));
-        page_head::layout(summary, tabs, page_head::filters(left, right))
+        let total = total.map(|(total, wishes)| total_line(total, *wishes));
+        page_head::layout(tabs, total, page_head::filters(left, right))
     }
 
     /// One wishlist at a time.
@@ -806,13 +781,12 @@ impl Render for WishlistView {
         let Contents {
             groups,
             counts,
-            next_out,
             lists,
             has_any,
             total,
         } = self.contents(shown, cx);
         if groups.iter().all(|group| group.tiles.is_empty()) {
-            let head = self.head(shown, &counts, next_out, &lists, total.as_ref(), cx);
+            let head = self.head(shown, &counts, &lists, total.as_ref(), cx);
             return v_flex()
                 .size_full()
                 .child(div().flex_none().px(PAGE_PADDING).child(head))
@@ -824,7 +798,7 @@ impl Render for WishlistView {
             height: page_head::height(1),
             gap: page_head::END,
             draw: Box::new(move |this: &mut Self, cx| {
-                this.head(shown, &counts, next_out.clone(), &lists, total.as_ref(), cx)
+                this.head(shown, &counts, &lists, total.as_ref(), cx)
             }),
         };
         tiles::wall(cx.entity(), head, groups, &self.scroll, window, cx).into_any_element()
@@ -839,7 +813,7 @@ mod tests {
         Release,
     };
 
-    use super::{Total, Wish, calendar_group, next_out, total, upcoming, wishes};
+    use super::{Total, Wish, calendar_group, total, upcoming, wishes};
 
     fn day(text: &str) -> NaiveDate {
         text.parse().unwrap()
@@ -968,11 +942,6 @@ mod tests {
             titles,
             ["Linked", "Catalogue Only", "day", "quarter", "year", "tba"]
         );
-        assert_eq!(
-            next_out(&found, today).as_deref(),
-            Some("Próximo lançamento: Linked, em 28 dias")
-        );
-        assert_eq!(next_out(&found[5..], today), None);
     }
 
     #[test]
