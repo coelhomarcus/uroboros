@@ -44,6 +44,23 @@ pub fn choice(
     bare_choice(id, selected).child(label.into())
 }
 
+/// One of [`choices`] shown by its logo alone, with its name under the pointer: a row of services
+/// takes a fraction of the room their names would.
+pub fn logo_choice(
+    id: impl Into<ElementId>,
+    logo: crate::logos::Logo,
+    name: &'static str,
+    selected: bool,
+) -> Stateful<Div> {
+    bare_choice(id, selected)
+        .px_2()
+        .child(logo.tile(LOGO_CHOICE))
+        .hint(name)
+}
+
+/// The logo of a [`logo_choice`], as large as the text of the others.
+const LOGO_CHOICE: Pixels = px(18.);
+
 /// Tabs over what they switch, on a line that runs the whole width.
 pub fn tab_bar(active: Option<usize>, tabs: impl IntoIterator<Item = impl IntoElement>) -> Div {
     h_flex()

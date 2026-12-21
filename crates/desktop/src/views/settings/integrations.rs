@@ -443,7 +443,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
     },
     Integration {
         name: "AniList",
-        logo: None,
+        logo: Some(Logo::AniList),
         group: Group::Media,
         is_recommended: false,
         purpose: "Animes e mangás: capas, banners, episódios, capítulos e sinopses. Não usa chave.",
@@ -453,7 +453,7 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
     },
     Integration {
         name: "MyAnimeList",
-        logo: None,
+        logo: Some(Logo::MyAnimeList),
         group: Group::Media,
         is_recommended: false,
         purpose: "Uma segunda fonte de animes e mangás, a nota e o ranking deles no MyAnimeList, e \

@@ -16,6 +16,8 @@ pub enum Logo {
     Rawg,
     DeepL,
     HowLongToBeat,
+    AniList,
+    MyAnimeList,
 }
 
 macro_rules! logo {
@@ -39,6 +41,8 @@ impl Logo {
             Self::Rawg => logo!(Png, "rawg.png"),
             Self::DeepL => logo!(Png, "deepl.png"),
             Self::HowLongToBeat => logo!(Png, "howlongtobeat.png"),
+            Self::AniList => logo!(Svg, "anilist.svg"),
+            Self::MyAnimeList => logo!(Svg, "myanimelist.svg"),
         }
     }
 

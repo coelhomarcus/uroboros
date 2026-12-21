@@ -22,7 +22,9 @@ pub use buttons::{
     ICON_BUTTON, ICON_BUTTON_XS, REFRESH_TURN, action_button, bar_activity_button, bar_button,
     bar_icons, bar_reload_button, icon_only, refresh_button,
 };
-pub use controls::{choice, choices, layout_toggle, sort_menu, tab, tab_bar, toggle, toolbar};
+pub use controls::{
+    choice, choices, layout_toggle, logo_choice, sort_menu, tab, tab_bar, toggle, toolbar,
+};
 pub use dialogs::{
     confirm_removal, dialog_body_height, dialog_title, field, form_footer, open_dialog,
     open_form_dialog,

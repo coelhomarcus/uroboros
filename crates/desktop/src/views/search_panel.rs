@@ -17,9 +17,12 @@ use uroboros_shared::{Provider, SearchResult};
 use crate::{
     api::ApiError,
     format,
+    logos::Logo,
     state::{AppState, flatten},
     theme::{self, TypeScale as _, color},
-    widgets::{Glassy as _, Shape, choice, choices, cover_image, empty_state, placeholder, tag},
+    widgets::{
+        Glassy as _, Shape, choices, cover_image, empty_state, logo_choice, placeholder, tag,
+    },
 };
 
 /// Pause in the typing that starts a search.
@@ -378,8 +381,14 @@ impl Render for SearchPanel {
                     .child(choices(
                         providers.iter().position(|v| *v == current),
                         providers.into_iter().map(|provider| {
-                            choice(
+                            let logo = match provider {
+                                Provider::Igdb => Logo::Igdb,
+                                Provider::Vndb => Logo::Vndb,
+                                Provider::Steam => Logo::Steam,
+                            };
+                            logo_choice(
                                 provider.as_str(),
+                                logo,
                                 format::provider(provider),
                                 current == provider,
                             )
