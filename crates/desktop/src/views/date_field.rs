@@ -1,5 +1,9 @@
 //! A date, typed as dd/mm/aaaa or picked from a calendar. Typing stays: a date years back is a
 //! few keys away, and a few dozen clicks through the months.
+//!
+//! The kit's mask is not used: it writes the text again from its first character, so clearing
+//! the day took the month and the year with it, and it refused a date pasted with dashes.
+//! `format::edit_date` keeps each part where it is instead.
 
 use crate::widgets::Button;
 use chrono::{Datelike, Local, NaiveDate};
@@ -8,7 +12,7 @@ use gpui_kit::component::{
     Sizable as _,
     button::ButtonVariants as _,
     calendar::{Calendar, CalendarEvent, CalendarState, Date},
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
     popover::Popover,
     v_flex,
 };
@@ -21,16 +25,24 @@ pub struct DateField {
     input: Entity<InputState>,
     calendar: Entity<CalendarState>,
     is_open: bool,
+    /// The text after the last edit, to tell what the next one typed or pasted.
+    shown: String,
     _picked: Subscription,
+    _edited: Subscription,
 }
 
 impl DateField {
     pub fn new(date: Option<NaiveDate>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let shown = date.map(format::date).unwrap_or_default();
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .mask_pattern("99/99/9999")
                 .placeholder("dd/mm/aaaa")
-                .default_value(date.map(format::date).unwrap_or_default())
+                .default_value(shown.clone())
+        });
+        let edited = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::Change => this.edited(window, cx),
+            InputEvent::Blur => this.complete(window, cx),
+            _ => {}
         });
         let calendar = cx.new(|cx| CalendarState::new(window, cx));
         let picked = cx.subscribe_in(&calendar, window, |this, _, event, window, cx| {
@@ -43,7 +55,9 @@ impl DateField {
             input,
             calendar,
             is_open: false,
+            shown,
             _picked: picked,
+            _edited: edited,
         }
     }
 
@@ -54,13 +68,44 @@ impl DateField {
 
     /// The date, `None` when the field is empty. Fails when the text is no date.
     pub fn date(&self, cx: &App) -> Result<Option<NaiveDate>, ()> {
-        format::parse_date(&self.text(cx))
+        format::parse_date(&self.text(cx), today())
     }
 
     pub fn set(&mut self, date: NaiveDate, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |input, cx| {
-            input.set_value(format::date(date), window, cx)
-        });
+        self.shown = format::date(date);
+        let text = self.shown.clone();
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+    }
+
+    /// Puts the slashes in, writes a pasted date as dd/mm/aaaa, and takes back a key that left
+    /// no date.
+    fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (after, cursor) = {
+            let input = self.input.read(cx);
+            (input.value().to_string(), input.cursor())
+        };
+        if after == self.shown {
+            return;
+        }
+        let (text, cursor) = format::edit_date(&self.shown, &after, cursor, today());
+        // Set before the text, which reports a change of its own.
+        self.shown.clone_from(&text);
+        if text != after {
+            self.input.update(cx, |input, cx| {
+                input.replace_all(text, window, cx);
+                input.set_selections(vec![(cursor..cursor, false)], cx);
+            });
+        }
+    }
+
+    /// Leaving the field writes a date typed short, such as 5/7/26, in full.
+    fn complete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(Some(date)) = self.date(cx)
+            && format::date(date) != self.text(cx).as_ref()
+        {
+            self.set(date, window, cx);
+        }
     }
 
     /// Takes the date picked in the calendar, which closes.
@@ -114,9 +159,8 @@ impl Render for DateField {
                             .w_full()
                             .label("Hoje")
                             .on_click(move |_, window, cx| {
-                                let today = Local::now().date_naive();
                                 field
-                                    .update(cx, |this, cx| this.pick(today, window, cx))
+                                    .update(cx, |this, cx| this.pick(today(), window, cx))
                                     .ok();
                             }),
                     )
@@ -125,6 +169,10 @@ impl Render for DateField {
         // icon itself ends where the text of the field starts.
         Input::new(&self.input).suffix(div().mr(px(-4.)).child(picker))
     }
+}
+
+fn today() -> NaiveDate {
+    Local::now().date_naive()
 }
 
 fn to_civil(date: NaiveDate) -> Option<civil::Date> {

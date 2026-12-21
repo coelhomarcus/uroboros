@@ -280,16 +280,113 @@ pub fn recent_day(date: NaiveDate, today: NaiveDate) -> Option<&'static str> {
     }
 }
 
-/// Empty input means "no date"; `Err` means the text is not a date.
-pub fn parse_date(text: &str) -> Result<Option<NaiveDate>, ()> {
+/// Empty input means "no date"; `Err` means the text is not a date. Besides dd/mm/aaaa it takes
+/// what a date is pasted as: other separators, a year of two digits, the digits alone, or the
+/// year first.
+pub fn parse_date(text: &str, today: NaiveDate) -> Result<Option<NaiveDate>, ()> {
     if !text.contains(|c: char| c.is_ascii_digit()) {
         return Ok(None);
     }
-    NaiveDate::parse_from_str(text.trim(), "%d/%m/%Y")
-        .ok()
-        .filter(|date| date.year() >= 1970)
-        .map(Some)
-        .ok_or(())
+    let (text, _) = date_separators(text, 0);
+    whole_date(&text, today).map(Some).ok_or(())
+}
+
+/// What a date field shows after an edit turned `before` into `after`, with the cursor at
+/// `cursor` (a byte offset in `after`), and where its cursor goes.
+///
+/// Each part of the date is edited on its own: the slashes stay where they are, so clearing the
+/// day leaves the month and the year alone. They are typed for the user, a dash or a dot becomes
+/// one, and a whole date pasted in another form is written as dd/mm/aaaa. An edit that leaves
+/// no date shape behind, such as a third digit in the day, is refused, as a mask would.
+pub fn edit_date(before: &str, after: &str, cursor: usize, today: NaiveDate) -> (String, usize) {
+    let (mut text, mut cursor) = date_separators(after, cursor);
+    // What the edit put in, between what it left the same at either end: a key adds one
+    // character, a paste more, even over a date of the same length.
+    let common = |a: &mut dyn Iterator<Item = (u8, u8)>| a.take_while(|(x, y)| x == y).count();
+    let kept = common(&mut before.bytes().zip(after.bytes()));
+    let shorter = before.len().min(after.len()) - kept;
+    let tail = common(&mut before.bytes().rev().zip(after.bytes().rev())).min(shorter);
+    let put_in = after.len() - kept - tail;
+    if put_in > 1
+        && let Some(pasted) = whole_date(&text, today)
+    {
+        let text = date(pasted);
+        let end = text.len();
+        return (text, end);
+    }
+    // Typing at the end, a third digit opens the next part.
+    if put_in == 1 && after.len() > before.len() && cursor == text.len() {
+        let parts = text.split('/').count();
+        let last = text.rsplit('/').next().unwrap_or_default();
+        if parts < 3 && last.len() == 3 && last.chars().all(|c| c.is_ascii_digit()) {
+            text.insert(text.len() - 1, '/');
+            cursor += 1;
+        }
+    }
+    if !date_shape(&text) && date_shape(before) {
+        return (before.to_owned(), kept.min(before.len()));
+    }
+    (text, cursor)
+}
+
+/// A whole date pasted, typed in full or left in the field, as a date.
+fn whole_date(text: &str, today: NaiveDate) -> Option<NaiveDate> {
+    let number = |digits: &str| -> Option<u32> {
+        (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
+            .then(|| digits.parse().ok())
+            .flatten()
+    };
+    let year = |digits: &str| -> Option<i32> {
+        let year = i32::try_from(number(digits)?).ok()?;
+        match digits.len() {
+            4 => Some(year),
+            // A year of two digits is the latest that is not in the future, give or take one.
+            2 if 2000 + year <= today.year() + 1 => Some(2000 + year),
+            2 => Some(1900 + year),
+            _ => None,
+        }
+    };
+    // The day or the month, of one digit or two.
+    let short = |digits: &str| (digits.len() <= 2).then(|| number(digits)).flatten();
+    let parts: Vec<&str> = text.split('/').collect();
+    let (day, month, year) = match parts[..] {
+        [y, m, d] if y.len() == 4 => (short(d)?, short(m)?, year(y)?),
+        [d, m, y] => (short(d)?, short(m)?, year(y)?),
+        [digits] if digits.len() == 8 || digits.len() == 6 => (
+            number(&digits[..2])?,
+            number(&digits[2..4])?,
+            year(&digits[4..])?,
+        ),
+        _ => return None,
+    };
+    NaiveDate::from_ymd_opt(year, month, day).filter(|date| date.year() >= 1970)
+}
+
+/// The text without spaces and with every separator a slash, and the cursor where it was.
+fn date_separators(text: &str, cursor: usize) -> (String, usize) {
+    let removed = text
+        .char_indices()
+        .take_while(|(ix, _)| *ix < cursor)
+        .filter(|(_, c)| c.is_whitespace())
+        .map(|(_, c)| c.len_utf8())
+        .sum::<usize>();
+    let text = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| if matches!(c, '-' | '.') { '/' } else { c })
+        .collect();
+    (text, cursor.saturating_sub(removed))
+}
+
+/// Whether the text could still become dd/mm/aaaa: digits in at most three parts, of up to two,
+/// two and four digits.
+fn date_shape(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('/').collect();
+    parts.len() <= 3
+        && parts
+            .iter()
+            .zip([2, 2, 4])
+            .all(|(part, max)| part.len() <= max && part.chars().all(|c| c.is_ascii_digit()))
 }
 
 pub fn playtime(minutes: i64) -> String {
@@ -489,14 +586,55 @@ mod tests {
 
     #[test]
     fn parses_dates() {
-        assert_eq!(parse_date(""), Ok(None));
-        assert_eq!(parse_date("__/__/____"), Ok(None));
+        let today = NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        let parse = |text| parse_date(text, today);
+        let day = |y, m, d| Ok(NaiveDate::from_ymd_opt(y, m, d));
+        assert_eq!(parse(""), Ok(None));
+        assert_eq!(parse("__/__/____"), Ok(None));
+        assert_eq!(parse("05/12/2026"), day(2026, 12, 5));
+        assert_eq!(parse("25-07-26"), day(2026, 7, 25));
+        assert_eq!(parse(" 25.07.2026 "), day(2026, 7, 25));
+        assert_eq!(parse("5/7/98"), day(1998, 7, 5));
+        assert_eq!(parse("2026-07-25"), day(2026, 7, 25));
+        assert_eq!(parse("25072026"), day(2026, 7, 25));
+        assert_eq!(parse("250726"), day(2026, 7, 25));
+        assert_eq!(parse("01/01/27"), day(2027, 1, 1));
+        assert_eq!(parse("31/02/2026"), Err(()));
+        assert_eq!(parse("05/12"), Err(()));
+        assert_eq!(parse("05/12/202"), Err(()));
+        assert_eq!(parse("01/01/1969"), Err(()));
+    }
+
+    #[test]
+    fn edits_dates_part_by_part() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        let edit = |before, after: &str, cursor| edit_date(before, after, cursor, today);
+        let shown = |text: &str, cursor| (text.to_owned(), cursor);
+
+        // Pasted whole, in any form.
+        assert_eq!(edit("", "25-07-26", 8), shown("25/07/2026", 10));
         assert_eq!(
-            parse_date("05/12/2026"),
-            Ok(NaiveDate::from_ymd_opt(2026, 12, 5))
+            edit("01/01/2020", "2026-07-25", 10),
+            shown("25/07/2026", 10)
         );
-        assert_eq!(parse_date("31/02/2026"), Err(()));
-        assert_eq!(parse_date("05/12/20"), Err(()));
+        // Typed, the slashes come by themselves and a dash becomes one.
+        assert_eq!(edit("02", "021", 3), shown("02/1", 4));
+        assert_eq!(edit("02/12", "02/122", 6), shown("02/12/2", 7));
+        assert_eq!(edit("02", "02-", 3), shown("02/", 3));
+        // Clearing the day keeps the rest, and the day is typed again in its place.
+        assert_eq!(edit("02/12/2026", "/12/2026", 0), shown("/12/2026", 0));
+        assert_eq!(edit("/12/2026", "0/12/2026", 1), shown("0/12/2026", 1));
+        assert_eq!(edit("0/12/2026", "05/12/2026", 2), shown("05/12/2026", 2));
+        assert_eq!(edit("02/12/2026", "5/12/2026", 1), shown("5/12/2026", 1));
+        // A digit too many, or a letter, is refused.
+        assert_eq!(edit("02/12/2026", "025/12/2026", 3), shown("02/12/2026", 2));
+        assert_eq!(
+            edit("02/12/2026", "02/12/20261", 11),
+            shown("02/12/2026", 10)
+        );
+        assert_eq!(edit("02/12", "02/12a", 6), shown("02/12", 5));
+        // A year typed by hand is not finished at two digits.
+        assert_eq!(edit("25/07/2", "25/07/20", 8), shown("25/07/20", 8));
     }
 
     #[test]
