@@ -1,7 +1,6 @@
 //! Dialog to record or edit one time an anime was watched, or a manga read, to its end. Only the user
 //! writes these.
 
-use chrono::Local;
 use gpui_kit::component::{
     WindowExt as _, h_flex,
     input::{Textarea, TextareaState},
@@ -103,11 +102,12 @@ struct Record {
 }
 
 impl WatchForm {
-    /// Records that the user watched `anime` to its end, today unless they say otherwise.
+    /// Records that the user watched `anime` to its end. When is theirs to say: nothing is filled in
+    /// but the start they gave it.
     pub fn open_new(anime: &Anime, window: &mut Window, cx: &mut App) {
         let record = Record {
             started_on: anime.data.started_on,
-            finished_on: Some(Local::now().date_naive()),
+            finished_on: None,
             notes: String::new(),
             rating: None,
         };
@@ -127,7 +127,7 @@ impl WatchForm {
     pub fn open_new_anime(anime: AnimeInput, window: &mut Window, cx: &mut App) {
         let title = anime.title.clone();
         let work = Work::NewAnime(Box::new(anime));
-        let record = Self::today();
+        let record = Self::blank();
         Self::open("Registrar assistido", work, title, None, record, window, cx);
     }
 
@@ -135,14 +135,15 @@ impl WatchForm {
     pub fn open_new_manga(manga: MangaInput, window: &mut Window, cx: &mut App) {
         let title = manga.title.clone();
         let work = Work::NewManga(Box::new(manga));
-        let record = Self::today();
+        let record = Self::blank();
         Self::open("Registrar lido", work, title, None, record, window, cx);
     }
 
-    fn today() -> Record {
+    /// A record with nothing filled in.
+    fn blank() -> Record {
         Record {
             started_on: None,
-            finished_on: Some(Local::now().date_naive()),
+            finished_on: None,
             notes: String::new(),
             rating: None,
         }
@@ -172,11 +173,11 @@ impl WatchForm {
         );
     }
 
-    /// Records that the user read `manga` to its end, today unless they say otherwise.
+    /// Records that the user read `manga` to its end. When is theirs to say, as for an anime.
     pub fn open_new_read(manga: &Manga, window: &mut Window, cx: &mut App) {
         let record = Record {
             started_on: manga.data.started_on,
-            finished_on: Some(Local::now().date_naive()),
+            finished_on: None,
             notes: String::new(),
             rating: None,
         };
