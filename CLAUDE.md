@@ -17,8 +17,8 @@ are doing: nothing is stored or sent.
 It is not a launcher: it does not start, install or download games, measure play or read what this
 computer has installed. What the accounts say about play (time, last played) is what it shows.
 
-Anime and manga are added by hand. AniList and MyAnimeList only describe them: no account of
-either is ever read.
+Anime and manga are added by hand. AniList and MyAnimeList only describe them, and Kitsu adds art:
+no account of any is ever read.
 
 ## Stack
 
@@ -95,8 +95,8 @@ crates/
                          page, `gallery_page.rs` the gallery and `gallery.rs` its viewer.
                          `anime.rs` and `manga.rs` their walls, `anime_page.rs` and `manga_page.rs`
                          their pages, `add_anime.rs` and `add_manga.rs` the dialogs that find them,
-                         `watch_form.rs` what records one watched or read, and `mal.rs` how
-                         MyAnimeList rates one.
+                         `watch_form.rs` what records one watched or read, `media_art.rs` their
+                         cover and banner, and `mal.rs` how MyAnimeList rates one.
     assets/              `logo.svg` and `logo_24.svg` (pixel art of 16 and 24 pixels) and the
                          `icon.ico` made from them by `examples/render_icon.rs`; `systems/` the icons
                          we drew for the consoles; `platforms/` the logos of the accounts, one colour
@@ -152,6 +152,12 @@ settings.
   episodes watched; counting the last opens "Registrar assistido", which the user still saves.
 - **Mangás** (`Tab::Manga`): the same for manga, light novels and one-shots (`views/manga.rs`):
   Lendo, Lidos, Quero ler, Pausados and Abandonados, and pages that count chapters.
+
+The cover of an anime or a manga is MyAnimeList's when it has one, as published: AniList crops and
+tints its own, which stay only where MyAnimeList has none or has no Client ID. "Personalizar", in the
+gear of its page, chooses its cover among those of MyAnimeList, Kitsu and AniList, and its banner
+among those of AniList and Kitsu, or none; "Atualizar" keeps what was chosen. **Configurações >
+Catálogo** puts MyAnimeList's cover on every one that still has AniList's.
 - **Contas**: the games of each account, ready to add.
 
 A game opens in the tab it was clicked in. Its page has no button back: the arrows of the title bar
@@ -264,7 +270,8 @@ set by each theme, since white lets the text be read only when faint.
 | HowLongToBeat | Time to beat when IGDB has none                              | None (private site API, renamed at times) |
 | DeepL         | Descriptions in Portuguese, on request                       | `DEEPL_API_KEY`                           |
 | AniList       | Anime and manga: search, covers, banners, episodes, chapters, authors | None                             |
-| MyAnimeList   | A second source of anime and manga, the search when AniList fails, score and rank | `MAL_CLIENT_ID` (optional) |
+| MyAnimeList   | A second source of anime and manga, their covers as published, the search when AniList fails, score and rank | `MAL_CLIENT_ID` (optional) |
+| Kitsu         | More covers of anime and manga, and banners, found by their id on MyAnimeList or AniList | None |
 
 Every integration is optional. A missing key disables that provider with a clear error; it never
 stops the app. Saving the keys takes effect at once (`Providers::reconfigure`). The page of each one
