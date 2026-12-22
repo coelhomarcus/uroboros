@@ -871,7 +871,8 @@ pub enum MediaSource {
 }
 
 impl MediaSource {
-    pub const ALL: [Self; 2] = [Self::Anilist, Self::Mal];
+    /// MyAnimeList first: the one a search starts on when it can, whose covers are as published.
+    pub const ALL: [Self; 2] = [Self::Mal, Self::Anilist];
 
     pub fn as_str(self) -> &'static str {
         match self {

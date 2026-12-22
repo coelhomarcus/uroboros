@@ -134,6 +134,12 @@ impl AddAnime {
             cx,
         );
         let focus = input.clone();
+        // MyAnimeList when it can be asked, which takes its Client ID; else AniList, which takes
+        // nothing.
+        let source = match AppState::get(cx).integrations.mal {
+            true => MediaSource::Mal,
+            false => MediaSource::Anilist,
+        };
         let view = cx.new(|cx| Self {
             _input_changed: cx.subscribe(&input, |this: &mut Self, _, event: &InputEvent, cx| {
                 match event {
@@ -145,7 +151,7 @@ impl AddAnime {
             input,
             goal,
             results: Results::Idle,
-            source: MediaSource::Anilist,
+            source,
             search: None,
             adding: None,
             busy: false,
