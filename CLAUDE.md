@@ -154,9 +154,10 @@ settings.
   Lendo, Lidos, Quero ler, Pausados and Abandonados, and pages that count chapters.
 
 The cover of an anime or a manga is MyAnimeList's when it has one, as published: AniList crops and
-tints its own, which stay only where MyAnimeList has none or has no Client ID. "Personalizar", in the
-gear of its page, chooses its cover among those of MyAnimeList, Kitsu and AniList, and its banner
-among those of AniList and Kitsu, or none; "Atualizar" keeps what was chosen. **Configurações >
+tints its own, which stay only where MyAnimeList has none or has no Client ID. The tab "Arte" of
+"Editar" (`media_art.rs`), laid out and picked as that of a game, chooses its cover among those of
+MyAnimeList, Kitsu and AniList, and its banner among those of AniList and Kitsu, or none;
+"Atualizar" keeps what was chosen. **Configurações >
 Catálogo** puts MyAnimeList's cover on every one that still has AniList's.
 - **Contas**: the games of each account, ready to add.
 
