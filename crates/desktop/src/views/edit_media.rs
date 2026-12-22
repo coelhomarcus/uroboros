@@ -1,9 +1,10 @@
-//! Dialog to change what an anime or a manga is: its title, how many episodes, chapters or volumes it
-//! has, and what the user wrote of it. Where it stands and how far the user got change on its page;
-//! what describes it, on AniList or MyAnimeList.
+//! Dialog to change what an anime or a manga is, as tabs as "Editar jogo" has them: its title, how
+//! many episodes, chapters or volumes it has and what the user wrote of it, and its art. Where it
+//! stands and how far the user got change on its page; what describes it, on AniList or MyAnimeList.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    WindowExt as _, h_flex,
+    Icon, WindowExt as _, h_flex,
     input::{Input, InputState, Textarea, TextareaState},
     v_flex,
 };
@@ -14,8 +15,8 @@ use crate::{
     edit::Edit,
     state::{AppState, notify_error, save_media},
     theme, toast,
-    views::game_form::text_input,
-    widgets::{dialog_title, field, form_footer, open_form_dialog},
+    views::{game_form::text_input, media_art::MediaArtRows},
+    widgets::{dialog_title, field, form_footer, open_form_dialog, tab, tab_bar},
 };
 
 /// Everything the user can change in the form.
@@ -43,7 +44,7 @@ struct Shown {
 }
 
 impl EditMedia {
-    pub fn open(kind: MediaKind, id: i64, window: &mut Window, cx: &mut App) {
+    pub fn open(kind: MediaKind, id: i64, tab: Tab, window: &mut Window, cx: &mut App) {
         let state = AppState::get(cx);
         let shown = match kind {
             MediaKind::Anime => state.anime(id).map(|anime| Shown {
@@ -64,6 +65,13 @@ impl EditMedia {
         };
         let name: SharedString = shown.title.clone().into();
         let form = cx.new(|cx| Self::new(kind, id, shown, window, cx));
+        let art = cx.new(|_| MediaArtRows::new(kind, id));
+        let view = cx.new(|_| EditMediaTabs {
+            tab,
+            form: form.clone(),
+            art,
+        });
+        // What was typed in the form is worth a question, whichever tab is in sight.
         let edited = form.clone();
         let is_dirty = move |cx: &App| edited.read(cx).is_dirty(cx);
         let action = match kind {
@@ -71,21 +79,29 @@ impl EditMedia {
             MediaKind::Manga => "Editar mangá",
         };
         open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
-            let on_enter = form.clone();
-            let saved = form.clone();
-            let saving = form.read(cx).saving;
-            dialog
+            let dialog = dialog
                 .title(dialog_title(action, Some(name.clone())))
-                .w(theme::DIALOG_SM)
-                .centered()
-                .footer(form_footer(None, "Salvar", saving, move |window, cx| {
-                    saved.update(cx, |form, cx| form.save(window, cx));
-                }))
-                .on_ok(move |_, window, cx| {
-                    on_enter.update(cx, |form, cx| form.save(window, cx));
-                    false
-                })
-                .child(form.clone())
+                // Its tabs differ in height: held by its top, it grows and shrinks below them
+                // instead of moving them up and down to stay centred, as "Editar jogo".
+                .w(theme::DIALOG_MD)
+                .child(view.clone());
+            match view.read(cx).tab {
+                Tab::Details => {
+                    let on_enter = form.clone();
+                    let saved = form.clone();
+                    let saving = form.read(cx).saving;
+                    dialog
+                        .footer(form_footer(None, "Salvar", saving, move |window, cx| {
+                            saved.update(cx, |form, cx| form.save(window, cx));
+                        }))
+                        .on_ok(move |_, window, cx| {
+                            on_enter.update(cx, |form, cx| form.save(window, cx));
+                            false
+                        })
+                }
+                // Each image is saved as it is chosen.
+                Tab::Art => dialog,
+            }
         });
     }
 
@@ -236,5 +252,62 @@ impl Render for EditMedia {
             .child(field("Título", Input::new(&self.title)))
             .child(counts)
             .child(field("Anotações", Textarea::new(&self.notes)))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    /// Its title, its counts and the notes.
+    Details,
+    /// Its cover and its banner.
+    Art,
+}
+
+impl Tab {
+    const ALL: [Self; 2] = [Self::Details, Self::Art];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Details => "Informações",
+            Self::Art => "Arte",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Details => IconName::Pencil,
+            Self::Art => IconName::Image,
+        }
+    }
+}
+
+/// The tabs of the dialog, over the one in sight.
+struct EditMediaTabs {
+    tab: Tab,
+    form: Entity<EditMedia>,
+    art: Entity<MediaArtRows>,
+}
+
+impl Render for EditMediaTabs {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = Tab::ALL.iter().position(|tab| *tab == self.tab);
+        let tabs = Tab::ALL.map(|each| {
+            tab(
+                each.label(),
+                Some(Icon::new(each.icon())),
+                each.label(),
+                None,
+                each == self.tab,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.tab = each;
+                cx.notify();
+            }))
+        });
+        let body = match self.tab {
+            Tab::Details => self.form.clone().into_any_element(),
+            Tab::Art => self.art.clone().into_any_element(),
+        };
+        v_flex().gap_4().child(tab_bar(active, tabs)).child(body)
     }
 }

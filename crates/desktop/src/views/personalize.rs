@@ -23,12 +23,12 @@ use crate::{
     widgets::{Glassy as _, Shape, artwork, glass, whole},
 };
 
-const CHANGED: &str = "Imagem trocada";
-const NONE_CHOSEN: &str = "Nenhum escolhido.";
+pub(crate) const CHANGED: &str = "Imagem trocada";
+pub(crate) const NONE_CHOSEN: &str = "Nenhum escolhido.";
 /// Of the preview of the cover, and of the wider ones of the background and the logo. The three rows
 /// fit a window of the usual height without scrolling.
-const COVER: Pixels = px(92.);
-const WIDE: Pixels = px(264.);
+pub(crate) const COVER: Pixels = px(92.);
+pub(crate) const WIDE: Pixels = px(264.);
 /// Height of the preview of the box.
 const BOX: Pixels = px(128.);
 
@@ -37,7 +37,7 @@ pub struct Personalize {
     game: i64,
 }
 
-type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A row as the state has it now.
 struct Art {
@@ -179,7 +179,9 @@ impl Personalize {
     }
 }
 
-fn row(
+/// A kind of image of the art: its name over the one in use, what it is for, and the buttons that
+/// change it or take it back. The art of anime and manga is laid out with it too.
+pub(crate) fn row(
     id: usize,
     label: &'static str,
     about: &'static str,
@@ -250,9 +252,9 @@ impl Render for Personalize {
 
 /// Height of the preview of a background for its width: the proportions of the heroes of
 /// SteamGridDB, 3840 × 1240.
-const BANNER: f32 = 1240. / 3840.;
+pub(crate) const BANNER: f32 = 1240. / 3840.;
 
-fn banner(url: &str, cx: &mut App) -> Div {
+pub(crate) fn banner(url: &str, cx: &mut App) -> Div {
     let width = WIDE;
     div()
         .relative()
@@ -289,7 +291,7 @@ fn logo(url: &str, cx: &mut App) -> Div {
         )
 }
 
-fn empty(text: &'static str, width: Pixels, height: Pixels) -> AnyElement {
+pub(crate) fn empty(text: &'static str, width: Pixels, height: Pixels) -> AnyElement {
     v_flex()
         .flex_none()
         .w(width)

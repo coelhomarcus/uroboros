@@ -1,8 +1,11 @@
-//! Dialog to choose the cover or the banner of an anime or a manga among those MyAnimeList, Kitsu
-//! and AniList have, as the art of a game is chosen in "Personalizar". The one in use is marked.
+//! The art of an anime or a manga, in the tab "Arte" of "Editar", laid out as that of a game: a row
+//! for its cover and one for its banner, each opening a picker of the images MyAnimeList, Kitsu and
+//! AniList have, one site at a time.
+
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, WindowExt as _, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_kit::component::{WindowExt as _, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{MediaArt, MediaArtSource, MediaKind, MediaPicture};
 
@@ -13,53 +16,236 @@ use crate::{
     state::{AppState, flatten, save_media},
     theme::{self, TypeScale as _, color},
     toast,
+    views::personalize::{self, Act, BANNER, CHANGED, COVER, NONE_CHOSEN, WIDE},
     widgets::{
-        Shape, accent_outline, artwork, choice, choices, dialog_body_height, dialog_title,
-        empty_state, frosted, placeholder,
+        Shape, artwork, choice, choices, dialog_body_height, dialog_title, empty_state, placeholder,
     },
 };
 
 const GAP: Pixels = px(12.);
-/// Rows of tiles shown while the sites are asked.
-const WAITING_ROWS: usize = 2;
-/// Of the banners of AniList and Kitsu, about four times as wide as they are tall.
-const BANNER: f32 = 0.24;
+/// Rows of tiles shown while the images are looked up.
+const WAITING_ROWS: usize = 3;
 
-/// Which of the two is being chosen.
+/// Which of the two images.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Part {
     Cover,
     Banner,
 }
 
-pub struct MediaArtPicker {
-    kind: MediaKind,
-    id: i64,
-    part: Part,
-    art: Option<ApiResult<MediaArt>>,
-}
-
-/// What the catalogue has of it now: its title, its cover and its banner, and whether its cover is
-/// for adults.
+/// What the catalogue has of it now.
 struct Current {
     title: String,
     cover: Option<String>,
     banner: Option<String>,
+    /// Of the work: a cover of it is veiled while explicit covers are hidden.
     explicit: bool,
+    anilist_id: Option<i64>,
+    mal_id: Option<i64>,
+}
+
+fn current(kind: MediaKind, id: i64, cx: &App) -> Option<Current> {
+    let state = AppState::get(cx);
+    match kind {
+        MediaKind::Anime => state.anime(id).map(|anime| Current {
+            title: anime.data.title.clone(),
+            cover: anime.data.cover_url.clone(),
+            banner: anime.data.banner_url.clone(),
+            explicit: anime.data.cover_explicit,
+            anilist_id: anime.data.anilist_id,
+            mal_id: anime.data.mal_id,
+        }),
+        MediaKind::Manga => state.manga(id).map(|manga| Current {
+            title: manga.data.title.clone(),
+            cover: manga.data.cover_url.clone(),
+            banner: manga.data.banner_url.clone(),
+            explicit: manga.data.cover_explicit,
+            anilist_id: manga.data.anilist_id,
+            mal_id: manga.data.mal_id,
+        }),
+    }
+}
+
+/// Saves `url` as the cover or the banner, or no banner for `None`.
+fn save(
+    kind: MediaKind,
+    id: i64,
+    part: Part,
+    url: Option<String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let state = AppState::get(cx);
+    let saved = |result: ApiResult<Edit>, window: &mut Window, cx: &mut App| {
+        if let Ok(edit) = result {
+            toast::success(CHANGED, window, cx);
+            AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
+        }
+    };
+    match kind {
+        MediaKind::Anime => {
+            let Some(mut input) = state.anime(id).map(|anime| anime.data.clone()) else {
+                return;
+            };
+            match part {
+                Part::Cover => input.cover_url = url,
+                Part::Banner => input.banner_url = url,
+            }
+            save_media(
+                kind,
+                id,
+                window,
+                cx,
+                move |api| async move { api.update_anime(id, input).await.map(Edit::from) },
+                saved,
+            );
+        }
+        MediaKind::Manga => {
+            let Some(mut input) = state.manga(id).map(|manga| manga.data.clone()) else {
+                return;
+            };
+            match part {
+                Part::Cover => input.cover_url = url,
+                Part::Banner => input.banner_url = url,
+            }
+            save_media(
+                kind,
+                id,
+                window,
+                cx,
+                move |api| async move { api.update_manga(id, input).await.map(Edit::from) },
+                saved,
+            );
+        }
+    }
+}
+
+/// The rows of the tab "Arte". What they show is read from the state every time they are drawn, so
+/// an image chosen in the picker, which opens over the dialog, shows here as soon as it is saved.
+pub struct MediaArtRows {
+    kind: MediaKind,
+    id: i64,
+}
+
+impl MediaArtRows {
+    pub fn new(kind: MediaKind, id: i64) -> Self {
+        Self { kind, id }
+    }
+}
+
+impl Render for MediaArtRows {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (kind, id) = (self.kind, self.id);
+        let Some(now) = current(kind, id, cx) else {
+            return v_flex();
+        };
+        let change = |part| -> Act {
+            Rc::new(move |window, cx| MediaArtPicker::open(kind, id, part, window, cx))
+        };
+        let cover = match &now.cover {
+            Some(url) => artwork(&now.title, Some(url), now.explicit, Shape::Tall, COVER, cx)
+                .into_any_element(),
+            None => personalize::empty("Sem capa.", COVER, Shape::Tall.height(COVER)),
+        };
+        let is_linked = now.anilist_id.is_some() || now.mal_id.is_some();
+        let (anilist_id, mal_id) = (now.anilist_id, now.mal_id);
+        let reset_cover = is_linked.then(|| -> Act {
+            Rc::new(move |window, cx| reset_cover(kind, id, anilist_id, mal_id, window, cx))
+        });
+        let banner = match &now.banner {
+            Some(url) => personalize::banner(url, cx).into_any_element(),
+            None => personalize::empty(NONE_CHOSEN, WIDE, WIDE * BANNER),
+        };
+        let remove_banner = now.banner.is_some().then(|| -> Act {
+            Rc::new(move |window, cx| save(kind, id, Part::Banner, None, window, cx))
+        });
+        v_flex()
+            .pt_1()
+            .gap_3()
+            .child(personalize::row(
+                0,
+                "Capa",
+                "Aparece nas estantes, nas listas e na página. As do MyAnimeList são as capas como \
+                 foram publicadas. Tamanho ideal: 600 × 900 px.",
+                cover,
+                change(Part::Cover),
+                reset_cover,
+            ))
+            .child(personalize::row(
+                1,
+                "Banner",
+                match kind {
+                    MediaKind::Anime => "Aparece no alto da página do anime, atrás da capa.",
+                    MediaKind::Manga => "Aparece no alto da página do mangá, atrás da capa.",
+                },
+                banner,
+                change(Part::Banner),
+                remove_banner,
+            ))
+            .when(!is_linked, |this| {
+                this.child(
+                    div()
+                        .text_step(theme::CAPTION)
+                        .text_color(color(theme::MUTED))
+                        .child(
+                            "Sem vínculo com o AniList ou o MyAnimeList, não há imagens para \
+                             escolher. Use “Buscar no AniList ou no MyAnimeList” na engrenagem \
+                             da página.",
+                        ),
+                )
+            })
+    }
+}
+
+/// Puts back the cover the sites show by themselves: MyAnimeList's, else AniList's.
+fn reset_cover(
+    kind: MediaKind,
+    id: i64,
+    anilist_id: Option<i64>,
+    mal_id: Option<i64>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(api) = AppState::get(cx).api() else {
+        return;
+    };
+    let request = api.spawn(move |api| api.media_art(kind, anilist_id, mal_id));
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(art) = flatten(request.await) else {
+                return;
+            };
+            let first = (art.covers.into_iter())
+                .find(|picture| picture.source != MediaArtSource::Kitsu)
+                .map(|picture| picture.url);
+            cx.update(|window, cx| {
+                if let Some(url) = first {
+                    save(kind, id, Part::Cover, Some(url), window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+}
+
+/// Dialog to choose the cover or the banner among the images of one site at a time, as the art of
+/// a game is chosen.
+pub struct MediaArtPicker {
+    kind: MediaKind,
+    id: i64,
+    part: Part,
+    /// The site whose images are shown, once the user picks one. Before, the first that has some.
+    source: Option<MediaArtSource>,
+    art: Option<ApiResult<MediaArt>>,
 }
 
 impl MediaArtPicker {
-    /// Only for one linked to AniList or to MyAnimeList, which say where to look.
-    pub fn open(kind: MediaKind, id: i64, window: &mut Window, cx: &mut App) {
-        let state = AppState::get(cx);
-        let ids = match kind {
-            MediaKind::Anime => state.anime(id).map(|a| (a.data.anilist_id, a.data.mal_id)),
-            MediaKind::Manga => state.manga(id).map(|m| (m.data.anilist_id, m.data.mal_id)),
-        };
-        let Some((anilist_id, mal_id)) = ids else {
+    fn open(kind: MediaKind, id: i64, part: Part, window: &mut Window, cx: &mut App) {
+        let Some(now) = current(kind, id, cx) else {
             return;
         };
-        let api = state.api();
+        let api = AppState::get(cx).api();
+        let (anilist_id, mal_id) = (now.anilist_id, now.mal_id);
         let picker = cx.new(|cx| {
             if let Some(api) = api {
                 let request = api.spawn(move |api| api.media_art(kind, anilist_id, mal_id));
@@ -76,127 +262,114 @@ impl MediaArtPicker {
             Self {
                 kind,
                 id,
-                part: Part::Cover,
+                part,
+                source: None,
                 art: None,
             }
         });
         crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             dialog
-                .title(dialog_title("Personalizar", None))
+                .title(dialog_title(
+                    match part {
+                        Part::Cover => "Escolher capa",
+                        Part::Banner => "Escolher banner",
+                    },
+                    None,
+                ))
                 .w(theme::DIALOG_LG)
                 .centered()
                 .child(picker.clone())
         });
     }
 
-    fn current(&self, cx: &App) -> Option<Current> {
-        let state = AppState::get(cx);
-        match self.kind {
-            MediaKind::Anime => state.anime(self.id).map(|anime| Current {
-                title: anime.data.title.clone(),
-                cover: anime.data.cover_url.clone(),
-                banner: anime.data.banner_url.clone(),
-                explicit: anime.data.cover_explicit,
-            }),
-            MediaKind::Manga => state.manga(self.id).map(|manga| Current {
-                title: manga.data.title.clone(),
-                cover: manga.data.cover_url.clone(),
-                banner: manga.data.banner_url.clone(),
-                explicit: manga.data.cover_explicit,
-            }),
+    /// The sites that may have this kind of image: MyAnimeList has no banners.
+    fn sources(&self) -> &'static [MediaArtSource] {
+        match self.part {
+            Part::Cover => &[
+                MediaArtSource::Mal,
+                MediaArtSource::Kitsu,
+                MediaArtSource::Anilist,
+            ],
+            Part::Banner => &[MediaArtSource::Anilist, MediaArtSource::Kitsu],
         }
     }
 
-    /// Saves `url` as the cover or the banner, or no banner at all for `None`.
-    fn choose(&self, url: Option<String>, window: &mut Window, cx: &mut App) {
+    /// The images of this kind, of every site, once they came.
+    fn pictures(&self) -> &[MediaPicture] {
+        match (&self.art, self.part) {
+            (Some(Ok(art)), Part::Cover) => &art.covers,
+            (Some(Ok(art)), Part::Banner) => &art.banners,
+            _ => &[],
+        }
+    }
+
+    fn source(&self) -> MediaArtSource {
+        let sources = self.sources();
+        self.source.unwrap_or_else(|| {
+            let pictures = self.pictures();
+            (sources.iter().copied())
+                .find(|source| pictures.iter().any(|picture| picture.source == *source))
+                .unwrap_or(sources[0])
+        })
+    }
+
+    fn choose(&self, url: String, window: &mut Window, cx: &mut App) {
         window.close_dialog(cx);
-        let (kind, id, part) = (self.kind, self.id, self.part);
-        let state = AppState::get(cx);
-        let done = match part {
-            Part::Cover => "Capa trocada",
-            Part::Banner => "Banner trocado",
-        };
-        let set = move |cover: &mut Option<String>, banner: &mut Option<String>| match part {
-            Part::Cover => *cover = url,
-            Part::Banner => *banner = url,
-        };
-        let saved = move |result: ApiResult<Edit>, window: &mut Window, cx: &mut App| {
-            if let Ok(edit) = result {
-                toast::success(done, window, cx);
-                AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
-            }
-        };
-        match kind {
-            MediaKind::Anime => {
-                let Some(mut input) = state.anime(id).map(|anime| anime.data.clone()) else {
-                    return;
-                };
-                set(&mut input.cover_url, &mut input.banner_url);
-                save_media(
-                    kind,
-                    id,
-                    window,
-                    cx,
-                    move |api| async move { api.update_anime(id, input).await.map(Edit::from) },
-                    saved,
-                );
-            }
-            MediaKind::Manga => {
-                let Some(mut input) = state.manga(id).map(|manga| manga.data.clone()) else {
-                    return;
-                };
-                set(&mut input.cover_url, &mut input.banner_url);
-                save_media(
-                    kind,
-                    id,
-                    window,
-                    cx,
-                    move |api| async move { api.update_manga(id, input).await.map(Edit::from) },
-                    saved,
-                );
-            }
-        }
+        save(self.kind, self.id, self.part, Some(url), window, cx);
     }
 
-    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let parts = [(Part::Cover, "Capa"), (Part::Banner, "Banner")];
-        choices(
-            parts.iter().position(|(part, _)| *part == self.part),
-            parts.into_iter().map(|(part, label)| {
-                choice(label, label, self.part == part).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.part = part;
-                        cx.notify();
-                    },
-                ))
-            }),
-        )
+    fn options(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let sources = self.sources();
+        let shown = self.source();
+        h_flex()
+            .flex_none()
+            .gap_3()
+            .child(
+                div()
+                    .text_step(theme::CAPTION)
+                    .text_color(color(theme::MUTED))
+                    .child("Imagens do"),
+            )
+            .child(choices(
+                sources.iter().position(|source| *source == shown),
+                sources.iter().map(|&source| {
+                    choice(source_name(source), source_name(source), shown == source).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.source = Some(source);
+                            cx.notify();
+                        }),
+                    )
+                }),
+            ))
     }
 
-    /// The columns of the gallery and the size of each tile, so that a row fills the dialog.
-    fn tile_size(&self) -> (usize, Pixels, Pixels) {
-        let (columns, ratio) = match self.part {
-            Part::Cover => (5., Shape::Tall.height(px(1.)).as_f32()),
-            Part::Banner => (2., BANNER),
+    /// The columns of the gallery, and the width and height of each tile. The width follows from
+    /// the dialog, so a row fills it.
+    fn tile_size(&self) -> (f32, Pixels, Pixels, Cache) {
+        let (columns, ratio, cache) = match self.part {
+            Part::Cover => (5., 1.5, Cache::Covers),
+            Part::Banner => (2., 120. / 370., Cache::Banners),
         };
         let room = theme::DIALOG_LG - theme::DIALOG_FRAME - theme::SCROLL_GUTTER;
         let width = ((room - GAP * (columns - 1.)) / columns).floor();
-        (columns as usize, width, (width * ratio).floor())
+        (columns, width, (width * ratio).floor(), cache)
     }
 
     fn gallery(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (columns, width, height) = self.tile_size();
-        let art = match &self.art {
+        let source = self.source();
+        let name = source_name(source);
+        let (columns, width, height, cache) = self.tile_size();
+        match &self.art {
             // The tiles that will come, in their places, so that nothing moves when they do.
             None => {
-                let tiles = (0..columns * WAITING_ROWS)
+                let tiles = (0..columns as usize * WAITING_ROWS)
                     .map(|_| placeholder().w(width).h(height).rounded(theme::RADIUS));
-                return h_flex()
-                    .flex_none()
-                    .flex_wrap()
-                    .gap(GAP)
+                return v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
                     .pr(theme::SCROLL_GUTTER)
-                    .children(tiles)
+                    .child(h_flex().flex_none().flex_wrap().gap(GAP).children(tiles))
                     .into_any_element();
             }
             Some(Err(error)) => {
@@ -207,56 +380,63 @@ impl MediaArtPicker {
                 )
                 .into_any_element();
             }
-            Some(Ok(art)) => art,
-        };
-        let Some(current) = self.current(cx) else {
-            return div().into_any_element();
-        };
-        let (pictures, chosen) = match self.part {
-            Part::Cover => (&art.covers, current.cover.clone()),
-            Part::Banner => (&art.banners, current.banner.clone()),
-        };
-        if pictures.is_empty() {
+            Some(Ok(_)) => {}
+        }
+        let urls: Vec<String> = (self.pictures().iter())
+            .filter(|picture| picture.source == source)
+            .map(|picture| picture.url.clone())
+            .collect();
+        if urls.is_empty() {
+            if source == MediaArtSource::Mal && !AppState::get(cx).integrations.mal {
+                return empty_state(
+                    IconName::KeyRound,
+                    "Falta o Client ID do MyAnimeList",
+                    "Coloque o Client ID do MyAnimeList em Configurações > Integrações, onde está \
+                     o passo a passo.",
+                )
+                .into_any_element();
+            }
             return empty_state(
                 IconName::ImageOff,
                 "Nenhuma imagem",
-                match self.part {
-                    Part::Cover => "Nenhum dos sites tem uma capa para mostrar.",
-                    Part::Banner => "Nem o AniList nem o Kitsu têm um banner dele.",
-                },
+                format!("O {name} não tem imagens para mostrar aqui. Troque a fonte."),
             )
             .into_any_element();
         }
-        let mut tiles: Vec<AnyElement> = Vec::new();
-        // A banner can also be none, which the page shows without.
-        if self.part == Part::Banner {
-            tiles.push(self.no_banner(width, height, chosen.is_none(), cx));
-        }
-        for (index, picture) in pictures.iter().enumerate() {
-            let is_chosen = chosen.as_deref() == Some(picture.url.as_str());
-            let image = match self.part {
-                Part::Cover => artwork(
-                    &current.title,
-                    Some(&picture.url),
-                    current.explicit,
-                    Shape::Tall,
-                    width,
-                    cx,
-                )
-                .into_any_element(),
-                Part::Banner => banner(&picture.url, width, height, cx).into_any_element(),
-            };
-            let url = picture.url.clone();
-            tiles.push(
-                tile(("media-art", index), width, height, is_chosen)
-                    .child(image)
-                    .child(source_mark(picture))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.choose(Some(url.clone()), window, cx);
+        // A cover of a work for adults is veiled, as everywhere, while explicit covers are hidden.
+        let veiled = self.part == Part::Cover
+            && current(self.kind, self.id, cx).is_some_and(|now| now.explicit)
+            && !AppState::get(cx).config.show_explicit_covers;
+        let size = match veiled {
+            true => ImageSize::Blur,
+            false => ImageSize::Cover,
+        };
+        let tiles: Vec<_> = (urls.into_iter().enumerate())
+            .map(|(index, url)| {
+                let image = cache.load(&url, size, cx);
+                div()
+                    .id(("media-artwork", index))
+                    .relative()
+                    .w(width)
+                    .h(height)
+                    .rounded(theme::RADIUS)
+                    .overflow_hidden()
+                    .bg(color(theme::RAISED))
+                    .cursor_pointer()
+                    .hover(|this| this.opacity(0.8))
+                    .children(image.map(|image| {
+                        img(image)
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .rounded(theme::RADIUS)
+                            .object_fit(ObjectFit::Cover)
                     }))
-                    .into_any_element(),
-            );
-        }
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose(url.clone(), window, cx);
+                    }))
+            })
+            .collect();
         v_flex()
             .flex_1()
             .min_h_0()
@@ -265,48 +445,22 @@ impl MediaArtPicker {
             .child(h_flex().flex_none().flex_wrap().gap(GAP).children(tiles))
             .into_any_element()
     }
-
-    fn no_banner(
-        &self,
-        width: Pixels,
-        height: Pixels,
-        is_chosen: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        tile("no-banner", width, height, is_chosen)
-            .child(
-                v_flex()
-                    .size_full()
-                    .items_center()
-                    .justify_center()
-                    .gap_1p5()
-                    .border_1()
-                    .border_color(color(theme::BORDER))
-                    .rounded(theme::RADIUS)
-                    .text_step(theme::CAPTION)
-                    .text_color(color(theme::MUTED))
-                    .child(Icon::new(IconName::ImageOff).size_5())
-                    .child("Sem banner"),
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.choose(None, window, cx)))
-            .into_any_element()
-    }
 }
 
 impl Render for MediaArtPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (_, t) = crate::motion::changed(
-            "media-art",
-            (self.part, self.art.is_some()),
+            "media-artwork-results",
+            (self.source(), self.art.is_some()),
             crate::motion::NORMAL,
             window,
             cx,
         );
         v_flex()
-            .h(dialog_body_height(px(520.), false, window))
+            .h(dialog_body_height(px(580.), false, window))
             .pt_2()
             .gap_4()
-            .child(self.tabs(cx))
+            .child(self.options(cx))
             .child(
                 v_flex()
                     .flex_1()
@@ -319,60 +473,10 @@ impl Render for MediaArtPicker {
     }
 }
 
-/// A choice of the gallery, outlined when it is the one in use.
-fn tile(id: impl Into<ElementId>, width: Pixels, height: Pixels, is_chosen: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .relative()
-        .flex_none()
-        .w(width)
-        .h(height)
-        .rounded(theme::RADIUS)
-        .cursor_pointer()
-        .hover(|this| this.opacity(0.85))
-        .when(is_chosen, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset(px(-3.))
-                    .rounded(theme::RADIUS + px(3.))
-                    .border_2()
-                    .border_color(accent_outline()),
-            )
-        })
-}
-
-fn banner(url: &str, width: Pixels, height: Pixels, cx: &mut App) -> Div {
-    div()
-        .relative()
-        .w(width)
-        .h(height)
-        .rounded(theme::RADIUS)
-        .overflow_hidden()
-        .bg(color(theme::RAISED))
-        .children(Cache::Banners.load(url, ImageSize::Cover, cx).map(|image| {
-            img(image)
-                .absolute()
-                .inset_0()
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-        }))
-}
-
-/// Which site has it, in a corner of the picture.
-fn source_mark(picture: &MediaPicture) -> Div {
-    let name = match picture.source {
+fn source_name(source: MediaArtSource) -> &'static str {
+    match source {
         MediaArtSource::Mal => "MyAnimeList",
         MediaArtSource::Kitsu => "Kitsu",
         MediaArtSource::Anilist => "AniList",
-    };
-    frosted(div())
-        .absolute()
-        .left_1p5()
-        .bottom_1p5()
-        .px_1p5()
-        .rounded(theme::RADIUS_XS)
-        .text_step(theme::LABEL)
-        .text_color(color(theme::TEXT))
-        .child(name)
+    }
 }

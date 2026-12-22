@@ -3,7 +3,9 @@
 //! was seen to its end and what it is.
 
 use crate::views::{
-    add_manga::AddManga, edit_media::EditMedia, media_art::MediaArtPicker, media_page,
+    add_manga::AddManga,
+    edit_media::{self, EditMedia},
+    media_page,
 };
 
 use chrono::Local;
@@ -251,18 +253,18 @@ fn gear(manga: &Manga) -> impl IntoElement + use<> {
             (None, Some(_)) => Some("Atualizar pelo MyAnimeList"),
             (None, None) => None,
         };
-        let (edited, linked, personalized) = (manga.id, manga.id, manga.id);
-        let menu = menu.item(
-            MenuItem::new("Editar", IconName::Pencil)
-                .on_click(move |window, cx| EditMedia::open(MediaKind::Manga, edited, window, cx)),
-        );
-        // The sites say which art there is by the ids they know it by.
-        let menu = match source {
-            Some(_) => menu.item(MenuItem::new("Personalizar", IconName::Image).on_click(
-                move |window, cx| MediaArtPicker::open(MediaKind::Manga, personalized, window, cx),
-            )),
-            None => menu,
-        };
+        let (edited, linked) = (manga.id, manga.id);
+        let menu = menu.item(MenuItem::new("Editar", IconName::Pencil).on_click(
+            move |window, cx| {
+                EditMedia::open(
+                    MediaKind::Manga,
+                    edited,
+                    edit_media::Tab::Details,
+                    window,
+                    cx,
+                )
+            },
+        ));
         let menu = menu.item(
             MenuItem::new(
                 match source {
@@ -336,7 +338,8 @@ fn refresh(manga: &Manga, window: &mut Window, cx: &mut App) {
             input.status = mine.status;
             input.started_on = mine.started_on;
             input.notes = mine.notes;
-            // The art is chosen in "Personalizar": what the site shows only fills what is missing.
+            // The art is chosen in the tab "Arte" of "Editar": what the site shows only fills what is
+            // missing.
             input.cover_url = mine.cover_url.or(input.cover_url);
             input.banner_url = mine.banner_url.or(input.banner_url);
             input.progress = match input.total() {
