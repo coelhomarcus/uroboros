@@ -59,7 +59,8 @@ enum Sort {
     Title,
     /// When it first came out, the latest first.
     Aired,
-    /// The latest reads first, under their years.
+    /// The latest read to its end first, under their years on the shelf of those read; those never
+    /// finished, or with no date, after them by name. The order every shelf starts in.
     Read,
     Rating,
 }
@@ -67,12 +68,14 @@ enum Sort {
 type Sorts = &'static [(Sort, &'static str, IconName)];
 
 const EVERY: Sorts = &[
+    (Sort::Read, "Lidos por último", IconName::CircleCheck),
     (Sort::Added, "Adicionados por último", IconName::Plus),
     (Sort::Rating, "Maior nota", IconName::Star),
     (Sort::Title, "Título", IconName::ArrowDownAZ),
     (Sort::Aired, "Publicação", IconName::CalendarDays),
 ];
 const READING: Sorts = &[
+    (Sort::Read, "Lidos por último", IconName::CircleCheck),
     (Sort::Updated, "Atualizados por último", IconName::BookOpen),
     (Sort::Added, "Adicionados por último", IconName::Plus),
     (Sort::Title, "Título", IconName::ArrowDownAZ),
@@ -83,6 +86,7 @@ const READ: Sorts = &[
     (Sort::Title, "Título", IconName::ArrowDownAZ),
 ];
 const OTHERS: Sorts = &[
+    (Sort::Read, "Lidos por último", IconName::CircleCheck),
     (Sort::Added, "Adicionados por último", IconName::Plus),
     (Sort::Title, "Título", IconName::ArrowDownAZ),
     (Sort::Aired, "Publicação", IconName::CalendarDays),
@@ -328,8 +332,13 @@ fn sort_manga(manga: &mut [&Manga], sort: Sort, reads: &Reads) {
         Sort::Title => manga.sort_by_cached_key(|a| format::fold(&a.data.title)),
         Sort::Aired => manga.sort_by_key(|a| std::cmp::Reverse(a.data.published_on)),
         Sort::Rating => manga.sort_by_key(|a| std::cmp::Reverse(reads.rating(a))),
-        Sort::Read => manga.sort_by_key(|a| {
-            std::cmp::Reverse(reads.latest.get(&a.id).and_then(|e| e.data.finished_on))
+        Sort::Read => manga.sort_by_cached_key(|a| {
+            let on = reads.latest.get(&a.id).and_then(|e| e.data.finished_on);
+            (
+                on.is_none(),
+                std::cmp::Reverse(on),
+                format::fold(&a.data.title),
+            )
         }),
     }
 }
@@ -339,6 +348,15 @@ fn read_groups(mut read: Vec<(&ReadEntry, &Manga)>, sort: Sort, reads: &Reads) -
     match sort {
         Sort::Rating => read.sort_by_key(|(entry, _)| std::cmp::Reverse(entry.data.rating)),
         Sort::Title => read.sort_by_cached_key(|(_, manga)| format::fold(&manga.data.title)),
+        // The latest first, as they come; those with no date, by name.
+        Sort::Read => read.sort_by_cached_key(|(entry, manga)| {
+            let on = entry.data.finished_on;
+            let name = match on {
+                Some(_) => String::new(),
+                None => format::fold(&manga.data.title),
+            };
+            (on.is_none(), std::cmp::Reverse(on), name)
+        }),
         _ => {}
     }
     let tile = |(entry, manga): (&ReadEntry, &Manga)| {

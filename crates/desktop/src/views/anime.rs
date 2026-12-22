@@ -59,7 +59,8 @@ enum Sort {
     Title,
     /// When it first aired, the latest first.
     Aired,
-    /// The latest watches first, under their years.
+    /// The latest watched to its end first, under their years on the shelf of those watched; those
+    /// never finished, or with no date, after them by name. The order every shelf starts in.
     Watched,
     Rating,
 }
@@ -67,12 +68,22 @@ enum Sort {
 type Sorts = &'static [(Sort, &'static str, IconName)];
 
 const EVERY: Sorts = &[
+    (
+        Sort::Watched,
+        "Assistidos por último",
+        IconName::CircleCheck,
+    ),
     (Sort::Added, "Adicionados por último", IconName::Plus),
     (Sort::Rating, "Maior nota", IconName::Star),
     (Sort::Title, "Título", IconName::ArrowDownAZ),
     (Sort::Aired, "Estreia", IconName::CalendarDays),
 ];
 const WATCHING: Sorts = &[
+    (
+        Sort::Watched,
+        "Assistidos por último",
+        IconName::CircleCheck,
+    ),
     (Sort::Updated, "Atualizados por último", IconName::Play),
     (Sort::Added, "Adicionados por último", IconName::Plus),
     (Sort::Title, "Título", IconName::ArrowDownAZ),
@@ -87,6 +98,11 @@ const WATCHED: Sorts = &[
     (Sort::Title, "Título", IconName::ArrowDownAZ),
 ];
 const OTHERS: Sorts = &[
+    (
+        Sort::Watched,
+        "Assistidos por último",
+        IconName::CircleCheck,
+    ),
     (Sort::Added, "Adicionados por último", IconName::Plus),
     (Sort::Title, "Título", IconName::ArrowDownAZ),
     (Sort::Aired, "Estreia", IconName::CalendarDays),
@@ -332,8 +348,13 @@ fn sort_anime(anime: &mut [&Anime], sort: Sort, watches: &Watches) {
         Sort::Title => anime.sort_by_cached_key(|a| format::fold(&a.data.title)),
         Sort::Aired => anime.sort_by_key(|a| std::cmp::Reverse(a.data.aired_on)),
         Sort::Rating => anime.sort_by_key(|a| std::cmp::Reverse(watches.rating(a))),
-        Sort::Watched => anime.sort_by_key(|a| {
-            std::cmp::Reverse(watches.latest.get(&a.id).and_then(|e| e.data.finished_on))
+        Sort::Watched => anime.sort_by_cached_key(|a| {
+            let on = watches.latest.get(&a.id).and_then(|e| e.data.finished_on);
+            (
+                on.is_none(),
+                std::cmp::Reverse(on),
+                format::fold(&a.data.title),
+            )
         }),
     }
 }
@@ -347,6 +368,15 @@ fn watched_groups(
     match sort {
         Sort::Rating => watched.sort_by_key(|(entry, _)| std::cmp::Reverse(entry.data.rating)),
         Sort::Title => watched.sort_by_cached_key(|(_, anime)| format::fold(&anime.data.title)),
+        // The latest first, as they come; those with no date, by name.
+        Sort::Watched => watched.sort_by_cached_key(|(entry, anime)| {
+            let on = entry.data.finished_on;
+            let name = match on {
+                Some(_) => String::new(),
+                None => format::fold(&anime.data.title),
+            };
+            (on.is_none(), std::cmp::Reverse(on), name)
+        }),
         _ => {}
     }
     let tile = |(entry, anime): (&WatchEntry, &Anime)| {
@@ -594,7 +624,7 @@ mod tests {
     use chrono::{DateTime, NaiveDate};
     use uroboros_shared::{Anime, AnimeInput, WatchEntry, WatchInput};
 
-    use super::{Watches, is_found, sorts_of};
+    use super::{Sort, Watches, is_found, sort_anime, sorts_of};
     use crate::nav::AnimeShelf;
 
     fn watch(id: i64, anime_id: i64, day: u32) -> WatchEntry {
@@ -639,10 +669,36 @@ mod tests {
     }
 
     #[test]
-    fn every_shelf_has_an_order_to_start_with() {
+    fn every_shelf_starts_with_the_latest_watched() {
         assert!(!sorts_of(None).is_empty());
-        for shelf in AnimeShelf::ALL {
-            assert!(!sorts_of(Some(shelf)).is_empty());
+        for shelf in std::iter::once(None).chain(AnimeShelf::ALL.map(Some)) {
+            assert_eq!(sorts_of(shelf)[0].0, Sort::Watched);
         }
+    }
+
+    #[test]
+    fn the_latest_watched_come_first_and_the_rest_by_name() {
+        let anime = |id: i64, title: &str| Anime {
+            id,
+            data: AnimeInput {
+                title: title.into(),
+                ..AnimeInput::default()
+            },
+            created_at: DateTime::UNIX_EPOCH,
+            updated_at: DateTime::UNIX_EPOCH,
+        };
+        let all = [
+            anime(1, "Zetman"),
+            anime(2, "Bebop"),
+            anime(3, "Akira"),
+            anime(4, "Monster"),
+        ];
+        // Monster on the 20th, Bebop on the 5th; Zetman and Akira never.
+        let watched = [watch(10, 4, 20), watch(11, 2, 5)];
+        let watches = Watches::of(&watched);
+        let mut sorted: Vec<&Anime> = all.iter().collect();
+        sort_anime(&mut sorted, Sort::Watched, &watches);
+        let titles: Vec<&str> = sorted.iter().map(|a| a.data.title.as_str()).collect();
+        assert_eq!(titles, ["Monster", "Bebop", "Akira", "Zetman"]);
     }
 }
