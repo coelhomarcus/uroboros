@@ -4,6 +4,9 @@
 //! The kit's mask is not used: it writes the text again from its first character, so clearing
 //! the day took the month and the year with it, and it refused a date pasted with dashes.
 //! `format::edit_date` keeps each part where it is instead.
+//!
+//! The calendar opens in a layer of the window, as our menus do, not in the kit's popover: that one
+//! is shown on a surface of its own beside the window, which Windows put behind it.
 
 use crate::widgets::Button;
 use chrono::{Datelike, Local, NaiveDate};
@@ -13,13 +16,20 @@ use gpui_kit::component::{
     button::ButtonVariants as _,
     calendar::{Calendar, CalendarEvent, CalendarState, Date},
     input::{Input, InputEvent, InputState},
-    popover::Popover,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
 use jiff::civil;
 
-use crate::{format, widgets::Glassy as _};
+use crate::{
+    format, theme,
+    widgets::{Glassy as _, frosted},
+};
+
+/// Above every dialog the field may be in, which the kit lays at 10 and up.
+const LAYER: usize = 100;
+/// Between the button and the calendar, and between the calendar and the edge of the window.
+const GAP: Pixels = px(6.);
 
 pub struct DateField {
     input: Entity<InputState>,
@@ -129,45 +139,76 @@ impl DateField {
 }
 
 impl Render for DateField {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let calendar = self.calendar.clone();
-        let this = cx.entity().downgrade();
-        let field = this.clone();
-        let picker = Popover::new("calendar")
-            .anchor(Anchor::TopRight)
-            .open(self.is_open)
-            .on_open_change(move |open, window, cx| {
-                this.update(cx, |this, cx| this.toggle(*open, window, cx))
-                    .ok();
-            })
-            .trigger(
-                Button::new("open-calendar")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Calendar)
-                    .tooltip("Escolher no calendário"),
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_open = self.is_open;
+        let trigger = Button::new("open-calendar")
+            .ghost()
+            .small()
+            .icon(IconName::Calendar)
+            .tooltip("Escolher no calendário")
+            .on_click(cx.listener(move |this, _, window, cx| this.toggle(!is_open, window, cx)));
+        let picker = div().relative().child(trigger).when(is_open, |this| {
+            this.child(
+                // At the bottom right of the button, which the calendar hangs from.
+                div()
+                    .absolute()
+                    .right_0()
+                    .bottom_0()
+                    .child(self.calendar_layer(window, cx)),
             )
-            .content(move |_, _, _| {
-                let field = field.clone();
-                v_flex()
-                    .gap_2()
-                    // The popover is its frame already.
-                    .child(Calendar::new(&calendar).border_0().p_0())
-                    .child(
-                        Button::new("today")
-                            .glassy()
-                            .w_full()
-                            .label("Hoje")
-                            .on_click(move |_, window, cx| {
-                                field
-                                    .update(cx, |this, cx| this.pick(today(), window, cx))
-                                    .ok();
-                            }),
-                    )
-            });
+        });
         // The room around the icon in its button goes into the padding of the field, so that the
         // icon itself ends where the text of the field starts.
         Input::new(&self.input).suffix(div().mr(px(-4.)).child(picker))
+    }
+}
+
+impl DateField {
+    /// The calendar, over a layer that takes every click outside it to close it.
+    fn calendar_layer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let viewport = window.viewport_size();
+        let outside = anchored().position(Point::default()).child(
+            div()
+                .id("calendar-outside")
+                .w(viewport.width)
+                .h(viewport.height)
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.toggle(false, window, cx)),
+                ),
+        );
+        let field = cx.entity().downgrade();
+        let frame = frosted(v_flex())
+            .id("calendar")
+            .occlude()
+            .mt(GAP)
+            .p_3()
+            .gap_2()
+            .rounded(theme::RADIUS_LG)
+            .shadow(theme::menu_shadow())
+            // The frame is the calendar's already.
+            .child(Calendar::new(&self.calendar).border_0().p_0())
+            .child(
+                Button::new("today")
+                    .glassy()
+                    .w_full()
+                    .label("Hoje")
+                    .on_click(move |_, window, cx| {
+                        field
+                            .update(cx, |this, cx| this.pick(today(), window, cx))
+                            .ok();
+                    }),
+            );
+        deferred(
+            div().child(outside).child(
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .snap_to_window_with_margin(GAP)
+                    .child(frame),
+            ),
+        )
+        .with_priority(LAYER)
     }
 }
 
