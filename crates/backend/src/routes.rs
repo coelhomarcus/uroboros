@@ -13,17 +13,18 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use chrono::{TimeDelta, Utc};
+use futures_util::StreamExt as _;
 use serde::Deserialize;
 use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime,
     AnimeInput, AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION,
-    Backup, BoxArt, Collection, CollectionInput, CollectionTier, FinishedEntry, FinishedInput,
-    FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput, GameStatus,
-    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, LogoPlace, MalStats, Manga,
-    MangaInput, MangaResult, MatchReport, MediaKind, MediaSource, MergeGames, NewsItem, PageArt,
-    Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput,
-    RemovedGame, SearchResult, Service, ServiceHealth, Showcase, StorePrice, SyncReport,
-    Translation, TranslationRequest, WatchEntry, WatchInput,
+    Backup, BoxArt, Collection, CollectionInput, CollectionTier, CoversSwitched, FinishedEntry,
+    FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game,
+    GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
+    LogoPlace, MalStats, Manga, MangaInput, MangaResult, MatchReport, MediaArt, MediaKind,
+    MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer,
+    PricePoint, Provider, ReadEntry, ReadInput, RemovedGame, SearchResult, Service, ServiceHealth,
+    Showcase, StorePrice, SyncReport, Translation, TranslationRequest, WatchEntry, WatchInput,
 };
 
 use crate::{
@@ -145,6 +146,8 @@ pub fn router(state: AppState) -> Router {
         .route("/manga/anilist/{anilist_id}", get(anilist_manga))
         .route("/manga/mal/{mal_id}", get(mal_manga))
         .route("/manga/mal/{mal_id}/stats", get(mal_manga_stats))
+        .route("/media/art", get(media_art))
+        .route("/media/covers/mal", post(switch_to_mal_covers))
         .route("/read", post(create_read))
         .route("/read/{id}", put(update_read).delete(delete_read))
         .route("/integrations", get(integrations))
@@ -482,6 +485,60 @@ struct MediaSearch {
     /// AniList unless MyAnimeList is asked for.
     #[serde(default)]
     source: MediaSource,
+}
+
+#[derive(Deserialize)]
+struct MediaArtParams {
+    kind: MediaKind,
+    anilist_id: Option<i64>,
+    mal_id: Option<i64>,
+}
+
+/// The covers and banners to choose from for an anime or a manga. Nothing is saved: choosing one is
+/// an edit the user makes.
+async fn media_art(
+    State(state): State<AppState>,
+    Query(params): Query<MediaArtParams>,
+) -> Json<MediaArt> {
+    let integrations = state.integrations();
+    Json(
+        integrations
+            .media_art(params.kind, params.anilist_id, params.mal_id)
+            .await,
+    )
+}
+
+/// Puts the cover of MyAnimeList on every anime and manga that has AniList's and that MyAnimeList
+/// knows, as the user asked. One MyAnimeList has no cover of, or that it fails on, keeps its own.
+async fn switch_to_mal_covers(State(state): State<AppState>) -> Result<Json<CoversSwitched>> {
+    /// Asked at once, as for the covers of a search.
+    const AT_ONCE: usize = 6;
+    let integrations = state.integrations();
+    if !integrations.has_mal() {
+        return Err(Error::NotConfigured("MyAnimeList"));
+    }
+    let candidates = state.db.anilist_covers().await?;
+    let checked = candidates.len();
+    let found: Vec<_> = futures_util::stream::iter(candidates)
+        .map(|(kind, id, mal_id)| {
+            let integrations = integrations.clone();
+            async move { (kind, id, integrations.mal_cover(kind, mal_id).await) }
+        })
+        .buffered(AT_ONCE)
+        .collect()
+        .await;
+    let mut changed = 0;
+    for (kind, id, cover) in found {
+        match cover {
+            Ok(Some(url)) => {
+                state.db.set_media_cover(kind, id, &url).await?;
+                changed += 1;
+            }
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, id, "no cover from MyAnimeList"),
+        }
+    }
+    Ok(Json(CoversSwitched { checked, changed }))
 }
 
 async fn search_anime(

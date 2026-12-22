@@ -2,7 +2,9 @@
 //! the cover as AniList does. Its shelf, the episodes the user counted, the record of each time it
 //! was seen to its end and what it is.
 
-use crate::views::{add_anime::AddAnime, edit_media::EditMedia, media_page};
+use crate::views::{
+    add_anime::AddAnime, edit_media::EditMedia, media_art::MediaArtPicker, media_page,
+};
 
 use chrono::Local;
 use gpui_kit::assets::IconName;
@@ -241,23 +243,28 @@ fn gear(anime: &Anime) -> impl IntoElement + use<> {
             (None, Some(_)) => Some("Atualizar pelo MyAnimeList"),
             (None, None) => None,
         };
-        let (edited, linked) = (anime.id, anime.id);
-        let menu = menu
-            .item(
-                MenuItem::new("Editar", IconName::Pencil).on_click(move |window, cx| {
-                    EditMedia::open(MediaKind::Anime, edited, window, cx)
-                }),
+        let (edited, linked, personalized) = (anime.id, anime.id, anime.id);
+        let menu = menu.item(
+            MenuItem::new("Editar", IconName::Pencil)
+                .on_click(move |window, cx| EditMedia::open(MediaKind::Anime, edited, window, cx)),
+        );
+        // The sites say which art there is by the ids they know it by.
+        let menu = match source {
+            Some(_) => menu.item(MenuItem::new("Personalizar", IconName::Image).on_click(
+                move |window, cx| MediaArtPicker::open(MediaKind::Anime, personalized, window, cx),
+            )),
+            None => menu,
+        };
+        let menu = menu.item(
+            MenuItem::new(
+                match source {
+                    Some(_) => "Trocar o vínculo",
+                    None => "Buscar no AniList ou no MyAnimeList",
+                },
+                IconName::Link,
             )
-            .item(
-                MenuItem::new(
-                    match source {
-                        Some(_) => "Trocar o vínculo",
-                        None => "Buscar no AniList ou no MyAnimeList",
-                    },
-                    IconName::Link,
-                )
-                .on_click(move |window, cx| AddAnime::open_link(linked, window, cx)),
-            );
+            .on_click(move |window, cx| AddAnime::open_link(linked, window, cx)),
+        );
         let menu = match source {
             Some(label) => menu.item(
                 MenuItem::new(label, IconName::RefreshCw)
@@ -293,7 +300,7 @@ fn gear(anime: &Anime) -> impl IntoElement + use<> {
 }
 
 /// Takes what AniList says of the anime now, such as how many episodes there are once it ends. Where
-/// the user stands with it, and what they wrote, stays.
+/// the user stands with it, what they wrote and the art they chose stay.
 fn refresh(anime: &Anime, window: &mut Window, cx: &mut App) {
     // What it is now: the menu was built before the last change came in.
     let current = AppState::get(cx).anime(anime.id).cloned();
@@ -321,6 +328,9 @@ fn refresh(anime: &Anime, window: &mut Window, cx: &mut App) {
             input.status = mine.status;
             input.started_on = mine.started_on;
             input.notes = mine.notes;
+            // The art is chosen in "Personalizar": what the site shows only fills what is missing.
+            input.cover_url = mine.cover_url.or(input.cover_url);
+            input.banner_url = mine.banner_url.or(input.banner_url);
             input.progress = match input.episodes {
                 Some(total) => mine.progress.min(total),
                 None => mine.progress,

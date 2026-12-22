@@ -6,6 +6,7 @@ mod gametdb;
 mod health;
 mod hltb;
 mod igdb;
+mod kitsu;
 mod launchbox;
 mod mal;
 mod playstation;
@@ -26,9 +27,9 @@ use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, AnimeResult,
     Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FoundOffer, FriendOwner,
-    FriendsProblem, IntegrationStatus, MalStats, MangaResult, MediaKind, MediaSource, NewsItem,
-    PageArt, Platform, PlatformGame, PlayStationOffer, Provider, SearchResult, Service,
-    ServiceHealth, Showcase, StorePrice, TimeToBeat,
+    FriendsProblem, IntegrationStatus, MalStats, MangaResult, MediaArt, MediaArtSource, MediaKind,
+    MediaPicture, MediaSource, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer,
+    Provider, SearchResult, Service, ServiceHealth, Showcase, StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -95,6 +96,7 @@ pub struct Endpoints {
     pub launchbox: String,
     pub anilist: String,
     pub mal: String,
+    pub kitsu: String,
     /// `None` lets the DeepL key pick between the free and the paid API.
     pub deepl: Option<String>,
 }
@@ -121,6 +123,7 @@ impl Default for Endpoints {
             launchbox: "https://gamesdb.launchbox-app.com".into(),
             anilist: "https://graphql.anilist.co".into(),
             mal: "https://api.myanimelist.net/v2".into(),
+            kitsu: "https://kitsu.io/api/edge".into(),
             deepl: None,
         }
     }
@@ -149,6 +152,7 @@ impl Endpoints {
             launchbox: format!("{base}/launchbox"),
             anilist: format!("{base}/anilist"),
             mal: format!("{base}/mal"),
+            kitsu: format!("{base}/kitsu"),
             deepl: Some(format!("{base}/deepl")),
         }
     }
@@ -203,6 +207,7 @@ pub struct Integrations {
     launchbox: launchbox::LaunchBox,
     anilist: anilist::AniList,
     mal: mal::Mal,
+    kitsu: kitsu::Kitsu,
     deepl: deepl::DeepL,
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
     profiles: Mutex<Option<(Instant, Vec<AccountProfile>)>>,
@@ -259,6 +264,7 @@ impl Integrations {
             launchbox: launchbox::LaunchBox::new(http.clone(), endpoints.launchbox),
             anilist: anilist::AniList::new(http.clone(), endpoints.anilist),
             mal: mal::Mal::new(http.clone(), endpoints.mal, credentials.mal_client_id),
+            kitsu: kitsu::Kitsu::new(http.clone(), endpoints.kitsu),
             deepl: deepl::DeepL::new(http, endpoints.deepl, credentials.deepl_key),
             profiles: Mutex::new(None),
             friends: Mutex::default(),
@@ -311,6 +317,15 @@ impl Integrations {
             }
             Service::Mal => {
                 (self.mal.search_anime(ANIME).await).and_then(|r| found("MyAnimeList", r))
+            }
+            // Cowboy Bebop, by its id on MyAnimeList.
+            Service::Kitsu => {
+                (self.kitsu.art(MediaKind::Anime, Some(1), None).await).and_then(|art| {
+                    match art.and_then(|art| art.poster) {
+                        Some(_) => Ok(()),
+                        None => Err(Error::upstream("Kitsu", "found nothing for a known title")),
+                    }
+                })
             }
         };
         self.noted(service, result)
@@ -442,6 +457,68 @@ impl Integrations {
             self.prefer_mal_covers(MediaKind::Manga, covers).await;
         }
         Ok(found)
+    }
+
+    /// The covers and banners the sites have of an anime or a manga of these ids: MyAnimeList's
+    /// first, as they were published, then Kitsu's, then AniList's. A site that fails leaves its own
+    /// out, and says so in its health.
+    pub async fn media_art(
+        &self,
+        kind: MediaKind,
+        anilist_id: Option<i64>,
+        mal_id: Option<i64>,
+    ) -> MediaArt {
+        let anilist = async {
+            let id = anilist_id?;
+            let found = match kind {
+                MediaKind::Anime => (self.anilist.anime(id).await)
+                    .map(|found| found.map(|anime| (anime.cover_url, anime.banner_url))),
+                MediaKind::Manga => (self.anilist.manga(id).await)
+                    .map(|found| found.map(|manga| (manga.cover_url, manga.banner_url))),
+            };
+            self.noted(Service::Anilist, found)
+                .inspect_err(|error| tracing::warn!(%error, "no art from AniList"))
+                .ok()
+                .flatten()
+        };
+        let mal = async {
+            let id = mal_id.filter(|_| self.mal.is_configured())?;
+            self.noted(Service::Mal, self.mal.pictures(kind, id).await)
+                .inspect_err(|error| tracing::warn!(%error, "no pictures from MyAnimeList"))
+                .ok()
+        };
+        let kitsu = async {
+            let found = self.kitsu.art(kind, mal_id, anilist_id).await;
+            self.noted(Service::Kitsu, found)
+                .inspect_err(|error| tracing::warn!(%error, "no art from Kitsu"))
+                .ok()
+                .flatten()
+        };
+        let (anilist, mal, kitsu) = tokio::join!(anilist, mal, kitsu);
+        let (anilist_cover, anilist_banner) = anilist.unwrap_or_default();
+        let kitsu = kitsu.unwrap_or_default();
+        let picture = |source| move |url| MediaPicture { url, source };
+        let covers = (mal.unwrap_or_default().into_iter())
+            .map(picture(MediaArtSource::Mal))
+            .chain(kitsu.poster.map(picture(MediaArtSource::Kitsu)))
+            .chain(anilist_cover.map(picture(MediaArtSource::Anilist)))
+            .collect();
+        let banners = (anilist_banner
+            .map(picture(MediaArtSource::Anilist))
+            .into_iter())
+        .chain(kitsu.banner.map(picture(MediaArtSource::Kitsu)))
+        .collect();
+        MediaArt { covers, banners }
+    }
+
+    /// The cover MyAnimeList has of an anime or a manga, for one of the catalogue to switch to.
+    pub async fn mal_cover(&self, kind: MediaKind, mal_id: i64) -> Result<Option<String>> {
+        self.noted(Service::Mal, self.mal.cover(kind, mal_id).await)
+    }
+
+    /// Whether MyAnimeList can be asked, which takes its Client ID.
+    pub fn has_mal(&self) -> bool {
+        self.mal.is_configured()
     }
 
     /// AniList crops and tints the covers its own way; MyAnimeList has them as they were published.

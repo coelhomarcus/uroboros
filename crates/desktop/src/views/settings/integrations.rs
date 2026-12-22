@@ -184,7 +184,11 @@ impl SettingsView {
             .gap_3p5()
             .child(match item.logo {
                 Some(logo) => logo.tile(TILE).into_any_element(),
-                None => icon_tile(IconName::Disc).into_any_element(),
+                None => icon_tile(match item.group {
+                    Group::Media => IconName::Tv,
+                    _ => IconName::Disc,
+                })
+                .into_any_element(),
             })
             .child(
                 v_flex()
@@ -449,7 +453,7 @@ impl ProviderField {
     }
 }
 
-pub(super) const INTEGRATIONS: [Integration; 11] = [
+pub(super) const INTEGRATIONS: [Integration; 12] = [
     Integration {
         name: "Steam",
         logo: Some(Logo::Steam),
@@ -585,6 +589,17 @@ pub(super) const INTEGRATIONS: [Integration; 11] = [
         link: Some(("Página da API", "https://myanimelist.net/apiconfig")),
         service: Some(Service::Mal),
         fields: &[ProviderField::text("MAL_CLIENT_ID", "Client ID", "")],
+    },
+    Integration {
+        name: "Kitsu",
+        logo: None,
+        group: Group::Media,
+        is_recommended: false,
+        purpose: "Mais capas, e os banners que o MyAnimeList não tem. Não usa chave.",
+        setup: "",
+        link: Some(("Abrir o Kitsu", "https://kitsu.app")),
+        service: Some(Service::Kitsu),
+        fields: &[],
     },
     Integration {
         name: "GameTDB",

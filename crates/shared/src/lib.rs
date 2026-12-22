@@ -830,6 +830,36 @@ impl MediaKind {
     }
 }
 
+/// Where a picture of an anime or a manga comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaArtSource {
+    Anilist,
+    Mal,
+    Kitsu,
+}
+
+/// A cover or a banner one of the sites has for an anime or a manga.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaPicture {
+    pub url: String,
+    pub source: MediaArtSource,
+}
+
+/// The covers and banners to choose from for an anime or a manga, the most faithful first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaArt {
+    pub covers: Vec<MediaPicture>,
+    pub banners: Vec<MediaPicture>,
+}
+
+/// How many covers of AniList a switch to those of MyAnimeList looked at, and how many it changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoversSwitched {
+    pub checked: usize,
+    pub changed: usize,
+}
+
 /// Where what describes an anime or a manga came from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1720,10 +1750,11 @@ pub enum Service {
     Deepl,
     Anilist,
     Mal,
+    Kitsu,
 }
 
 impl Service {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Igdb,
         Self::Vndb,
         Self::Steam,
@@ -1734,6 +1765,7 @@ impl Service {
         Self::Deepl,
         Self::Anilist,
         Self::Mal,
+        Self::Kitsu,
     ];
 
     /// As it goes in a path of the API.
@@ -1749,6 +1781,7 @@ impl Service {
             Self::Deepl => "deepl",
             Self::Anilist => "anilist",
             Self::Mal => "mal",
+            Self::Kitsu => "kitsu",
         }
     }
 }

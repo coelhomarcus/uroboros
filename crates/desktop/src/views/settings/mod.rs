@@ -177,6 +177,7 @@ impl Render for SettingsView {
             SettingsTab::Catalogue => vec![
                 catalogue::catalogue(window, cx).into_any_element(),
                 duplicates::duplicates(cx).into_any_element(),
+                catalogue::media_covers(window, cx).into_any_element(),
             ],
             SettingsTab::Appearance => appearance(&self.themes, cx)
                 .map(IntoElement::into_any_element)

@@ -16,13 +16,13 @@ use uroboros_backend::{
 use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime, AnimeInput,
     AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, Collection,
-    CollectionInput, CollectionTier, ErrorBody, FinishedEntry, FinishedInput, FoundOffer,
-    FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput, HidePlatformGame,
-    IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga, MangaInput, MangaResult,
-    MatchReport, MediaKind, MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame,
-    PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput, RemovedGame, SearchResult,
-    Service, ServiceHealth, Showcase, StorePrice, SyncReport, Tier, Translation,
-    TranslationRequest, WatchEntry, WatchInput,
+    CollectionInput, CollectionTier, CoversSwitched, ErrorBody, FinishedEntry, FinishedInput,
+    FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput,
+    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga, MangaInput,
+    MangaResult, MatchReport, MediaArt, MediaKind, MediaSource, MergeGames, NewsItem, PageArt,
+    Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput,
+    RemovedGame, SearchResult, Service, ServiceHealth, Showcase, StorePrice, SyncReport, Tier,
+    Translation, TranslationRequest, WatchEntry, WatchInput,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -248,6 +248,28 @@ impl Api {
     }
 
     /// What AniList says of one manga now.
+    /// The covers and banners the sites have of an anime or a manga, to choose from.
+    pub async fn media_art(
+        self,
+        kind: MediaKind,
+        anilist_id: Option<i64>,
+        mal_id: Option<i64>,
+    ) -> ApiResult<MediaArt> {
+        let mut path = format!("media/art?kind={}", kind.as_str());
+        if let Some(id) = anilist_id {
+            path.push_str(&format!("&anilist_id={id}"));
+        }
+        if let Some(id) = mal_id {
+            path.push_str(&format!("&mal_id={id}"));
+        }
+        self.get(&path).await
+    }
+
+    /// Puts the cover of MyAnimeList on every anime and manga that has AniList's.
+    pub async fn switch_to_mal_covers(self) -> ApiResult<CoversSwitched> {
+        self.post("media/covers/mal").await
+    }
+
     pub async fn anilist_manga(self, anilist_id: i64) -> ApiResult<MangaResult> {
         self.get(&format!("manga/anilist/{anilist_id}")).await
     }

@@ -27,12 +27,13 @@ use uroboros_backend::{
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Anime, AnimeFormat,
     AnimeResult, AnimeSeason, AnimeStatus, Artwork, ArtworkGame, Backup, BoxArt, Collection,
-    DatePrecision, FinishedEntry, FoundOffer, FriendOwner, FriendsProblem, GalleryImage, Game,
-    GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MalStats, Manga,
-    MangaFormat, MangaResult, MangaStatus, MatchReport, MediaSource, NewsItem, NewsKind, PageArt,
-    Platform, PlatformGame, PlayStationOffer, PlusTier, Presence, PricePoint, ReadEntry,
-    RemovedGame, SearchResult, Service, ServiceHealth, Showcase, StorePrice, SyncReport,
-    TimeSource, TimeToBeat, Translation, TrophyGrade, WatchEntry,
+    CoversSwitched, DatePrecision, FinishedEntry, FoundOffer, FriendOwner, FriendsProblem,
+    GalleryImage, Game, GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition,
+    MalStats, Manga, MangaFormat, MangaResult, MangaStatus, MatchReport, MediaArt, MediaArtSource,
+    MediaPicture, MediaSource, NewsItem, NewsKind, PageArt, Platform, PlatformGame,
+    PlayStationOffer, PlusTier, Presence, PricePoint, ReadEntry, RemovedGame, SearchResult,
+    Service, ServiceHealth, Showcase, StorePrice, SyncReport, TimeSource, TimeToBeat, Translation,
+    TrophyGrade, WatchEntry,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,

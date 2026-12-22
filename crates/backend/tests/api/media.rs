@@ -454,6 +454,174 @@ async fn the_cover_of_myanimelist_stands_in_for_the_one_of_anilist() {
     );
 }
 
+/// Every cover and banner the sites have, to choose from: MyAnimeList's as published first, then
+/// Kitsu's, then AniList's.
+#[tokio::test]
+async fn offers_the_covers_and_banners_of_every_site() {
+    let app = TestApp::new().await;
+    let frieren = anilist_media(154587, Some("Frieren"), "Sousou no Frieren");
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_partial_json(json!({ "variables": { "id": 154587 } })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "data": { "Media": frieren } })),
+        )
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mal/anime/155587"))
+        .and(query_param("fields", "main_picture,pictures"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 155587, "title": "Sousou no Frieren",
+            "main_picture": { "large": "https://cdn.myanimelist.net/1l.jpg" },
+            "pictures": [
+                { "large": "https://cdn.myanimelist.net/1l.jpg" },
+                { "medium": "https://cdn.myanimelist.net/2.jpg" }
+            ]
+        })))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/kitsu/mappings"))
+        .and(query_param("filter[externalSite]", "myanimelist/anime"))
+        .and(query_param("filter[externalId]", "155587"))
+        .and(has_header("accept", "application/vnd.api+json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{ "id": "1", "type": "mappings" }],
+            "included": [{ "id": "46474", "type": "anime", "attributes": {
+                "posterImage": { "large": "https://media.kitsu.app/poster.jpg" },
+                "coverImage": { "large": "https://media.kitsu.app/banner.jpg" }
+            } }]
+        })))
+        .mount(&app.providers)
+        .await;
+
+    let art: MediaArt = app
+        .ok(
+            Method::GET,
+            "/api/media/art?kind=anime&anilist_id=154587&mal_id=155587",
+            Value::Null,
+        )
+        .await;
+    let urls = |pictures: &[MediaPicture]| -> Vec<(String, MediaArtSource)> {
+        (pictures.iter())
+            .map(|picture| (picture.url.clone(), picture.source))
+            .collect()
+    };
+    assert_eq!(
+        urls(&art.covers),
+        [
+            (
+                "https://cdn.myanimelist.net/1l.jpg".into(),
+                MediaArtSource::Mal
+            ),
+            (
+                "https://cdn.myanimelist.net/2.jpg".into(),
+                MediaArtSource::Mal
+            ),
+            (
+                "https://media.kitsu.app/poster.jpg".into(),
+                MediaArtSource::Kitsu
+            ),
+            (
+                "https://s4.anilist.co/xl.jpg".into(),
+                MediaArtSource::Anilist
+            ),
+        ]
+    );
+    assert_eq!(
+        urls(&art.banners),
+        [
+            (
+                "https://s4.anilist.co/banner.jpg".into(),
+                MediaArtSource::Anilist
+            ),
+            (
+                "https://media.kitsu.app/banner.jpg".into(),
+                MediaArtSource::Kitsu
+            ),
+        ]
+    );
+}
+
+/// Those of the catalogue with AniList's cover take MyAnimeList's when asked; the rest stays.
+#[tokio::test]
+async fn switches_the_covers_of_anilist_to_those_of_myanimelist() {
+    let app = TestApp::new().await;
+    let add = |title: &str, cover: &str, mal_id: Option<i64>| json!({ "title": title, "cover_url": cover, "mal_id": mal_id });
+    let anilist: Anime = app
+        .ok(
+            Method::POST,
+            "/api/anime",
+            add(
+                "Frieren",
+                "https://s4.anilist.co/file/frieren.jpg",
+                Some(52991),
+            ),
+        )
+        .await;
+    let chosen: Anime = app
+        .ok(
+            Method::POST,
+            "/api/anime",
+            add("Bebop", "https://cdn.myanimelist.net/bebop.jpg", Some(1)),
+        )
+        .await;
+    let unknown: Anime = app
+        .ok(
+            Method::POST,
+            "/api/anime",
+            add("Only AniList", "https://s4.anilist.co/file/only.jpg", None),
+        )
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mal/anime/52991"))
+        .and(query_param("fields", "main_picture"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 52991, "title": "Sousou no Frieren",
+            "main_picture": { "large": "https://cdn.myanimelist.net/frieren.jpg" }
+        })))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+
+    let switched: CoversSwitched = app
+        .ok(Method::POST, "/api/media/covers/mal", Value::Null)
+        .await;
+    assert_eq!(
+        switched,
+        CoversSwitched {
+            checked: 1,
+            changed: 1
+        }
+    );
+    let library = app.library().await;
+    let cover = |id: i64| {
+        (library.anime.iter())
+            .find(|anime| anime.id == id)
+            .and_then(|anime| anime.data.cover_url.clone())
+    };
+    assert_eq!(
+        cover(anilist.id).as_deref(),
+        Some("https://cdn.myanimelist.net/frieren.jpg")
+    );
+    assert_eq!(
+        cover(chosen.id).as_deref(),
+        Some("https://cdn.myanimelist.net/bebop.jpg")
+    );
+    assert_eq!(
+        cover(unknown.id).as_deref(),
+        Some("https://s4.anilist.co/file/only.jpg")
+    );
+
+    // Without its Client ID, MyAnimeList cannot be asked.
+    let without = TestApp::with_credentials(Credentials::default()).await;
+    let (status, _) = without
+        .send(Method::POST, "/api/media/covers/mal", Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
 #[tokio::test]
 async fn myanimelist_is_a_second_source_and_answers_when_anilist_fails() {
     let app = TestApp::new().await;

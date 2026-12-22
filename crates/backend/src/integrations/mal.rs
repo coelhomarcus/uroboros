@@ -65,10 +65,12 @@ struct Node {
     nsfw: Option<String>,
 }
 
-/// What is asked of one whose cover alone is wanted.
+/// What is asked of one whose pictures alone are wanted.
 #[derive(Deserialize)]
 struct Pictured {
     main_picture: Option<Picture>,
+    #[serde(default)]
+    pictures: Vec<Picture>,
 }
 
 #[derive(Deserialize)]
@@ -158,6 +160,25 @@ impl Mal {
         let pictured: Option<Pictured> = self.one(kind.as_str(), id, "main_picture").await?;
         Ok((pictured.and_then(|pictured| pictured.main_picture))
             .and_then(|picture| picture.large.or(picture.medium)))
+    }
+
+    /// Every picture MyAnimeList has of an anime or a manga, its cover first: other posters, and
+    /// for a manga the covers of its volumes.
+    pub async fn pictures(&self, kind: MediaKind, id: i64) -> Result<Vec<String>> {
+        let pictured: Option<Pictured> =
+            self.one(kind.as_str(), id, "main_picture,pictures").await?;
+        let Some(pictured) = pictured else {
+            return Ok(vec![]);
+        };
+        let mut urls: Vec<String> = Vec::new();
+        for picture in pictured.main_picture.into_iter().chain(pictured.pictures) {
+            if let Some(url) = picture.large.or(picture.medium)
+                && !urls.contains(&url)
+            {
+                urls.push(url);
+            }
+        }
+        Ok(urls)
     }
 
     /// How the users of MyAnimeList rate an anime or a manga now.

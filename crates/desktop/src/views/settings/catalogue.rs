@@ -9,8 +9,9 @@ use uroboros_shared::Game;
 use super::{Section, section, setting_row};
 use crate::{
     format,
-    state::{AppState, Phase},
+    state::{AppState, Phase, submit},
     theme::{self, TypeScale as _, color},
+    toast,
     widgets::{self, Button, Glassy as _},
 };
 
@@ -268,4 +269,74 @@ fn games(ids: &[i64], cx: &mut App) -> Div {
                 .child(format!("E mais {more}.")),
         )
     })
+}
+
+/// Whether a cover is one of AniList's, which crops and tints them its own way.
+fn is_anilist(cover: Option<&str>) -> bool {
+    cover.is_some_and(|url| url.contains("anilist.co/"))
+}
+
+/// The anime and manga that still have the cover of AniList, and the button that gives them the one
+/// MyAnimeList has, as published.
+pub(super) fn media_covers(window: &mut Window, cx: &mut App) -> Section {
+    let switching = window.use_keyed_state("switching-covers", cx, |_, _| false);
+    let is_switching = *switching.read(cx);
+    let state = AppState::get(cx);
+    let library = &state.library;
+    let anime = (library.anime.iter())
+        .filter(|anime| anime.data.mal_id.is_some() && is_anilist(anime.data.cover_url.as_deref()))
+        .count();
+    let manga = (library.manga.iter())
+        .filter(|manga| manga.data.mal_id.is_some() && is_anilist(manga.data.cover_url.as_deref()))
+        .count();
+    let count = anime + manga;
+    let has_mal = state.integrations.mal;
+    let description = match (has_mal, count) {
+        (false, _) => "Precisa do Client ID do MyAnimeList, em Integrações.".to_owned(),
+        (true, 0) => "Nenhum anime ou mangá está com a capa do AniList.".to_owned(),
+        (true, _) => format!(
+            "{} com a capa do AniList. Troca pela que o MyAnimeList tem, como foi publicada; \
+             quem não tiver lá fica como está.",
+            format::count(count, "item", "itens")
+        ),
+    };
+    section("Animes e mangás").child(setting_row(
+        "Capas do MyAnimeList",
+        description,
+        Button::new("switch-mal-covers")
+            .glassy()
+            .icon(IconName::RefreshCw)
+            .label("Trocar")
+            .loading(is_switching)
+            .disabled(!has_mal || count == 0 || is_switching)
+            .on_click(move |_, window, cx| {
+                switching.update(cx, |switching, cx| {
+                    *switching = true;
+                    cx.notify();
+                });
+                let switching = switching.clone();
+                submit(
+                    window,
+                    cx,
+                    |api| api.switch_to_mal_covers(),
+                    move |result, window, cx| {
+                        switching.update(cx, |switching, cx| {
+                            *switching = false;
+                            cx.notify();
+                        });
+                        if let Ok(switched) = result {
+                            AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+                            toast::success(
+                                format!(
+                                    "{} trocadas",
+                                    format::count(switched.changed, "capa", "capas")
+                                ),
+                                window,
+                                cx,
+                            );
+                        }
+                    },
+                );
+            }),
+    ))
 }

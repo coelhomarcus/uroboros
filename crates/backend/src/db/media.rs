@@ -3,6 +3,44 @@
 use super::*;
 
 impl Db {
+    /// The anime and manga whose cover came from AniList and that MyAnimeList knows, by kind, id and
+    /// id on MyAnimeList: what a switch to the covers of MyAnimeList looks at.
+    pub async fn anilist_covers(&self) -> Result<Vec<(MediaKind, i64, i64)>> {
+        let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+            "SELECT 'anime', id, mal_id FROM anime
+                 WHERE mal_id IS NOT NULL AND cover_url LIKE '%anilist.co/%'
+             UNION ALL
+             SELECT 'manga', id, mal_id FROM manga
+                 WHERE mal_id IS NOT NULL AND cover_url LIKE '%anilist.co/%'",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok((rows.into_iter())
+            .map(|(kind, id, mal_id)| {
+                let kind = match kind.as_str() {
+                    "anime" => MediaKind::Anime,
+                    _ => MediaKind::Manga,
+                };
+                (kind, id, mal_id)
+            })
+            .collect())
+    }
+
+    /// Changes the cover of an anime or a manga alone, as a switch of all of them does.
+    pub async fn set_media_cover(&self, kind: MediaKind, id: i64, url: &str) -> Result<()> {
+        let query = match kind {
+            MediaKind::Anime => "UPDATE anime SET cover_url = $1, updated_at = $2 WHERE id = $3",
+            MediaKind::Manga => "UPDATE manga SET cover_url = $1, updated_at = $2 WHERE id = $3",
+        };
+        let result = sqlx::query(query)
+            .bind(url)
+            .bind(Utc::now())
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        found(result.rows_affected(), kind.as_str())
+    }
+
     pub async fn manga(&self, id: i64) -> Result<Manga> {
         let mut connection = self.pool.acquire().await?;
         fetch_manga(&mut connection, id).await

@@ -20,9 +20,9 @@ use uroboros_shared::{
     ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork, Collection, Completion,
     FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game, GameInput, GameStatus,
     HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace, Manga, MangaFormat,
-    MangaInput, MangaStatus, Medium, OfferPrice, PageArt, Platform, PlatformGame, PlayStationOffer,
-    PricePoint, ReadEntry, ReadInput, Release, RemovedGame, StorePrice, Tier, TimeToBeat,
-    WatchEntry, WatchInput,
+    MangaInput, MangaStatus, MediaKind, Medium, OfferPrice, PageArt, Platform, PlatformGame,
+    PlayStationOffer, PricePoint, ReadEntry, ReadInput, Release, RemovedGame, StorePrice, Tier,
+    TimeToBeat, WatchEntry, WatchInput,
 };
 
 use crate::{
