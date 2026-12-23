@@ -16,7 +16,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{BACKUP_VERSION, Backup};
 
-use super::{SettingsView, open_folder, section, setting_row};
+use super::{Section, SettingsView, icon_row, open_folder, section};
 use crate::{
     album,
     api::{Api, ApiError},
@@ -204,50 +204,96 @@ impl SettingsView {
         });
     }
 
-    pub(super) fn backup(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The backups in files, those the user makes and those the app makes by itself.
+    pub(super) fn on_this_computer(&self, cx: &mut Context<Self>) -> Section {
         let state = AppState::get(cx);
         let matching = state.matching;
         let connected = state.api().is_some();
-        section("Backup")
-            .child(setting_row(
+        let folder = |id: &'static str, dir: fn() -> Result<PathBuf>| {
+            Button::new(id)
+                .glassy()
+                .icon(IconName::FolderOpen)
+                .label("Abrir pasta")
+                .on_click(move |_, window, cx| open_folder(dir, window, cx))
+        };
+        let database = config::database_path()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        section("Neste computador")
+            .child(icon_row(
+                IconName::Archive,
                 "Salvar um backup",
-                "O catálogo inteiro, o perfil e as configurações, num arquivo. Com imagens na galeria ou foto no perfil, vira um zip que as leva junto. As chaves das integrações ficam de fora.",
-                Button::new("backup").glassy()
+                "Tudo num arquivo só, com as imagens. As chaves ficam de fora.",
+                Button::new("backup")
+                    .glassy()
                     .icon(IconName::ArrowDown)
-                    .label("Salvar backup")
+                    .label("Salvar")
                     .loading(self.backing_up)
                     .disabled(self.backing_up || !connected)
-                    .on_click(cx.listener(|this, _, window, cx| this.save_backup(None, window, cx))),
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.save_backup(None, window, cx)),
+                    ),
             ))
-            .child(setting_row(
-                "Exportar a lista de jogos",
-                "Para abrir numa planilha (uma linha por vez que zerou) ou uma página com as capas, para mostrar. Não serve para restaurar.",
-                h_flex().gap_2().children([export::Kind::Csv, export::Kind::Json, export::Kind::Html].map(|kind| {
-                    let (id, label) = match kind {
-                        export::Kind::Csv => ("export-csv", "CSV"),
-                        export::Kind::Json => ("export-json", "JSON"),
-                        export::Kind::Html => ("export-html", "Página"),
-                    };
-                    Button::new(id)
-                        .glassy()
-                        .icon(IconName::ArrowDown)
-                        .label(label)
-                        .disabled(self.backing_up || !connected)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.save_backup(Some(kind), window, cx)
-                        }))
-                })),
-            ))
-            .child(setting_row(
+            .child(icon_row(
+                IconName::ArchiveRestore,
                 "Restaurar um backup",
-                "Troca o catálogo inteiro pelo de um backup, inclusive um do servidor antigo. Pede confirmação antes.",
-                Button::new("restore").glassy()
+                "Troca o catálogo inteiro. Pede confirmação antes.",
+                Button::new("restore")
+                    .glassy()
+                    .icon(IconName::FileUp)
                     .label("Escolher arquivo")
                     .loading(self.restoring)
                     // A cover search would keep writing to games the restore replaced.
                     .disabled(self.restoring || !connected || matching.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.choose_backup(window, cx))),
             ))
+            .child(icon_row(
+                IconName::CalendarClock,
+                "Cópias automáticas",
+                format!(
+                    "Uma por dia, e outra antes de cada troca. Ficam as últimas {}.",
+                    backup::KEPT
+                ),
+                folder("backups-folder", config::backup_dir),
+            ))
+            .child(icon_row(
+                IconName::Database,
+                "Arquivo do catálogo",
+                database,
+                folder("database-folder", || {
+                    config::database_path()?
+                        .parent()
+                        .map(PathBuf::from)
+                        .context("no folder")
+                }),
+            ))
+    }
+
+    /// The list of the games, for other programs to read.
+    pub(super) fn games_list(&self, cx: &mut Context<Self>) -> Section {
+        let connected = AppState::get(cx).api().is_some();
+        let kinds =
+            [export::Kind::Csv, export::Kind::Json, export::Kind::Html].map(|kind| {
+                let (id, label) = match kind {
+                    export::Kind::Csv => ("export-csv", "CSV"),
+                    export::Kind::Json => ("export-json", "JSON"),
+                    export::Kind::Html => ("export-html", "Página"),
+                };
+                Button::new(id)
+                    .glassy()
+                    .icon(IconName::ArrowDown)
+                    .label(label)
+                    .disabled(self.backing_up || !connected)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.save_backup(Some(kind), window, cx)
+                    }))
+            });
+        section("Lista de jogos").child(icon_row(
+            IconName::FileSpreadsheet,
+            "Exportar a lista",
+            "Para uma planilha, ou uma página com as capas. Não serve para restaurar.",
+            h_flex().gap_2().children(kinds),
+        ))
     }
 }
 
@@ -265,7 +311,8 @@ pub(super) fn written(cx: &App) -> impl IntoElement + use<> {
     };
     let (reviews, notes) = (reviews.count(), notes.count());
     section("Textos")
-        .child(setting_row(
+        .child(icon_row(
+            IconName::Star,
             "Avaliações do histórico",
             format!(
                 "Apaga o texto de {}. Datas, estrelas e zerados ficam.",
@@ -293,7 +340,8 @@ pub(super) fn written(cx: &App) -> impl IntoElement + use<> {
                 );
             }),
         ))
-        .child(setting_row(
+        .child(icon_row(
+            IconName::NotebookPen,
             "Notas dos jogos",
             format!(
                 "Apaga as anotações de {}, as da página de cada um.",
@@ -358,40 +406,6 @@ fn emptied(what: &str) -> String {
         "{what}. Antes, o Uroboros guarda uma cópia do catálogo entre as cópias automáticas, para \
          você poder voltar atrás."
     )
-}
-
-/// The copies the app makes by itself, and where the catalogue is.
-pub(super) fn automatic_backups() -> impl IntoElement {
-    let folder = |id: &'static str, dir: fn() -> Result<PathBuf>| {
-        Button::new(id)
-            .glassy()
-            .icon(IconName::FolderOpen)
-            .label("Abrir pasta")
-            .on_click(move |_, window, cx| open_folder(dir, window, cx))
-    };
-    let database = config::database_path()
-        .map(|path| path.display().to_string())
-        .unwrap_or_default();
-    section("Cópias automáticas")
-        .footnote("Para voltar a uma delas, use Restaurar um backup.")
-        .child(setting_row(
-            "Uma por dia",
-            format!(
-                "Uma cópia do catálogo por dia, e outras antes de limpar textos e em volta de cada restauração. Ficam as últimas {}.",
-                backup::KEPT
-            ),
-            folder("backups-folder", config::backup_dir),
-        ))
-        .child(setting_row(
-            "Onde fica o catálogo",
-            format!("{database}, um banco SQLite só deste computador."),
-            folder("database-folder", || {
-                config::database_path()?
-                    .parent()
-                    .map(PathBuf::from)
-                    .context("no folder")
-            }),
-        ))
 }
 
 /// Writes the backup as it came, in a zip with its images when `zipped`, or the simple list of `kind`

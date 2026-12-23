@@ -8,7 +8,9 @@ use gpui_kit::{prelude::*, *};
 use uroboros_backend::config::ProviderSettings;
 use uroboros_shared::{IntegrationStatus, Service, ServiceHealth};
 
-use super::{Section, SettingsView, section};
+use super::{
+    INSET, PAD, Section, SettingsView, TILE, aired, icon_tile, indicator, section, tile_line,
+};
 use crate::{
     api::runtime,
     config::{self},
@@ -24,13 +26,8 @@ use crate::{
     },
 };
 
-/// The side of the logo at the start of a line.
-const TILE: Pixels = px(36.);
 /// The room at the end of a line: the arrow of one that opens, the button to the site or a switch.
 const END: Pixels = px(36.);
-/// Where the text of a line starts, after its padding, its logo and the gap: what opens under a
-/// line starts there too.
-const INSET: Pixels = px(20. + 36. + 14.);
 
 impl SettingsView {
     pub(super) fn fill(&self, name: &str, value: &str, window: &mut Window, cx: &mut App) {
@@ -177,11 +174,9 @@ impl SettingsView {
                 None => div().into_any_element(),
             }
         };
-        let head = h_flex()
+        let head = tile_line()
             .id(("integration", index))
-            .px_5()
-            .py_3p5()
-            .gap_3p5()
+            .rounded(theme::RADIUS)
             .child(match item.logo {
                 Some(logo) => logo.tile(TILE).into_any_element(),
                 None => icon_tile(match item.group {
@@ -194,6 +189,7 @@ impl SettingsView {
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .gap_0p5()
                     .child(
                         h_flex()
                             .gap_2()
@@ -223,16 +219,18 @@ impl SettingsView {
                     }))
             });
         let form = is_open.then(|| self.integration_form(index, cx));
-        v_flex()
-            .when(is_open, |this| this.bg(sheen().opacity(0.5)))
-            .child(head)
-            .child(grow(
-                ("integration-form", index),
-                v_flex().children(form),
-                window,
-                cx,
-            ))
-            .into_any_element()
+        aired(
+            v_flex()
+                .when(is_open, |this| this.bg(sheen().opacity(0.5)))
+                .child(head)
+                .child(grow(
+                    ("integration-form", index),
+                    v_flex().children(form),
+                    window,
+                    cx,
+                )),
+        )
+        .into_any_element()
     }
 
     /// How to get the keys of a provider, its fields and the button that keeps them.
@@ -313,8 +311,9 @@ impl SettingsView {
         });
         v_flex()
             .pl(INSET)
-            .pr_5()
-            .pb_5()
+            .pr(PAD)
+            .pt_1()
+            .pb(PAD)
             .gap_4()
             .when(!item.setup.is_empty(), |this| {
                 this.child(
@@ -754,29 +753,6 @@ fn clock(at: chrono::DateTime<chrono::Utc>) -> String {
     }
 }
 
-/// A word, after a dot of its colour.
-fn indicator(label: impl Into<SharedString>, tint: theme::Tone) -> Div {
-    h_flex()
-        .flex_none()
-        .gap_2()
-        .text_step(theme::CAPTION)
-        .text_color(color(tint))
-        .child(div().size(px(7.)).rounded_full().bg(color(tint)))
-        .child(label.into())
-}
-
-/// What stands for the logo of a provider that has none we can show.
-fn icon_tile(icon: IconName) -> Div {
-    h_flex()
-        .justify_center()
-        .flex_none()
-        .size(TILE)
-        .rounded(TILE * 0.22)
-        .bg(accent_sheen())
-        .text_color(color(theme::STRONG))
-        .child(Icon::new(icon).size_5())
-}
-
 /// Whether a provider works, and whether its credentials stopped working.
 fn status_of(name: &str, status: &IntegrationStatus) -> (bool, bool) {
     match name {
@@ -865,15 +841,13 @@ fn launchbox(window: &mut Window, cx: &mut App) -> Div {
         }
     };
     details = details.child(div().text_color(color(theme::MUTED)).child(last));
-    let head = h_flex()
-        .px_5()
-        .py_3p5()
-        .gap_3p5()
+    let head = tile_line()
         .child(icon_tile(IconName::Box))
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
+                .gap_0p5()
                 .child(block_title("LaunchBox"))
                 .child(
                     div()
@@ -896,8 +870,10 @@ fn launchbox(window: &mut Window, cx: &mut App) -> Div {
                 .justify_end()
                 .child(super::general::boxes_switch(cx)),
         );
-    let body = enabled.then(|| v_flex().pl(INSET).pr_5().pb_4().child(details));
-    v_flex()
-        .child(head)
-        .child(grow("launchbox-index", v_flex().children(body), window, cx))
+    let body = enabled.then(|| v_flex().pl(INSET).pr(PAD).pb(PAD).child(details));
+    aired(
+        v_flex()
+            .child(head)
+            .child(grow("launchbox-index", v_flex().children(body), window, cx)),
+    )
 }

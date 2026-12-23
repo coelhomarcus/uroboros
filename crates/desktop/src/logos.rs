@@ -18,6 +18,7 @@ pub enum Logo {
     HowLongToBeat,
     AniList,
     MyAnimeList,
+    GoogleDrive,
 }
 
 macro_rules! logo {
@@ -43,6 +44,7 @@ impl Logo {
             Self::HowLongToBeat => logo!(Png, "howlongtobeat.png"),
             Self::AniList => logo!(Svg, "anilist.svg"),
             Self::MyAnimeList => logo!(Svg, "myanimelist.svg"),
+            Self::GoogleDrive => logo!(Svg, "googledrive.svg"),
         }
     }
 

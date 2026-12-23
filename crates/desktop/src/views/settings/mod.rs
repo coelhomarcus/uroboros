@@ -2,7 +2,7 @@
 use appearance::ThemeSelect;
 use appearance::appearance;
 use appearance::theme_select;
-use backups::{automatic_backups, written};
+use backups::written;
 use general::{diagnostics, updates};
 use integrations::Group;
 use integrations::INTEGRATIONS;
@@ -20,8 +20,9 @@ mod integrations;
 use std::path::PathBuf;
 
 use anyhow::Result;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    h_flex,
+    Icon, h_flex,
     input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
     select::SelectEvent,
@@ -35,8 +36,19 @@ use crate::{
     state::{AppState, SettingsTab, notify_error},
     theme::{self, TypeScale as _, color},
     views::{game_form::text_input, profile_settings::ProfileSettings, tiles::PAGE_PADDING},
-    widgets::{glass, page_header, section_title},
+    widgets::{accent_sheen, block_title, glass, page_header, section_title},
 };
+
+/// The side of the logo or the icon at the start of a line.
+const TILE: Pixels = px(36.);
+/// Between a line and what is around it, the edge of the card and the lines that split it, so that
+/// its light under the pointer touches neither.
+const AIR: Pixels = px(6.);
+/// Inside that light, and between the parts of a line.
+const PAD: Pixels = px(14.);
+/// Where the text of a line starts, after its logo: what opens under it starts there too. In whole
+/// pixels, as all of them: the steps of the kit follow the size of the text.
+const INSET: Pixels = px(14. + 36. + 14.);
 
 pub struct SettingsView {
     /// Every field of the integrations, by the name of its variable in `.env` files.
@@ -54,6 +66,8 @@ pub struct SettingsView {
     /// The client of the user on Google Cloud, which signs them in to their Drive.
     drive_id: Entity<InputState>,
     drive_secret: Entity<InputState>,
+    /// How to connect it is on screen.
+    drive_open: bool,
     /// The button to connect waits for something typed, and Enter does as it does.
     _drive_typed: [Subscription; 2],
     /// Finds account games to hide.
@@ -146,6 +160,7 @@ impl SettingsView {
             restoring: false,
             drive_id,
             drive_secret,
+            drive_open: false,
             _drive_typed: drive_typed,
             _hide_search_changed: cx.subscribe(&hide_search, |_, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -189,7 +204,7 @@ impl Render for SettingsView {
             ),
             SettingsTab::Backup => (
                 "Backup",
-                "Uma cópia de tudo, como voltar a ela, e a lista dos seus jogos",
+                "Cópias de tudo, na nuvem e neste computador, e como voltar a elas",
             ),
         };
         let subtitle: SharedString = match tab {
@@ -228,10 +243,10 @@ impl Render for SettingsView {
                 .map(IntoElement::into_any_element)
                 .into(),
             SettingsTab::Backup => vec![
-                self.backup(cx).into_any_element(),
-                self.google_drive(cx).into_any_element(),
+                self.google_drive(window, cx).into_any_element(),
+                self.on_this_computer(cx).into_any_element(),
+                self.games_list(cx).into_any_element(),
                 written(cx).into_any_element(),
-                automatic_backups().into_any_element(),
             ],
         };
         v_flex()
@@ -384,7 +399,12 @@ impl RenderOnce for Section {
         let mut card = glass(v_flex().rounded(theme::RADIUS_XL).overflow_hidden());
         for (index, line) in self.lines.into_iter().enumerate() {
             if index > 0 {
-                card = card.child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)));
+                card = card.child(
+                    div()
+                        .mx(AIR + PAD)
+                        .h(theme::HAIRLINE)
+                        .bg(color(theme::BORDER)),
+                );
             }
             card = card.child(line);
         }
@@ -399,7 +419,7 @@ impl RenderOnce for Section {
 
 /// The padding of every line of a section, so that their text stands in one column.
 pub(crate) fn line() -> Div {
-    h_flex().px_5().py_3p5().min_h(px(60.))
+    h_flex().px(AIR + PAD).py_3p5().min_h(px(60.))
 }
 
 /// A setting: what it is and what it does, with the control that changes it at the end.
@@ -413,6 +433,64 @@ pub(crate) fn setting_row(
         .gap_6()
         .child(setting_text(title, description).flex_1().min_w_0())
         .child(div().flex_none().child(control))
+}
+
+/// A line that starts with a logo or an icon. It goes in [`aired`], which its light does not fill.
+fn tile_line() -> Div {
+    h_flex().px(PAD).py(px(10.)).gap(PAD)
+}
+
+/// Keeps a [`tile_line`], and what opens under it, off the edges of the card.
+fn aired(block: Div) -> Div {
+    div().p(AIR).child(block.rounded(theme::RADIUS))
+}
+
+/// [`setting_row`] with an icon that says at a glance what it is.
+fn icon_row(
+    icon: IconName,
+    title: impl Into<SharedString>,
+    description: impl IntoElement,
+    control: impl IntoElement,
+) -> Div {
+    aired(
+        tile_line()
+            .child(icon_tile(icon))
+            .child(tile_text(title, description))
+            .child(div().flex_none().child(control)),
+    )
+}
+
+/// The name of a line after its logo, over what it is for.
+fn tile_text(title: impl Into<SharedString>, description: impl IntoElement) -> Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_0p5()
+        .child(block_title(title))
+        .child(muted(description))
+}
+
+/// What stands for the logo of what has none.
+fn icon_tile(icon: IconName) -> Div {
+    h_flex()
+        .justify_center()
+        .flex_none()
+        .size(TILE)
+        .rounded(TILE * 0.22)
+        .bg(accent_sheen())
+        .text_color(color(theme::STRONG))
+        .child(Icon::new(icon).size_5())
+}
+
+/// A word, after a dot of its colour.
+fn indicator(label: impl Into<SharedString>, tint: theme::Tone) -> Div {
+    h_flex()
+        .flex_none()
+        .gap_2()
+        .text_step(theme::CAPTION)
+        .text_color(color(tint))
+        .child(div().size(px(7.)).rounded_full().bg(color(tint)))
+        .child(label.into())
 }
 
 /// A line that only says something, such as that a list is empty.

@@ -167,6 +167,10 @@ impl Copy {
     pub fn size(&self) -> u64 {
         self.file.size()
     }
+
+    pub fn is_from_here(&self) -> bool {
+        self.device == device()
+    }
 }
 
 /// What goes to Drive in one go.
