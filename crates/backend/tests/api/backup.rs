@@ -163,7 +163,7 @@ async fn backup_round_trips_through_restore() {
 /// A backup and a catalogue as each released version wrote them, made by that version itself and
 /// kept in `tests/fixtures/<tag>`: whatever changes later, they must still come back whole. A new
 /// one is made when the shape of a backup or of the database changes, with [`write_fixture`].
-const RELEASED: [(&str, &str, &str); 5] = [
+const RELEASED: [(&str, &str, &str); 6] = [
     (
         "v0.17.0",
         include_str!("../fixtures/v0.17.0/backup.json"),
@@ -188,6 +188,11 @@ const RELEASED: [(&str, &str, &str); 5] = [
         "v0.30.1",
         include_str!("../fixtures/v0.30.1/backup.json"),
         include_str!("../fixtures/v0.30.1/catalogue.sql"),
+    ),
+    (
+        "v0.35.0",
+        include_str!("../fixtures/v0.35.0/backup.json"),
+        include_str!("../fixtures/v0.35.0/catalogue.sql"),
     ),
 ];
 
