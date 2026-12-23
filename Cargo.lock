@@ -7913,8 +7913,10 @@ name = "uroboros-desktop"
 version = "0.35.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "euclid",
+ "getrandom 0.4.4",
  "gpui-kit",
  "image",
  "jiff 1.1.1",
@@ -7937,6 +7939,7 @@ dependencies = [
  "windows-registry 0.6.1",
  "windows-sys 0.61.2",
  "winresource",
+ "wiremock",
  "zip",
 ]
 

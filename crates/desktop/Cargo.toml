@@ -7,10 +7,12 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+base64 = "0.22"
 uroboros-backend.workspace = true
 uroboros-shared.workspace = true
 chrono.workspace = true
 euclid = "0.22"
+getrandom = "0.4"
 gpui-kit = "0.13"
 image = { version = "0.25", default-features = false, features = ["gif", "ico", "jpeg", "png", "webp"] }
 jiff.workspace = true
@@ -40,6 +42,7 @@ windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["ico", "png"] }
 resvg = { version = "0.49", default-features = false }
+wiremock = "0.6"
 
 [build-dependencies]
 winresource = "0.1"

@@ -14,8 +14,8 @@ const APP_DIR: &str = "Uroboros";
 /// The folder of the app when it was called GameLog, taken over the first time it opens.
 const LEGACY_DIR: &str = "GameLog";
 const CONFIG_DIR_VAR: &str = "UROBOROS_CONFIG_DIR";
-/// Where tests keep the settings of the integrations, in the folder they chose.
-const PROVIDERS_FILE: &str = "providers.json";
+/// What the keys of the integrations are called in Credential Manager.
+const PROVIDERS: &str = "providers";
 /// The most a Windows credential holds.
 const MAX_CREDENTIAL_BYTES: usize = 2560;
 
@@ -106,14 +106,7 @@ pub fn partial(path: &Path) -> PathBuf {
 
 /// The keys and accounts of the integrations. Missing or unreadable, every one is off.
 pub fn load_providers() -> ProviderSettings {
-    let stored = if is_overridden() {
-        config_dir()
-            .and_then(|dir| Ok(fs::read(dir.join(PROVIDERS_FILE))?))
-            .ok()
-    } else {
-        credential().ok().and_then(|entry| entry.get_secret().ok())
-    };
-    stored
+    load_secret(PROVIDERS)
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
@@ -121,7 +114,7 @@ pub fn load_providers() -> ProviderSettings {
 pub fn save_providers(settings: &ProviderSettings) -> Result<()> {
     // An old account must not appear on the next launch after switching users.
     let previous = load_providers();
-    save_credentials(settings)?;
+    save_secret(PROVIDERS, &serde_json::to_vec(settings)?)?;
     if (previous.steam.steam_id != settings.steam.steam_id
         || previous.steam.api_key != settings.steam.api_key
         || previous.playstation.npsso != settings.playstation.npsso)
@@ -132,20 +125,31 @@ pub fn save_providers(settings: &ProviderSettings) -> Result<()> {
     Ok(())
 }
 
-fn save_credentials(settings: &ProviderSettings) -> Result<()> {
-    let bytes = serde_json::to_vec(settings)?;
+/// What is kept under `name` in Windows Credential Manager, or in a file of that name in the folder
+/// tests chose.
+pub fn load_secret(name: &str) -> Option<Vec<u8>> {
     if is_overridden() {
-        let dir = config_dir()?;
-        fs::create_dir_all(&dir)?;
-        write_whole(&dir.join(PROVIDERS_FILE), &bytes)?;
-        return Ok(());
+        return fs::read(secret_file(name).ok()?).ok();
+    }
+    credential(name).ok()?.get_secret().ok()
+}
+
+pub fn save_secret(name: &str, bytes: &[u8]) -> Result<()> {
+    if is_overridden() {
+        let path = secret_file(name)?;
+        fs::create_dir_all(config_dir()?)?;
+        return write_whole(&path, bytes);
     }
     if bytes.len() > MAX_CREDENTIAL_BYTES {
-        bail!("the settings of the integrations are too long to keep in Credential Manager");
+        bail!("the keys are too long to keep in Credential Manager");
     }
-    credential()?
-        .set_secret(&bytes)
+    credential(name)?
+        .set_secret(bytes)
         .context("cannot write to Windows Credential Manager")
+}
+
+fn secret_file(name: &str) -> Result<PathBuf> {
+    Ok(config_dir()?.join(format!("{name}.json")))
 }
 
 /// The catalogue: games, playthroughs and accounts.
@@ -176,8 +180,8 @@ pub fn image_cache_dir() -> Option<PathBuf> {
     Some(base.join("images"))
 }
 
-fn credential() -> Result<keyring::Entry> {
-    Ok(keyring::Entry::new(APP_DIR, "providers")?)
+fn credential(name: &str) -> Result<keyring::Entry> {
+    Ok(keyring::Entry::new(APP_DIR, name)?)
 }
 
 /// Tests point the app at a scratch directory and must not touch the real credentials.

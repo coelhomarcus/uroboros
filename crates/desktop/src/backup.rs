@@ -71,7 +71,7 @@ async fn has_copy_of(dir: &Path, day: &str) -> Result<bool> {
 
 /// Whether `content` is the backup of an empty catalogue. What cannot be read is not: when in
 /// doubt, a copy is made or kept.
-fn is_empty(content: &[u8]) -> bool {
+pub fn is_empty(content: &[u8]) -> bool {
     serde_json::from_slice::<Backup>(content).is_ok_and(|backup| backup.is_empty())
 }
 

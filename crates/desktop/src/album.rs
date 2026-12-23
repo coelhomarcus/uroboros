@@ -181,7 +181,7 @@ pub fn pictures_dir() -> Result<PathBuf> {
 }
 
 /// Whether `name` is one the app gives a picture of a profile: nothing else comes out of a zip.
-fn is_picture(name: &str) -> bool {
+pub fn is_picture(name: &str) -> bool {
     let Some((stem, extension)) = name
         .strip_prefix("picture-")
         .and_then(|n| n.split_once('.'))
@@ -292,6 +292,31 @@ fn read_zip_into(dir: &Path, pictures: &Path, source: &Path) -> Result<String> {
         store(dir, &input, &bytes)?;
     }
     json.context("o zip não tem o backup.json do Uroboros")
+}
+
+/// Whether the file of `image` is not on this computer. One with a name that is not ours never is.
+pub fn is_missing(image: &GalleryImage) -> bool {
+    named(&image.file_name()).is_some() && path(image).is_ok_and(|path| !path.is_file())
+}
+
+/// Keeps an image that came back from a copy elsewhere. Bytes that are not what its name says are
+/// refused.
+pub fn keep(image: &GalleryImage, bytes: &[u8]) -> Result<()> {
+    let input = named(&image.file_name()).context("o nome da imagem não é do Uroboros")?;
+    ensure!(
+        digest(bytes) == input.hash,
+        "a imagem {} está danificada",
+        image.file_name()
+    );
+    store(&config::gallery_dir()?, &input, bytes)
+}
+
+/// Keeps a picture of a profile that came back from a copy elsewhere.
+pub fn keep_picture(name: &str, bytes: &[u8]) -> Result<()> {
+    ensure!(is_picture(name), "o nome da foto não é do Uroboros");
+    let dir = pictures_dir()?;
+    fs::create_dir_all(&dir)?;
+    config::write_whole(&dir.join(name), bytes)
 }
 
 /// How many of `images` have no file on this computer.

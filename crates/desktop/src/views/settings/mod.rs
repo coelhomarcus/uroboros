@@ -11,6 +11,7 @@ mod appearance;
 mod backups;
 mod cache;
 mod catalogue;
+mod drive;
 mod duplicates;
 mod general;
 mod hidden;
@@ -50,6 +51,11 @@ pub struct SettingsView {
     cache_revision: usize,
     backing_up: bool,
     restoring: bool,
+    /// The client of the user on Google Cloud, which signs them in to their Drive.
+    drive_id: Entity<InputState>,
+    drive_secret: Entity<InputState>,
+    /// The button to connect waits for something typed, and Enter does as it does.
+    _drive_typed: [Subscription; 2],
     /// Finds account games to hide.
     hide_search: Entity<InputState>,
     _hide_search_changed: Subscription,
@@ -85,6 +91,17 @@ impl SettingsView {
                 })
             })
             .collect();
+        let drive_id = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Termina em .apps.googleusercontent.com")
+        });
+        let drive_secret = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let drive_typed = [&drive_id, &drive_secret].map(|input| {
+            cx.subscribe_in(input, window, |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.connect_drive(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            })
+        });
         // Credential Manager is read off the main thread, and the fields filled when it answers.
         let stored = runtime().spawn_blocking(config::load_providers);
         cx.spawn_in(window, async move |this, cx| {
@@ -101,6 +118,22 @@ impl SettingsView {
             .ok();
         })
         .detach();
+        let stored = runtime().spawn_blocking(crate::drive::Keys::load);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(keys) = stored.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                for (input, value) in [
+                    (&this.drive_id, keys.client_id),
+                    (&this.drive_secret, keys.client_secret),
+                ] {
+                    input.update(cx, |input, cx| input.set_value(value, window, cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
         Self {
             providers,
             _providers_entered: providers_entered,
@@ -111,6 +144,9 @@ impl SettingsView {
             cache_revision: 0,
             backing_up: false,
             restoring: false,
+            drive_id,
+            drive_secret,
+            _drive_typed: drive_typed,
             _hide_search_changed: cx.subscribe(&hide_search, |_, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -193,6 +229,7 @@ impl Render for SettingsView {
                 .into(),
             SettingsTab::Backup => vec![
                 self.backup(cx).into_any_element(),
+                self.google_drive(cx).into_any_element(),
                 written(cx).into_any_element(),
                 automatic_backups().into_any_element(),
             ],

@@ -34,6 +34,7 @@ use crate::{
     api::{Api, ApiError, ApiResult, Subject, runtime},
     backup,
     config::{self, Config},
+    drive,
     edit::{self, Edit},
     index::Index,
     nav::{History, Route},
@@ -204,6 +205,8 @@ pub struct AppState {
     /// Grows whenever the library or the prices change, so that what is worked out from them
     /// can be kept until then.
     pub revision: u64,
+    /// The backup on Google Drive.
+    pub drive: drive::Status,
     api: Option<Api>,
 }
 
@@ -256,9 +259,11 @@ impl AppState {
             owners: HashMap::new(),
             players: HashMap::new(),
             revision: 0,
+            drive: drive::Status::default(),
             api: None,
         });
         state.update(cx, |state, cx| {
+            state.follow_drive(cx);
             state.open_catalogue(cx);
             state.watch_friends(cx);
         });
@@ -312,6 +317,7 @@ impl AppState {
                     backend.enable_boxes(this.config.show_3d_boxes);
                     runtime().spawn(backend.run_syncs());
                     runtime().spawn(backup::run_daily(api.clone()));
+                    runtime().spawn(drive::run(api.clone()));
                     this.api = Some(api);
                     this.friends = Friends::Pending;
                     this.reload(cx);
@@ -467,6 +473,33 @@ impl AppState {
                 if shown.is_err() {
                     break;
                 }
+            }
+        })
+        .detach();
+    }
+
+    /// Keeps [`Self::drive`] as the backup on Google Drive goes. It runs by itself, so what the user
+    /// must act on is said wherever they are.
+    fn follow_drive(&mut self, cx: &mut Context<Self>) {
+        let mut status = drive::drive().status();
+        cx.spawn(async move |this, cx| {
+            while status.changed().await.is_ok() {
+                let now = status.borrow_and_update().clone();
+                let Ok(before) = this.update(cx, |this, cx| {
+                    cx.notify();
+                    std::mem::replace(&mut this.drive, now.clone())
+                }) else {
+                    break;
+                };
+                let Some(notice) = drive::notice(&before, &now, chrono::Utc::now()) else {
+                    continue;
+                };
+                cx.update(|cx| {
+                    in_main_window(cx, |window, cx| match notice {
+                        Ok(message) => toast::success(message, window, cx),
+                        Err(message) => toast::warning(message, window, cx),
+                    });
+                });
             }
         })
         .detach();

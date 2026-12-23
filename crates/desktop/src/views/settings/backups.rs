@@ -134,7 +134,7 @@ impl SettingsView {
         .detach();
     }
 
-    fn confirm_restore(
+    pub(super) fn confirm_restore(
         &self,
         content: String,
         backup: &Backup,
@@ -503,6 +503,11 @@ fn read_backup(path: &Path) -> Result<(String, Backup, usize)> {
         }
         std::fs::read_to_string(path).context("Não foi possível ler o arquivo.")?
     };
+    parse_backup(content)
+}
+
+/// `content` with what it holds and how many of its images this computer does not have.
+pub(super) fn parse_backup(content: String) -> Result<(String, Backup, usize)> {
     let backup: Backup =
         serde_json::from_str(&content).context("Esse arquivo não é um backup do Uroboros.")?;
     if backup.version > BACKUP_VERSION {
