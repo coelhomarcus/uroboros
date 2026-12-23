@@ -421,3 +421,44 @@ fn boxed(id: u32, sides: &[&str]) -> Value {
         .collect();
     json!({ "id": format!("r{id}"), "vns": [{ "id": "v97" }], "images": images })
 }
+
+/// Written with other numerals than those of LaunchBox, a game still has its box, but only when none
+/// has the title as the user wrote it.
+#[tokio::test]
+async fn finds_the_box_of_a_title_written_in_another_way() {
+    let app = TestApp::new().await;
+    let file = metadata(&[
+        (1, "Final Fantasy VII", "Sony Playstation", 1997),
+        (2, "Street Fighter V", "Sony Playstation 4", 2016),
+        (3, "Street Fighter 5", "Sony Playstation 4", 2016),
+    ]);
+    Mock::given(path("/launchbox/Metadata.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(file))
+        .mount(&app.providers)
+        .await;
+    sync::boxes(&app.state).await.unwrap();
+    let mut ids = Vec::new();
+    for (title, platform) in [("Final Fantasy 7", "PS1"), ("Street Fighter 5", "PS4")] {
+        let game: Game = app
+            .ok(
+                Method::POST,
+                "/api/games",
+                json!({ "title": title, "platform": platform }),
+            )
+            .await;
+        ids.push(game.id);
+    }
+    let previews: HashMap<i64, BoxArt> =
+        app.ok(Method::GET, "/api/box-previews", Value::Null).await;
+    for (id, front) in ids.into_iter().zip(["1-Front.jpg", "3-Front.jpg"]) {
+        let boxes: Vec<BoxArt> = app
+            .ok(Method::GET, &format!("/api/games/{id}/boxes"), Value::Null)
+            .await;
+        let fronts: Vec<_> = boxes.iter().map(|art| art.front.url.as_str()).collect();
+        assert_eq!(
+            fronts,
+            [format!("https://images.launchbox-app.com/{front}")]
+        );
+        assert_eq!(previews.get(&id), boxes.first());
+    }
+}

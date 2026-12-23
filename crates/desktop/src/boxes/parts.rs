@@ -648,6 +648,7 @@ mod tests {
             clear: 0.,
             front: plain(),
             spine: plain(),
+            spine_fit: 1.,
             back: plain(),
             rims: [[0.; 3]; 3],
             paper: [0.; 3],

@@ -73,6 +73,14 @@ const REGIONS: &[&str] = &[
 ];
 const LAST_REGIONS: &[&str] = &["Japan", "World"];
 
+/// Where a box is printed in the languages of Asia, and often of another size: its spine is not that
+/// of the same game anywhere else.
+const EAST: &[&str] = &["Japan", "Korea", "China", "Hong Kong", "Taiwan", "Asia"];
+
+fn is_eastern(region: &str) -> bool {
+    EAST.contains(&region)
+}
+
 /// A game LaunchBox has the box of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoxedGame {
@@ -298,6 +306,16 @@ fn add(drafts: &mut HashMap<u32, Draft>, kind: &[u8], entry: &mut Entry) {
             let (Some((_, system)), Some(name)) = (system, entry.take("Name")) else {
                 return;
             };
+            // A port made by fans has the title of the game, and the "box" is one they drew. On a
+            // console, an unlicensed game was sold in a box as any other.
+            let is_made_up = match entry.take("ReleaseType").as_deref() {
+                Some("ROM Hack") => true,
+                Some("Unlicensed") => *system == "PC",
+                _ => false,
+            };
+            if is_made_up {
+                return;
+            }
             // A date starts with its year.
             let year = entry.take("ReleaseDate").or(entry.take("ReleaseYear"));
             let draft = Draft {
@@ -352,9 +370,14 @@ fn finish(mut draft: Draft) -> Option<BoxedGame> {
     let first = |side: fn(&Scans) -> &Option<String>| {
         scans.iter().find_map(|(_, scans)| side(scans).clone())
     };
-    // A spine says little but the title, and is much the same everywhere.
-    let spine = first(|scans| &scans.spine);
-    // So is what came inside: a disc of another country is still one of the game, never made up.
+    // A spine says little but the title, and is much the same in the countries that read the same
+    // letters.
+    let spine_of = |region: &str| {
+        (scans.iter())
+            .filter(|(other, _)| is_eastern(other) == is_eastern(region))
+            .find_map(|(_, scans)| scans.spine.clone())
+    };
+    // What came inside is much the same everywhere: a disc of another country is still one of the game, never made up.
     let (disc, cart_front, cart_back) = (
         first(|scans| &scans.disc),
         first(|scans| &scans.cart_front),
@@ -371,9 +394,8 @@ fn finish(mut draft: Draft) -> Option<BoxedGame> {
     };
     let mut boxes: Vec<_> = (scans.iter())
         .filter_map(|(region, scans)| {
-            let own = scans.spine.clone();
             let (front, back) = (scans.front.clone()?, scans.back.clone()?);
-            let spine = own.or(spine.clone());
+            let spine = scans.spine.clone().or_else(|| spine_of(region));
             Some(Sides(
                 region.clone(),
                 front,
@@ -386,12 +408,14 @@ fn finish(mut draft: Draft) -> Option<BoxedGame> {
         .collect();
     // Scanned in different places, the two sides are still those of the game.
     if boxes.is_empty()
-        && let (Some(front), Some(back)) = (first(|scans| &scans.front), first(|scans| &scans.back))
+        && let Some((region, front)) =
+            (scans.iter()).find_map(|(region, scans)| Some((region, scans.front.clone()?)))
+        && let Some(back) = first(|scans| &scans.back)
     {
         boxes.push(Sides(
             String::new(),
             front,
-            spine.clone(),
+            spine_of(region),
             Some(back),
             media(None),
         ));
@@ -401,7 +425,7 @@ fn finish(mut draft: Draft) -> Option<BoxedGame> {
         boxes = sold
             .filter_map(|(region, scans)| {
                 let front = scans.front.clone()?;
-                let spine = scans.spine.clone().or(spine.clone());
+                let spine = scans.spine.clone().or_else(|| spine_of(region));
                 Some(Sides(
                     region.clone(),
                     front,
@@ -494,16 +518,13 @@ mod tests {
                 system: "PS4".into(),
                 year: Some(2016),
                 explicit: false,
-                // Each with its own disc.
+                // Each with its own disc, and the one of Japan without the spine of the other.
                 boxes: vec![
                     disc(
                         sides("North America", "nf.jpg", Some("ns.png"), Some("nb.jpg")),
                         "nd.png",
                     ),
-                    disc(
-                        sides("Japan", "jf.jpg", Some("ns.png"), Some("jb.jpg")),
-                        "jd.png",
-                    ),
+                    disc(sides("Japan", "jf.jpg", None, Some("jb.jpg")), "jd.png"),
                 ],
             },
             BoxedGame {
@@ -531,6 +552,77 @@ mod tests {
             },
         ];
         assert_eq!(games, expected);
+    }
+
+    #[test]
+    fn borrows_a_spine_only_from_countries_that_read_the_same_letters() {
+        let image = |side: &str, region: &str| {
+            format!(
+                "<GameImage><DatabaseID>1</DatabaseID><FileName>{region}-{side}</FileName>\
+                 <Type>Box - {side}</Type><Region>{region}</Region></GameImage>"
+            )
+        };
+        let images = [
+            image("Front", "Europe"),
+            image("Back", "Europe"),
+            image("Front", "Japan"),
+            image("Back", "Japan"),
+            image("Spine", "Japan"),
+            image("Front", "Brazil"),
+            image("Back", "Brazil"),
+        ];
+        let file = |more: &str| {
+            format!(
+                "<LaunchBox><Game><Name>One</Name><DatabaseID>1</DatabaseID>\
+                 <Platform>Nintendo 64</Platform></Game>{}{more}</LaunchBox>",
+                images.concat()
+            )
+        };
+        let spines = |file: String| -> Vec<(String, Option<String>)> {
+            let games = parse(file.as_bytes()).unwrap();
+            (games[0].boxes.iter())
+                .map(|sides| (sides.0.clone(), sides.2.clone()))
+                .collect()
+        };
+        let named = |region: &str, spine: Option<&str>| (region.into(), spine.map(Into::into));
+        let japan = named("Japan", Some("Japan-Spine"));
+        assert_eq!(
+            spines(file("")),
+            [named("Brazil", None), named("Europe", None), japan.clone()]
+        );
+        let europe = Some("Europe-Spine");
+        assert_eq!(
+            spines(file(&image("Spine", "Europe"))),
+            [named("Brazil", europe), named("Europe", europe), japan]
+        );
+    }
+
+    #[test]
+    fn leaves_out_the_ports_made_by_fans() {
+        let game = |id: u32, system: &str, kind: &str| {
+            let image = |side: &str| {
+                format!(
+                    "<GameImage><DatabaseID>{id}</DatabaseID><FileName>{id}</FileName>\
+                     <Type>Box - {side}</Type><Region>Europe</Region></GameImage>"
+                )
+            };
+            format!(
+                "<Game><Name>One</Name><DatabaseID>{id}</DatabaseID>\
+                 <Platform>{system}</Platform><ReleaseType>{kind}</ReleaseType></Game>{}{}",
+                image("Front"),
+                image("Back")
+            )
+        };
+        let file = [
+            game(1, "Windows", "Unlicensed"),
+            game(2, "Windows", "Released"),
+            game(3, "Nintendo 64", "ROM Hack"),
+            // Sold in a box, without the leave of Nintendo.
+            game(4, "Nintendo Entertainment System", "Unlicensed"),
+        ];
+        let games = parse(format!("<LaunchBox>{}</LaunchBox>", file.concat()).as_bytes()).unwrap();
+        let fronts: Vec<_> = games.iter().map(|game| game.boxes[0].1.as_str()).collect();
+        assert_eq!(fronts, ["2", "4"]);
     }
 
     #[test]

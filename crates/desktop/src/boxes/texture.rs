@@ -1,7 +1,10 @@
 //! What is printed on a side, in the BGRA of GPUI.
 
-/// Points read for one pixel along each direction of a side that is seen at an angle.
-const MAX_SAMPLES: u32 = 4;
+use std::collections::HashMap;
+
+/// Points read for one pixel along each direction of a side that is seen at an angle. A side seen
+/// almost from its edge needs many of them, or what it says breaks into dashes, and has few pixels.
+const MAX_SAMPLES: u32 = 24;
 
 /// An image, and the same one at half its size, at half of that and so on: one drawn much smaller
 /// than it is would shimmer as it turned.
@@ -122,6 +125,76 @@ impl Texture {
         }
     }
 
+    pub fn aspect(&self) -> f32 {
+        self.width as f32 / self.height as f32
+    }
+
+    /// Without the white or the black of the scanner around it, when it was scanned with some. None
+    /// without any: a cover may be white up to its edges, so what is cut is up to who knows the shape
+    /// of what was scanned.
+    pub fn trimmed(&self) -> Option<Self> {
+        /// Of the size of the scan, at most, from each side.
+        const MOST: f32 = 0.15;
+        /// Of the pixels of a line, how many may be specks.
+        const SPECKS: f32 = 0.02;
+        let (wide, tall) = (self.width, self.height);
+        if wide < 32 || tall < 32 {
+            return None;
+        }
+        // The paper of a scanner is white or black, and never quite.
+        let of_scanner = |light: bool, [b, g, r, _]: [u8; 4]| match light {
+            true => b.min(g).min(r) > 236,
+            false => b.max(g).max(r) < 20,
+        };
+        let line = |light: bool, count: u32, at: &dyn Fn(u32) -> [u8; 4]| {
+            let others = (0..count).filter(|&place| !of_scanner(light, at(place)));
+            others.count() as f32 <= count as f32 * SPECKS
+        };
+        let cut = |count: u32, across: u32, at: &dyn Fn(u32, u32) -> [u8; 4]| {
+            let most = (count as f32 * MOST) as u32;
+            [true, false]
+                .map(|light| {
+                    (0..most)
+                        .take_while(|&depth| line(light, across, &|place| at(depth, place)))
+                        .count() as u32
+                })
+                .into_iter()
+                .max()
+                // One as thick as what is looked at goes on, so it is of the cover.
+                .filter(|&cut| cut < most)
+                .unwrap_or_default()
+        };
+        let left = cut(wide, tall, &|depth, place| self.pixel(depth, place));
+        let right = cut(wide, tall, &|depth, place| {
+            self.pixel(wide - 1 - depth, place)
+        });
+        let top = cut(tall, wide, &|depth, place| self.pixel(place, depth));
+        let bottom = cut(tall, wide, &|depth, place| {
+            self.pixel(place, tall - 1 - depth)
+        });
+        if left + right + top + bottom == 0 {
+            return None;
+        }
+        let pixels = (top..tall - bottom)
+            .flat_map(|y| (left..wide - right).map(move |x| (x, y)))
+            .map(|(x, y)| self.pixel(x, y))
+            .collect();
+        Some(Self::from_pixels(
+            wide - left - right,
+            tall - top - bottom,
+            pixels,
+        ))
+    }
+
+    /// Without what was around it, when that leaves it closer to the shape of the place it is for.
+    pub fn cropped_to(self, aspect: f32) -> Self {
+        let away = |texture: &Self| (texture.aspect() / aspect).ln().abs();
+        match self.trimmed() {
+            Some(cut) if away(&cut) + 0.02 < away(&self) => cut,
+            _ => self,
+        }
+    }
+
     fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         self.levels[0].pixels[(y * self.width + x) as usize]
     }
@@ -178,14 +251,7 @@ impl Texture {
 
     /// The colour of all of its left side, for what has nothing printed on it.
     pub fn tone(&self) -> [f32; 3] {
-        let margin = self.margin();
-        let mut sum = [0.; 3];
-        for pixel in &margin.levels[0].pixels {
-            for (total, part) in sum.iter_mut().zip(pixel) {
-                *total += f32::from(*part);
-            }
-        }
-        sum.map(|total| total / margin.height as f32)
+        self.mostly(0..(self.width / 40).max(1), 0..self.height)
     }
 
     /// The colours along its top, its bottom and its right side: what the sides of a box of
@@ -194,23 +260,36 @@ impl Texture {
         let (wide, tall) = (self.width, self.height);
         let (across, down) = ((wide / 40).max(1), (tall / 40).max(1));
         [
-            self.average(0..wide, 0..down),
-            self.average(0..wide, tall - down..tall),
-            self.average(wide - across..wide, 0..tall),
+            self.mostly(0..wide, 0..down),
+            self.mostly(0..wide, tall - down..tall),
+            self.mostly(wide - across..wide, 0..tall),
         ]
     }
 
-    fn average(&self, xs: std::ops::Range<u32>, ys: std::ops::Range<u32>) -> [f32; 3] {
-        let mut sum = [0.; 3];
-        let count = (xs.len() * ys.len()).max(1) as f32;
+    /// The colour that most of a part of it has. The average of a drawing is one that nothing in it
+    /// has: a black border with a red logo would leave the side of its box brown.
+    fn mostly(&self, xs: std::ops::Range<u32>, ys: std::ops::Range<u32>) -> [f32; 3] {
+        /// Colours this close, of 256, are the same one with the grain of the paper.
+        const ALIKE: u8 = 64;
+        let mut found = HashMap::<[u8; 3], ([f32; 3], f32)>::new();
         for y in ys {
             for x in xs.clone() {
-                for (total, part) in sum.iter_mut().zip(self.pixel(x, y)) {
+                let [b, g, r, _] = self.pixel(x, y);
+                let (sum, count) = found.entry([b, g, r].map(|part| part / ALIKE)).or_default();
+                for (total, part) in sum.iter_mut().zip([b, g, r]) {
                     *total += f32::from(part);
                 }
+                *count += 1.;
             }
         }
-        sum.map(|total| total / count)
+        (found.into_values())
+            // Of as many, the darkest, so that it is always the same one.
+            .max_by(|(a, one), (b, other)| {
+                let bright = |sum: &[f32; 3], count: &f32| sum.iter().sum::<f32>() / count;
+                one.total_cmp(other)
+                    .then_with(|| bright(b, other).total_cmp(&bright(a, one)))
+            })
+            .map_or([0.; 3], |(sum, count)| sum.map(|total| total / count))
     }
 
     /// For a side that takes this many pixels of the picture, across and down.
@@ -364,6 +443,17 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_side_has_a_colour_of_the_front_and_not_their_average() {
+        // Black, with a red logo that takes a third of it.
+        let pixels = (0..40 * 40)
+            .map(|at| if at % 3 == 0 { RED } else { [8, 8, 8, 255] })
+            .collect();
+        let front = Texture::from_pixels(40, 40, pixels);
+        assert_eq!(front.tone(), [8.; 3]);
+        assert_eq!(front.rims(), [[8.; 3]; 3]);
+    }
+
+    #[test]
     fn cuts_out_what_is_around_a_photograph() {
         // A blue square in the middle of nothing, half see-through on its right.
         let mut bytes = vec![0; 6 * 6 * 4];
@@ -381,6 +471,34 @@ mod tests {
         assert_eq!(cut.edge_tone(), Some([200., 0., 0.]));
         assert!(Texture::cut_out(6, 6, &[0; 6 * 6 * 4]).is_none());
         assert!(Texture::cut_out(6, 6, &[255; 4]).is_none());
+    }
+
+    #[test]
+    fn trims_what_the_scanner_left_around_a_cover() {
+        let scan = |around: [u8; 4], left: u32, top: u32| {
+            let pixels = (0..80 * 100)
+                .map(|at| match (at % 80 >= left, at / 80 >= top) {
+                    (true, true) => RED,
+                    _ => around,
+                })
+                .collect();
+            Texture::from_pixels(80, 100, pixels)
+        };
+        for around in [[250, 250, 250, 255], [3, 3, 3, 255]] {
+            let cut = scan(around, 5, 8).trimmed().unwrap();
+            assert_eq!((cut.width, cut.height), (75, 92));
+            assert_eq!(cut.pixel(0, 0), RED);
+        }
+        // A colour is of the cover, and so is white that goes on.
+        assert!(scan(BLUE, 5, 8).trimmed().is_none());
+        assert!(scan([250; 4], 40, 0).trimmed().is_none());
+        // Only when it is closer to what it should be.
+        let shape = |aspect| {
+            let kept = scan([250; 4], 8, 0).cropped_to(aspect);
+            (kept.width, kept.height)
+        };
+        assert_eq!(shape(0.72), (72, 100));
+        assert_eq!(shape(0.8), (80, 100));
     }
 
     #[test]

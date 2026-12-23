@@ -5,7 +5,7 @@
 use crate::widgets::Button;
 use std::{
     cell::Cell,
-    f32::consts::{PI, TAU},
+    f32::consts::{FRAC_PI_2, PI, TAU},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -41,6 +41,11 @@ const ARRIVING: Pose = Pose {
     pitch: 0.3,
 };
 const TURN: Duration = Duration::from_millis(850);
+/// How long the box takes to go away, and how far it turns on its way.
+const LEAVE: Duration = Duration::from_millis(240);
+const LEAVING: f32 = 0.7;
+/// How long the box takes to go all the way around, and come back as another edition.
+const SWAP: Duration = Duration::from_millis(1200);
 /// What an arrow key turns.
 const KEY_STEP: f32 = 0.3;
 /// Radians a second of a box that turns by itself.
@@ -119,6 +124,45 @@ impl Travel {
     }
 }
 
+/// The sides the box is turned to from the buttons under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Front,
+    Spine,
+    Back,
+}
+
+impl Side {
+    const ALL: [Self; 3] = [Self::Front, Self::Spine, Self::Back];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Front => "Frente",
+            Self::Spine => "Lombada",
+            Self::Back => "Verso",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Front => "1",
+            Self::Spine => "2",
+            Self::Back => "3",
+        }
+    }
+
+    /// What shows it straight on. That of a box which lies down has its spine on the top.
+    fn pose(self, spine_on_top: bool) -> Pose {
+        let (yaw, pitch) = match self {
+            Self::Front => (0., 0.),
+            Self::Spine if spine_on_top => (0., MAX_PITCH),
+            Self::Spine => (FRAC_PI_2, 0.),
+            Self::Back => (PI, 0.),
+        };
+        Pose { yaw, pitch }
+    }
+}
+
 /// A window-level layer below the edition picker and above the entire shell.
 #[derive(Default)]
 struct BoxLayer {
@@ -148,12 +192,19 @@ fn layer(window: &Window, cx: &App) -> Option<Entity<BoxLayer>> {
 }
 
 pub fn is_open(window: &Window, cx: &App) -> bool {
-    layer(window, cx).is_some_and(|layer| layer.read(cx).viewer.is_some())
+    layer(window, cx).is_some_and(|layer| layer.read(cx).has_viewer(cx))
+}
+
+impl BoxLayer {
+    /// One that is going away is only seen: what is under it already has the keys.
+    fn has_viewer(&self, cx: &App) -> bool {
+        (self.viewer.as_ref()).is_some_and(|viewer| viewer.read(cx).left_at.is_none())
+    }
 }
 
 impl RootPlugin for BoxLayer {
-    fn has_open_layers(&self, _: &App) -> bool {
-        self.viewer.is_some()
+    fn has_open_layers(&self, cx: &App) -> bool {
+        self.has_viewer(cx)
     }
 }
 
@@ -171,6 +222,8 @@ impl Render for BoxLayer {
 pub struct GameBox {
     opened_at: Instant,
     revealed_at: Option<Instant>,
+    /// When it was closed: it goes away before the layer lets go of it.
+    left_at: Option<Instant>,
     game: i64,
     pose: Pose,
     /// Where the box is sent, which it follows a little behind.
@@ -193,6 +246,10 @@ pub struct GameBox {
     /// What the box is made of, and the box made of it, once it is.
     recipe: Option<Recipe>,
     case: Option<Arc<Case>>,
+    /// The front of the edition that `case` is, to tell another one from a scan that arrived late.
+    edition: Option<String>,
+    /// Another edition, until the box turns its edge to who looks.
+    next: Option<Arc<Case>>,
     building: Option<Task<()>>,
     shown: Option<Shown>,
     drawing: Option<Task<()>>,
@@ -208,6 +265,7 @@ enum Motion {
         from: Pose,
         to: Pose,
         start: Instant,
+        lasts: Duration,
     },
     /// Let go while it moved: how fast it still turns and leans, in radians a second.
     Coasting(f32, f32),
@@ -283,6 +341,12 @@ fn fade(elapsed: Duration, duration: Duration, reduced: bool) -> f32 {
     1. - (1. - progress).powi(3)
 }
 
+/// Whether a box that turned from one yaw to another showed its edge on the way, and went from its
+/// front to its back or from its back to its front.
+fn passes_edge(from: f32, to: f32) -> bool {
+    from.cos() * to.cos() <= 0.
+}
+
 /// Part of the way from one pose to another.
 fn between(from: Pose, to: Pose, part: f32) -> Pose {
     Pose {
@@ -343,7 +407,7 @@ impl GameBox {
             return;
         };
         layer.update(cx, |layer, cx| {
-            if layer.viewer.is_some() {
+            if layer.has_viewer(cx) {
                 return;
             }
             layer.previous = window.focused(cx).map(|focus| focus.downgrade());
@@ -360,7 +424,27 @@ impl GameBox {
             return;
         };
         layer.update(cx, |layer, cx| {
-            layer.viewer = None;
+            let Some(viewer) = layer.viewer.clone().filter(|_| layer.has_viewer(cx)) else {
+                return;
+            };
+            if cx.reduce_motion() {
+                layer.viewer = None;
+            } else {
+                viewer.update(cx, |viewer, cx| viewer.leave(cx));
+                let leaving = viewer.entity_id();
+                cx.spawn(async move |layer, cx| {
+                    cx.background_executor().timer(LEAVE).await;
+                    let gone = |layer: &mut BoxLayer, cx: &mut Context<BoxLayer>| {
+                        // Another may have been opened in the meantime.
+                        if (layer.viewer.as_ref()).is_some_and(|now| now.entity_id() == leaving) {
+                            layer.viewer = None;
+                            cx.notify();
+                        }
+                    };
+                    layer.update(cx, gone).ok();
+                })
+                .detach();
+            }
             if let Some(focus) = layer.previous.take().and_then(|focus| focus.upgrade()) {
                 window.focus(&focus, cx);
             }
@@ -372,6 +456,7 @@ impl GameBox {
         Self {
             opened_at: Instant::now(),
             revealed_at: None,
+            left_at: None,
             game,
             pose: RESTING,
             aim: RESTING,
@@ -387,6 +472,8 @@ impl GameBox {
             grabbed: None,
             recipe: None,
             case: None,
+            edition: None,
+            next: None,
             building: None,
             shown: None,
             drawing: None,
@@ -400,7 +487,81 @@ impl GameBox {
         }
     }
 
+    /// Swings away while it fades, wherever it was.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.left_at = Some(Instant::now());
+        self.clicked = None;
+        self.grabbed = None;
+        self.settle();
+        self.motion = Motion::Still;
+        self.aim = Pose {
+            yaw: self.pose.yaw - LEAVING,
+            ..self.pose
+        };
+        cx.notify();
+    }
+
+    /// Puts the edition that was on its way in sight at once.
+    fn settle(&mut self) {
+        if let Some(next) = self.next.take() {
+            self.case = Some(next);
+        }
+    }
+
+    /// Goes all the way around, and one box becomes the other the first time that its edge shows.
+    fn swap(&mut self, case: Arc<Case>, cx: &mut Context<Self>) {
+        self.settle();
+        self.go(Target::Closed, cx);
+        let from = self.pose.wound();
+        self.pose = from;
+        self.aim = from;
+        self.next = Some(case);
+        self.motion = Motion::Turning {
+            from,
+            to: Pose {
+                yaw: RESTING.yaw - TAU,
+                ..RESTING
+            },
+            start: Instant::now(),
+            lasts: SWAP,
+        };
+    }
+
+    fn show(&mut self, side: Side, cx: &mut Context<Self>) {
+        let is_on_top = (self.case.as_ref()).is_some_and(|case| case.is_spine_on_top());
+        self.clicked = None;
+        self.go(Target::Closed, cx);
+        self.turn_to(side.pose(is_on_top), cx);
+    }
+
+    fn toggle_open(&mut self, cx: &mut Context<Self>) {
+        self.clicked = None;
+        if self.travel.target == Target::Closed {
+            // From behind or from the side, what is inside would not be seen.
+            self.go(Target::Open, cx);
+            self.turn_to(RESTING, cx);
+        } else {
+            self.reset(cx);
+        }
+    }
+
+    /// The side the box is turned to, or on its way to, when a button took it there.
+    fn side(&self) -> Option<Side> {
+        let case = self.case.as_ref()?;
+        let headed = match self.motion {
+            Motion::Turning { to, .. } => to,
+            Motion::Still if self.travel.target == Target::Closed => self.aim,
+            _ => return None,
+        };
+        Side::ALL.into_iter().find(|side| {
+            let pose = side.pose(case.is_spine_on_top());
+            let away = (pose.yaw - headed.yaw + PI).rem_euclid(TAU) - PI;
+            away.abs() < 0.02 && (pose.pitch - headed.pitch).abs() < 0.02
+        })
+    }
+
     fn turn_to(&mut self, pose: Pose, cx: &mut Context<Self>) {
+        self.settle();
         let from = self.pose.wound();
         // The short way around.
         let away = (pose.yaw - from.yaw + PI).rem_euclid(TAU) - PI;
@@ -413,6 +574,7 @@ impl GameBox {
             from,
             to,
             start: Instant::now(),
+            lasts: TURN,
         };
         if cx.reduce_motion() {
             (self.pose, self.aim) = (to, to);
@@ -450,6 +612,7 @@ impl GameBox {
     }
 
     fn go(&mut self, target: Target, cx: &mut Context<Self>) {
+        self.settle();
         if target == Target::Examining && self.travel.out == 0. {
             self.hand = Rotation::identity();
             self.hand_aim = self.hand;
@@ -524,10 +687,22 @@ impl GameBox {
         let in_hand = self.travel.target == Target::Examining;
         match &mut self.motion {
             Motion::Still => {}
-            Motion::Turning { from, to, start } => {
-                let done = ((now - *start).as_secs_f32() / TURN.as_secs_f32()).min(1.);
+            Motion::Turning {
+                from,
+                to,
+                start,
+                lasts,
+            } => {
+                let done = ((now - *start).as_secs_f32() / lasts.as_secs_f32()).min(1.);
+                let before = self.pose.yaw;
                 self.pose = between(*from, *to, eased(done));
                 self.aim = self.pose;
+                // Edge on is where two boxes look the most alike.
+                if (done >= 1. || passes_edge(before, self.pose.yaw))
+                    && let Some(next) = self.next.take()
+                {
+                    self.case = Some(next);
+                }
                 if done >= 1. {
                     self.motion = Motion::Still;
                 }
@@ -606,6 +781,7 @@ impl GameBox {
     }
 
     fn grab(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.settle();
         self.motion = Motion::Still;
         self.aim = self.pose;
         let now = Instant::now();
@@ -679,6 +855,7 @@ impl GameBox {
     }
 
     fn toggle_spin(&mut self, cx: &mut Context<Self>) {
+        self.settle();
         self.motion = match self.motion {
             Motion::Spinning => Motion::Still,
             _ => Motion::Spinning,
@@ -731,14 +908,25 @@ impl GameBox {
             return;
         }
         self.recipe = Some(recipe.clone());
+        let edition = (AppState::get(cx).box_of(self.game)).map(|art| art.front.url.clone());
         self.building = Some(cx.spawn(async move |this, cx| {
             let case = cx
                 .background_executor()
                 .spawn(async move { boxes::build(&recipe) })
                 .await;
             this.update(cx, |this, cx| {
-                this.case = Some(Arc::new(case));
                 this.building = None;
+                let case = Arc::new(case);
+                let is_other = this.edition != edition && this.shown.is_some();
+                this.edition = edition;
+                if is_other && !cx.reduce_motion() && this.left_at.is_none() {
+                    this.swap(case, cx);
+                } else if this.next.is_some() {
+                    // A scan of the edition that is on its way.
+                    this.next = Some(case);
+                } else {
+                    this.case = Some(case);
+                }
                 cx.notify();
             })
             .ok();
@@ -813,6 +1001,50 @@ impl GameBox {
             })
             .ok();
         }));
+    }
+
+    /// What turns the box to each side that was scanned, and opens it.
+    fn sides(&self, reveal: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let current = self.side();
+        let has = |side: Side| {
+            (self.recipe.as_ref()).is_some_and(|recipe| match side {
+                Side::Front => true,
+                Side::Spine => recipe.spine.is_some(),
+                Side::Back => recipe.back.is_some(),
+            })
+        };
+        let is_open = self.travel.target != Target::Closed;
+        let buttons = (Side::ALL.into_iter().filter(|side| has(*side))).map(|side| {
+            Button::new(side.label())
+                .glassy_open(current == Some(side))
+                .label(side.label())
+                .tooltip(format!("Tecla {}", side.key()))
+                .on_click(cx.listener(move |this, _, _, cx| this.show(side, cx)))
+        });
+        let open = Button::new("open-box")
+            .glassy_open(is_open)
+            .label(if is_open { "Fechar" } else { "Abrir" })
+            // As wide with either word, or the row would move under the pointer.
+            .w(px(72.))
+            .tooltip("Tecla O, ou um clique na caixa")
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_open(cx)));
+        h_flex()
+            .absolute()
+            .bottom_5()
+            .left_0()
+            .right_0()
+            .justify_center()
+            .opacity(reveal)
+            .child(
+                h_flex()
+                    .gap_1()
+                    .p_1()
+                    .occlude()
+                    .rounded(theme::RADIUS_SM)
+                    .bg(color(theme::OVERLAY).opacity(0.82))
+                    .children(buttons)
+                    .child(open),
+            )
     }
 
     fn stage(&self, reveal: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -894,6 +1126,8 @@ impl Render for GameBox {
             REVEAL,
             reduced,
         );
+        let left = (self.left_at).map_or(0., |at| fade(at.elapsed(), LEAVE, reduced));
+        let (dim, reveal) = (dim * (1. - left), reveal * (1. - left));
         let parts = Self::parts(game, cx);
         let unavailable = matches!(parts, Parts::Nothing) && self.case.is_none();
         if let Parts::Ready(recipe) = parts {
@@ -913,6 +1147,7 @@ impl Render for GameBox {
                 .occlude()
                 .rounded(theme::RADIUS_SM)
                 .bg(color(theme::OVERLAY).opacity(0.82))
+                .opacity(1. - left)
         };
         div()
             .id("box-viewer")
@@ -933,6 +1168,10 @@ impl Render for GameBox {
                     "+" | "=" => this.zoom(ZOOM_STEP, None, cx),
                     "-" => this.zoom(1. / ZOOM_STEP, None, cx),
                     "0" | "home" => this.reset(cx),
+                    "1" => this.show(Side::Front, cx),
+                    "2" => this.show(Side::Spine, cx),
+                    "3" => this.show(Side::Back, cx),
+                    "o" => this.toggle_open(cx),
                     // Over a button, it presses the button.
                     "space" if this.focus_handle.is_focused(window) => this.toggle_spin(cx),
                     _ => return,
@@ -953,6 +1192,9 @@ impl Render for GameBox {
                 } else {
                     center.when(dim >= 1., |center| center.child(Spinner::new()))
                 })
+            })
+            .when(self.shown.is_some(), |frame| {
+                frame.child(self.sides(reveal, cx))
             })
             .child(
                 corner().top_5().child(
@@ -976,18 +1218,54 @@ impl Render for GameBox {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIM, Parts, Picture, REVEAL, Target, Travel, fade, raster, recipe};
+    use super::{
+        DIM, LEAVE, Parts, Picture, RESTING, REVEAL, Side, Target, Travel, between, eased, fade,
+        passes_edge, raster, recipe,
+    };
+    use crate::boxes::{MAX_PITCH, Pose};
     use gpui_kit::{RenderImage, px, size};
     use image::{Frame, RgbaImage};
     use std::{sync::Arc, time::Duration};
 
     #[test]
     fn entrance_finishes_once_and_respects_reduced_motion() {
-        for duration in [DIM, REVEAL] {
+        for duration in [DIM, REVEAL, LEAVE] {
             assert_eq!(fade(Duration::ZERO, duration, false), 0.);
             assert_eq!(fade(Duration::ZERO, duration, true), 1.);
             assert!((0. ..1.).contains(&fade(duration / 2, duration, false)));
             assert_eq!(fade(duration * 2, duration, false), 1.);
+        }
+    }
+
+    #[test]
+    fn each_button_shows_its_side_straight_on() {
+        let turned = |pose: Pose| (pose.yaw.cos().round(), pose.yaw.sin().round());
+        assert_eq!(turned(Side::Front.pose(false)), (1., 0.));
+        assert_eq!(turned(Side::Spine.pose(false)), (0., 1.));
+        assert_eq!(turned(Side::Back.pose(true)), (-1., 0.));
+        // A box that lies down is looked at from above.
+        let on_top = Side::Spine.pose(true);
+        assert_eq!((on_top.yaw, on_top.pitch), (0., MAX_PITCH));
+    }
+
+    #[test]
+    fn another_edition_comes_in_while_the_box_is_edge_on() {
+        // Wherever the box was, the turn passes an edge, and the first it passes is close to it.
+        for yaw in [RESTING.yaw, 0., 1.4, 3., -1.5, -2.5, -3.1] {
+            let from = Pose { yaw, pitch: 0. };
+            let to = Pose {
+                yaw: RESTING.yaw - std::f32::consts::TAU,
+                pitch: 0.,
+            };
+            let yaws: Vec<f32> = (0..=72)
+                .map(|step| between(from, to, eased(step as f32 / 72.)).yaw)
+                .collect();
+            let passed = (yaws.windows(2)).find(|pair| passes_edge(pair[0], pair[1]));
+            let passed = passed.expect("no edge on the way");
+            assert!(
+                passed[0].cos().abs().min(passed[1].cos().abs()) < 0.15,
+                "{yaw}"
+            );
         }
     }
 

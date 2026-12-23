@@ -11,7 +11,7 @@ use std::{
 };
 
 use super::{
-    case::{Case, Inside, Kind, Spine},
+    case::{Case, Inside, JEWEL_SPINE, Kind, Spine},
     parts::{self, Look, Part, Placed},
     texture::Reading,
 };
@@ -380,6 +380,17 @@ impl<'a> Scene<'a> {
         }
     }
 
+    /// What is printed on the spine, from its middle, in parts of its place. A scan of another shape is
+    /// not stretched: the colours of its edges go on where it ends.
+    fn spine_at(&self, across: f32, along: f32) -> [f32; 3] {
+        let fit = self.case.spine_fit;
+        let (across, along) = match fit > 1. {
+            true => (across * fit, along),
+            false => (across, along / fit),
+        };
+        self.spine.at(0.5 + across, 0.5 + along)
+    }
+
     /// The strip is modelled flat, from the back fold to the front fold. Neither
     /// coordinate of the scan depends on the angle between the covers.
     fn strip(&self, place: Vec3, facing: Vec3) -> Matter {
@@ -391,9 +402,7 @@ impl<'a> Scene<'a> {
             return Matter::of(self.case.plastic.map(|c| c * shade), 0.85, facing);
         }
         let tall = 0.5 - shape.margin;
-        let paper = self
-            .spine
-            .at(0.5 + place.0 / shape.depth, 0.5 - place.1 / (2. * tall));
+        let paper = self.spine_at(place.0 / shape.depth, -place.1 / (2. * tall));
         let covered = self.past(tall - place.1.abs());
         Matter::of(
             self.blend(self.case.plastic, paper, covered),
@@ -971,13 +980,23 @@ impl<'a> Scene<'a> {
             let part = self.past(inside);
             colour = std::array::from_fn(|i| paper[i] * part + colour[i] * (1. - part));
         } else if facing.0.abs() > 0.7 {
-            // The paper of the back folds into a spine on each side, under the lid.
-            let thick = shape.depth * 0.62;
-            let across = place.2 + shape.depth * 0.14;
+            // The paper of the back folds into a spine on each side, under the lid. In a case of many
+            // discs, the one of the front does too, on the other end.
+            let is_double = shape.has_two_spines(self.case.spine.aspect());
+            let thick = if is_double {
+                6.45 * mm
+            } else {
+                shape.depth * JEWEL_SPINE
+            };
+            let middle = match is_double {
+                true if place.2 > 0. => shape.depth / 2. - 2.2 * mm - thick / 2.,
+                true => 0.5 * mm + thick / 2. - shape.depth / 2.,
+                false => -shape.depth * 0.14,
+            };
+            let across = place.2 - middle;
             let inside = (thick / 2. - across.abs()).min(0.5 - 2. * mm - place.1.abs());
-            let u = 0.5 - across / thick * facing.0.signum();
             let part = self.past(inside);
-            let paper = self.spine.at(u, v(2. * mm));
+            let paper = self.spine_at(-across / thick * facing.0.signum(), v(2. * mm) - 0.5);
             colour = std::array::from_fn(|i| paper[i] * part + (colour[i] + 24.) * (1. - part));
         } else {
             let gap = self.line(place.2 - shape.depth * 0.2, 0.4 * mm);
@@ -997,9 +1016,9 @@ impl<'a> Scene<'a> {
         } else if facing.2 < -0.7 {
             self.back.at(0.5 - u, v)
         } else if facing.0 < -0.7 && !on_top {
-            self.spine.at(0.5 + place.2 / shape.depth, v)
+            self.spine_at(place.2 / shape.depth, v - 0.5)
         } else if facing.1 > 0.7 && on_top {
-            self.spine.at(0.5 - place.2 / shape.depth, 0.5 + u)
+            self.spine_at(-place.2 / shape.depth, u)
         } else {
             // A left without its spine has the colour of the left of the front, as `plastic`.
             let [top, bottom, right] = self.case.rims;
@@ -1045,7 +1064,11 @@ impl<'a> Scene<'a> {
         if edge < 2.5 * mm {
             let grain = noise(place * (1. / (0.7 * mm)));
             let reach = (0.15 + 0.7 * grain * grain) * mm + (2.5 * mm - corner).max(0.) * 0.35;
-            let worn = 0.6 * self.past(reach - edge);
+            // Seen almost from its edge, a side has less than a pixel for what is worn: it fades
+            // there, or it would break into dots.
+            let seen = self.turn.apply(facing).2.abs();
+            let shown = (seen * mm / self.pixel).min(1.);
+            let worn = 0.6 * shown * self.past(reach - edge);
             colour = std::array::from_fn(|i| colour[i] * (1. - worn) + PULP[i] * worn);
         }
         // Printed paper, with no film over it: a faint sheen.

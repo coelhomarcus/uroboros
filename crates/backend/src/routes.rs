@@ -32,7 +32,7 @@ use crate::{
     config::Credentials,
     db::Db,
     error::{Error, Result},
-    integrations::{Endpoints, Health, Integrations},
+    integrations::{BoxedGame, Endpoints, Health, Integrations},
     matching, showcase, sync,
 };
 
@@ -930,25 +930,42 @@ async fn game_icon(
     }
 }
 
+/// What LaunchBox has of each of these games, by its title, or else by another way to write it: only
+/// one nobody has as the user wrote it is looked for as somebody else might.
+async fn boxed_editions(
+    state: &AppState,
+    games: &[(i64, &str)],
+) -> Result<HashMap<i64, Vec<BoxedGame>>> {
+    let of = |id: i64, titles: Vec<String>| titles.into_iter().map(move |title| (id, title));
+    let exact: Vec<_> = (games.iter())
+        .flat_map(|(id, title)| of(*id, matching::titles(title)))
+        .collect();
+    let mut found = state.db.boxed_games(&exact).await?;
+    let others: Vec<_> = (games.iter())
+        .filter(|(id, _)| !found.contains_key(id))
+        .flat_map(|(id, title)| of(*id, matching::spellings(title)))
+        .collect();
+    found.extend(state.db.boxed_games(&others).await?);
+    Ok(found)
+}
+
 /// Resolve the cube for the whole catalogue locally, without downloading
 /// pictures or contacting a provider. Other editions wait for the game page.
 async fn box_previews(State(state): State<AppState>) -> Result<Json<HashMap<i64, BoxArt>>> {
     let mut previews = HashMap::new();
-    let mut titles = Vec::new();
     let mut games = Vec::new();
     for game in state.db.box_candidates().await? {
-        if let Some(cached) = game.cached {
-            previews.insert(game.id, cached.0);
-        } else {
-            titles.extend(
-                matching::titles(&game.title)
-                    .into_iter()
-                    .map(|t| (game.id, t)),
-            );
-            games.push(game);
+        match game.cached {
+            Some(cached) => {
+                previews.insert(game.id, cached.0);
+            }
+            None => games.push(game),
         }
     }
-    let mut found = state.db.boxed_games(&titles).await?;
+    let titles: Vec<_> = (games.iter())
+        .map(|game| (game.id, game.title.as_str()))
+        .collect();
+    let mut found = boxed_editions(&state, &titles).await?;
     for game in games {
         let Some(editions) = found.remove(&game.id) else {
             continue;
@@ -980,16 +997,8 @@ async fn game_boxes(
     Query(params): Query<BoxParams>,
 ) -> Result<Json<Vec<BoxArt>>> {
     let game = state.db.game(id).await?.data;
-    let titles: Vec<_> = matching::titles(&game.title)
-        .into_iter()
-        .map(|t| (id, t))
-        .collect();
-    let editions = state
-        .db
-        .boxed_games(&titles)
-        .await?
-        .remove(&id)
-        .unwrap_or_default();
+    let mut editions = boxed_editions(&state, &[(id, &game.title)]).await?;
+    let editions = editions.remove(&id).unwrap_or_default();
     let found = matching::boxes(&game, editions);
     let of_novel = match params.novel {
         Some(novel) => novel_boxes(&state, &novel).await,

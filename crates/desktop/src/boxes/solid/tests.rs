@@ -40,6 +40,7 @@ fn case(kind: Kind) -> Case {
         clear: 0.,
         front: plain(FRONT),
         spine: plain(SPINE),
+        spine_fit: 1.,
         back: plain(BACK),
         rims: [[0.; 3]; 3],
         paper: [0.; 3],

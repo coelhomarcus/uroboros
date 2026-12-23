@@ -305,6 +305,61 @@ pub(crate) fn titles(title: &str) -> Vec<String> {
         .collect()
 }
 
+/// Other ways to write a title, for one nobody has as it is: its number in the other numerals, and
+/// with or without the "and" and the first "the" that some leave out. Never what would be another
+/// game: an "X" is as often a letter as a ten, and an edition has a box of its own.
+pub(crate) fn spellings(title: &str) -> Vec<String> {
+    const NUMERALS: [(&str, &str); 14] = [
+        ("ii", "2"),
+        ("iii", "3"),
+        ("iv", "4"),
+        ("v", "5"),
+        ("vi", "6"),
+        ("vii", "7"),
+        ("viii", "8"),
+        ("ix", "9"),
+        ("xi", "11"),
+        ("xii", "12"),
+        ("xiii", "13"),
+        ("xiv", "14"),
+        ("xv", "15"),
+        ("xvi", "16"),
+    ];
+    let exact = titles(title);
+    let mut found: Vec<String> = Vec::new();
+    for title in &exact {
+        let words: Vec<&str> = title.split(' ').collect();
+        let numbered = |to_digits: bool| -> Vec<&str> {
+            (words.iter().enumerate())
+                .map(|(place, word)| {
+                    let other = NUMERALS.iter().find_map(|(roman, digits)| match to_digits {
+                        true => (word == roman).then_some(*digits),
+                        false => (word == digits).then_some(*roman),
+                    });
+                    // A title never starts with the number of a series.
+                    other.filter(|_| place > 0).unwrap_or(word)
+                })
+                .collect()
+        };
+        for words in [words.clone(), numbered(true), numbered(false)] {
+            let joined: Vec<&str> = (words.iter().copied())
+                .filter(|word| *word != "and")
+                .collect();
+            for words in [words, joined] {
+                let whole = words.join(" ");
+                let bare = whole.strip_prefix("the ").map(str::to_owned);
+                let with_the = bare.is_none().then(|| format!("the {whole}"));
+                for spelling in [Some(whole), bare, with_the].into_iter().flatten() {
+                    if !exact.contains(&spelling) && !found.contains(&spelling) {
+                        found.push(spelling);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
 /// The boxes of a game, the best first, among those of the games that share its title. That of the
 /// system it was played on comes first; a game of the PC, where most were never sold in a box, takes
 /// the most complete of any system.
@@ -396,6 +451,24 @@ mod tests {
             genres: vec![],
             platforms: platforms.iter().map(|p| (*p).to_owned()).collect(),
         }
+    }
+
+    #[test]
+    fn writes_a_title_in_other_ways() {
+        let of = |title: &str| spellings(title);
+        assert!(of("Final Fantasy 7").contains(&"final fantasy vii".to_owned()));
+        assert!(of("Street Fighter IV").contains(&"street fighter 4".to_owned()));
+        assert!(of("Ratchet and Clank").contains(&"ratchet clank".to_owned()));
+        assert!(of("Legend of Zelda").contains(&"the legend of zelda".to_owned()));
+        assert!(of("The Last of Us Part II").contains(&"last of us part 2".to_owned()));
+        // "Mega Man 10" is another game.
+        assert!(!of("Mega Man X").contains(&"mega man 10".to_owned()));
+        assert!(!of("Control").contains(&"control".to_owned()));
+        assert!(
+            of("7 Days to Die")
+                .iter()
+                .all(|title| !title.starts_with("vii"))
+        );
     }
 
     #[test]
