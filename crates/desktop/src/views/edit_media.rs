@@ -1,7 +1,9 @@
 //! Dialog to change what an anime or a manga is, as tabs as "Editar jogo" has them: its title, how
-//! many episodes, chapters or volumes it has and what the user wrote of it, and its art. Where it
-//! stands and how far the user got change on its page; what describes it, on AniList or MyAnimeList.
+//! many episodes, chapters or volumes it has, when the user began it and what they wrote of it, and
+//! its art. Where it stands and how far the user got change on its page; what describes it, on AniList
+//! or MyAnimeList.
 
+use chrono::NaiveDate;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, WindowExt as _, h_flex,
@@ -9,18 +11,22 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::MediaKind;
+use uroboros_shared::{AnimeStatus, MangaStatus, MediaKind};
 
 use crate::{
     edit::Edit,
     state::{AppState, notify_error, save_media},
     theme, toast,
-    views::{game_form::text_input, media_art::MediaArtRows},
+    views::{
+        date_field::DateField,
+        game_form::{date_input, text_input},
+        media_art::MediaArtRows,
+    },
     widgets::{dialog_title, field, form_footer, open_form_dialog, tab, tab_bar},
 };
 
 /// Everything the user can change in the form.
-type Fields = [SharedString; 4];
+type Fields = [SharedString; 5];
 
 pub struct EditMedia {
     kind: MediaKind,
@@ -30,6 +36,8 @@ pub struct EditMedia {
     total: Entity<InputState>,
     /// Of a manga only.
     volumes: Entity<InputState>,
+    /// `None` for one not begun, which has no date to put right.
+    started_on: Option<Entity<DateField>>,
     notes: Entity<TextareaState>,
     saving: bool,
     opened: Option<Fields>,
@@ -40,6 +48,8 @@ struct Shown {
     title: String,
     total: Option<u32>,
     volumes: Option<u32>,
+    is_begun: bool,
+    started_on: Option<NaiveDate>,
     notes: String,
 }
 
@@ -51,12 +61,16 @@ impl EditMedia {
                 title: anime.data.title.clone(),
                 total: anime.data.episodes,
                 volumes: None,
+                is_begun: !matches!(anime.data.status, None | Some(AnimeStatus::Planning)),
+                started_on: anime.data.started_on,
                 notes: anime.data.notes.clone(),
             }),
             MediaKind::Manga => state.manga(id).map(|manga| Shown {
                 title: manga.data.title.clone(),
                 total: manga.data.chapters,
                 volumes: manga.data.volumes,
+                is_begun: !matches!(manga.data.status, None | Some(MangaStatus::Planning)),
+                started_on: manga.data.started_on,
                 notes: manga.data.notes.clone(),
             }),
         };
@@ -119,6 +133,8 @@ impl EditMedia {
             title: text_input(&shown.title, "Título", window, cx),
             total: text_input(&number(shown.total), "Não se sabe", window, cx),
             volumes: text_input(&number(shown.volumes), "Não se sabe", window, cx),
+            started_on: (shown.is_begun || shown.started_on.is_some())
+                .then(|| date_input(shown.started_on, window, cx)),
             notes: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(5)
@@ -137,6 +153,8 @@ impl EditMedia {
             self.title.read(cx).value(),
             self.total.read(cx).value(),
             self.volumes.read(cx).value(),
+            (self.started_on.as_ref())
+                .map_or_else(SharedString::default, |on| on.read(cx).text(cx)),
             self.notes.read(cx).value(),
         ]
     }
@@ -173,6 +191,10 @@ impl EditMedia {
                 cx,
             );
         };
+        let started_on = self.started_on.as_ref().map(|on| on.read(cx).date(cx));
+        let Ok(started_on) = started_on.transpose() else {
+            return notify_error("Use datas no formato dd/mm/aaaa.", window, cx);
+        };
         let notes = self.notes.read(cx).value().trim().to_owned();
         let (kind, id) = (self.kind, self.id);
         let state = AppState::get(cx);
@@ -182,6 +204,7 @@ impl EditMedia {
                 let mut input = anime.data.clone();
                 input.title = title;
                 input.episodes = total;
+                input.started_on = started_on.unwrap_or(input.started_on);
                 input.notes = notes;
                 input.progress = total.map_or(input.progress, |total| input.progress.min(total));
                 Request::Anime(Box::new(input))
@@ -191,6 +214,7 @@ impl EditMedia {
                 input.title = title;
                 input.chapters = total;
                 input.volumes = volumes;
+                input.started_on = started_on.unwrap_or(input.started_on);
                 input.notes = notes;
                 let total = input.total();
                 input.progress = total.map_or(input.progress, |total| input.progress.min(total));
@@ -239,18 +263,19 @@ impl Render for EditMedia {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let counts = match self.kind {
             MediaKind::Anime => {
-                h_flex().child(field("Episódios", Input::new(&self.total)).flex_1())
+                h_flex().child(field("Total de episódios", Input::new(&self.total)).flex_1())
             }
             MediaKind::Manga => h_flex()
                 .gap_3()
-                .child(field("Capítulos", Input::new(&self.total)).flex_1())
-                .child(field("Volumes", Input::new(&self.volumes)).flex_1()),
+                .child(field("Total de capítulos", Input::new(&self.total)).flex_1())
+                .child(field("Total de volumes", Input::new(&self.volumes)).flex_1()),
         };
         v_flex()
             .pt_2()
             .gap_5()
             .child(field("Título", Input::new(&self.title)))
             .child(counts)
+            .children((self.started_on.clone()).map(|on| field("Começou em", on)))
             .child(field("Anotações", Textarea::new(&self.notes)))
     }
 }
