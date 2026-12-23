@@ -13,21 +13,32 @@ use crate::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{Anime, Game, Manga};
 
 const HEADER: Pixels = px(140.);
 
-fn background(playing: &[i64], cx: &mut App) -> Div {
+fn background(stats: Option<&Stats>, cx: &mut App) -> Div {
     let state = AppState::get(cx);
     let mut art = Vec::new();
-    for game in playing
-        .iter()
-        .filter_map(|&id| state.game(id))
-        .chain(&state.library.games)
-    {
-        if game.data.cover_explicit && !state.config.show_explicit_covers {
+    // What is going on now first, then whatever there is.
+    let of = |url, explicit| (explicit, url);
+    let playing = (stats.iter().flat_map(|s| &s.playing)).filter_map(|&id| state.game(id));
+    let watching = (stats.iter().flat_map(|s| &s.watch.current)).filter_map(|&id| state.anime(id));
+    let reading = (stats.iter().flat_map(|s| &s.reading.current)).filter_map(|&id| state.manga(id));
+    let game = |game: &'_ Game| of(game.data.cover_url.clone(), game.data.cover_explicit);
+    let anime = |anime: &'_ Anime| of(anime.data.cover_url.clone(), anime.data.cover_explicit);
+    let manga = |manga: &'_ Manga| of(manga.data.cover_url.clone(), manga.data.cover_explicit);
+    let covers = (playing.map(game))
+        .chain(watching.map(anime))
+        .chain(reading.map(manga))
+        .chain(state.library.games.iter().map(game))
+        .chain(state.library.anime.iter().map(anime))
+        .chain(state.library.manga.iter().map(manga));
+    for (explicit, url) in covers {
+        if explicit && !state.config.show_explicit_covers {
             continue;
         }
-        if let Some(url) = &game.data.cover_url
+        if let Some(url) = &url
             && !art.contains(url)
         {
             art.push(url.clone());
@@ -167,6 +178,19 @@ pub(super) fn header(me: &profile::Profile, stats: Option<&Stats>, cx: &mut App)
                 "sistemas",
                 "sistema",
             ))
+            // One who only plays is not told of what they do not follow.
+            .when(stats.watch.collection > 0, |el| {
+                el.child(count(
+                    IconName::Tv,
+                    stats.watch.collection,
+                    "animes",
+                    "anime",
+                ))
+            })
+            .when(stats.reading.collection > 0, |el| {
+                let manga = stats.reading.collection;
+                el.child(count(IconName::BookOpen, manga, "mangás", "mangá"))
+            })
     } else {
         h_flex().child(widgets::placeholder().w(px(220.)).h(px(20.)))
     };
@@ -176,7 +200,7 @@ pub(super) fn header(me: &profile::Profile, stats: Option<&Stats>, cx: &mut App)
         .h(HEADER)
         .rounded(theme::RADIUS_XL)
         .overflow_hidden()
-        .child(background(stats.map_or(&[], |s| s.playing.as_slice()), cx))
+        .child(background(stats, cx))
         .child(
             h_flex()
                 .relative()

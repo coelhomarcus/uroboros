@@ -1,20 +1,24 @@
-//! The personal page: who the user is and what they play, from the live catalogue.
+//! The personal page: who the user is and what they play, watch and read, from the live catalogue.
 //!
 //! It is laid on three columns at every width the window allows, and each card takes one or two of
 //! them, so that cards of a row line up and none stretches across the page alone.
 mod awaited;
 mod charts;
+mod current;
 mod genres;
 mod screenshots;
 mod showcase;
 mod stats;
+mod year;
 use chrono::{Datelike as _, Local};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    format, motion, profile,
+    format, motion,
+    nav::Group,
+    profile,
     state::AppState,
     theme::{self, TypeScale as _, color},
     widgets::{self, Button, Glassy as _, panel, section_title},
@@ -36,6 +40,8 @@ const MARGIN: Pixels = px(32.);
 const MAX_WIDTH: Pixels = px(1600.);
 /// Of every card of the year, so that the rows line up whatever each one holds.
 const CARD: Pixels = px(204.);
+/// Of the tabs that choose whose year is told in detail: one of them and the line under it.
+const TABS: Pixels = px(41.);
 
 #[derive(Clone, Copy)]
 struct Grid {
@@ -53,6 +59,11 @@ impl Grid {
     /// The width of a card over `n` columns, the gutters between them included.
     fn span(self, n: u8) -> Pixels {
         self.column * f32::from(n) + GUTTER * f32::from(n.saturating_sub(1))
+    }
+
+    /// The width of each of two cards that share a row: covers need more room than a column has.
+    fn half(self) -> Pixels {
+        ((self.span(3) - GUTTER) / 2.).floor()
     }
 }
 
@@ -102,20 +113,28 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
         page(grid)
             .child(showcase::header(&me, None, cx))
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
+            .child(row([
+                block(grid.half(), super::up_next::SECTION_HEIGHT),
+                block(grid.half(), super::up_next::SECTION_HEIGHT),
+            ]))
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(block(grid.span(3), screenshots::SECTION_HEIGHT))
             .child(divider("Meu ano"))
             .child(cards(&[grid.span(3)]))
+            .child(block(grid.span(3), TABS))
             .child(cards(&[grid.span(1), grid.span(1), grid.span(1)]))
             .child(cards(&[grid.span(1), grid.span(1), grid.span(1)])),
     )
 }
 
-/// The years that have something to show: from the first one a game was finished in to this one,
-/// or a later one a playthrough was dated in.
+/// The years that have something to show: from the first one anything was finished in to this one,
+/// or a later one something was dated in.
 fn years(library: &uroboros_shared::Library, today: i32) -> std::ops::RangeInclusive<i32> {
-    let dated = (library.finished.iter()).filter_map(|entry| entry.data.finished_on);
+    let played = (library.finished.iter()).filter_map(|entry| entry.data.finished_on);
+    let watched = (library.watched.iter()).filter_map(|entry| entry.data.finished_on);
+    let read = (library.read.iter()).filter_map(|entry| entry.data.finished_on);
+    let dated = played.chain(watched).chain(read);
     let (first, last) = dated.fold((today, today), |(first, last), date| {
         (first.min(date.year()), last.max(date.year()))
     });
@@ -150,6 +169,28 @@ fn year_selector(selected: Entity<i32>, year: i32, years: std::ops::RangeInclusi
         .child(arrow(1, IconName::ChevronRight, "Próximo ano"))
 }
 
+/// Whose year the cards under it tell, with how many were finished in it.
+fn year_tabs(shown: Entity<Group>, current: Group, stats: &Stats) -> Div {
+    let tabs = Group::ALL.map(|group| {
+        let shown = shown.clone();
+        widgets::tab(
+            ("stats-of", group as usize),
+            Some(Icon::new(group.icon())),
+            group.label(),
+            Some(stats.year(group).total().to_string()),
+            group == current,
+        )
+        .on_click(move |_, _, cx| {
+            shown.update(cx, |shown, cx| {
+                *shown = group;
+                cx.notify();
+            })
+        })
+    });
+    let active = Group::ALL.iter().position(|group| *group == current);
+    widgets::tab_bar(active, tabs).h(TABS)
+}
+
 pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
     let today = Local::now().year();
     let selected = w.use_keyed_state("stats-year", cx, |_, _| today);
@@ -167,40 +208,44 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
     let s = stats.read(cx).clone();
     let grid = Grid::new(w);
     let one = grid.span(1);
+    let shown = w.use_keyed_state("stats-of", cx, |_, _| Group::Games);
+    let group = *shown.read(cx);
+    let told = s.year(group);
     let body = page(grid)
         .child(showcase::header(&me, Some(&s), cx))
         .child(showcase::now_playing(&s, cx).w(grid.span(3)))
+        .child(row([
+            current::watching(&s, cx).w(grid.half()),
+            current::reading(&s, cx).w(grid.half()),
+        ]))
         .child(super::up_next::section(cx).w(grid.span(3)))
         .child(awaited::section(cx).w(grid.span(3)))
         .child(screenshots::section(cx))
         .child(divider("Meu ano").child(year_selector(selected, year, years)))
         .child(row([charts::monthly(&s, grid.span(3))]))
+        .child(year_tabs(shown, group, &s))
         .child(row([
-            charts::ratings(&s, one),
-            genres::genres(&s, one),
-            charts::backlog(&s, one),
+            charts::ratings(told, one),
+            genres::genres(group, told, one),
+            match group {
+                Group::Games => charts::backlog(&s, one),
+                Group::Anime => charts::wanted(group, &s.watch, one),
+                Group::Manga => charts::wanted(group, &s.reading, one),
+            },
         ]))
         .child(row([
-            charts::ranking(
-                IconName::Layers,
-                "Zerados por sistema",
-                &s.platforms,
-                true,
-                one,
-            ),
-            charts::ranking(
-                IconName::Wrench,
-                "Desenvolvedoras",
-                &s.developers,
-                false,
-                one,
-            ),
-            charts::completion(&s, one),
+            charts::kinds(group, told, one),
+            charts::makers(group, told, one),
+            match group {
+                Group::Games => charts::completion(&s, one),
+                Group::Anime => charts::amount(group, &s.watch, told, one, cx),
+                Group::Manga => charts::amount(group, &s.reading, told, one, cx),
+            },
         ]))
-        .when(s.undated > 0, |el| {
+        .when(told.undated > 0, |el| {
             el.child(detail(format!(
                 "Fora das estatísticas anuais · {} sem data de conclusão",
-                format::count(s.undated, "registro", "registros")
+                format::count(told.undated, "registro", "registros")
             )))
         });
     let scroll = crate::nav::scroll_of(crate::nav::Route::Profile, cx);

@@ -1,98 +1,101 @@
-//! One playthrough per finish, just as in the diary. Only dated finishes belong to a year.
+//! What the profile counts: what each year finished, and where the games, the anime and the manga
+//! stand now, whatever the year.
+use super::year::{Done, Year};
+use crate::{format, nav::Group};
 use chrono::Datelike as _;
 use std::collections::{HashMap, HashSet};
-use uroboros_shared::{Completion, GameStatus, Library};
+use uroboros_shared::{
+    AnimeInput, AnimeStatus, Completion, GameInput, GameStatus, Library, MangaInput, MangaStatus,
+};
 
 #[derive(Default)]
 pub(super) struct Stats {
     pub collection: usize,
     pub systems: usize,
     pub playing: Vec<i64>,
-    pub finished: [usize; 12],
-    pub ratings: [usize; 10],
-    pub titles: usize,
-    pub undated: usize,
-    pub platforms: Vec<(String, usize)>,
-    pub developers: Vec<(String, usize)>,
-    /// Every genre of the games finished in the year, the most played first.
-    pub genres: Vec<Genre>,
+    pub games: Year,
+    pub anime: Year,
+    pub manga: Year,
     /// The playthroughs of the year by how far they went, in the order of [`Completion::ALL`].
     pub completion: [usize; 3],
     pub backlog: usize,
     pub timed: usize,
     pub seconds: u64,
+    pub watch: Counted,
+    pub reading: Counted,
 }
 
-/// How many times games of a genre were finished in a year, and how they were rated.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct Genre {
-    pub name: String,
-    pub finished: usize,
-    rated: usize,
-    points: usize,
+/// What the anime or the manga add up to in what they are counted by.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Counted {
+    /// Those seen or begun: what is only wanted is not of the collection yet.
+    pub collection: usize,
+    /// Being watched or read now, the latest touched first.
+    pub current: Vec<i64>,
+    pub wanted: usize,
+    pub wanted_length: Length,
+    /// Of each time one was finished in the year.
+    pub year_length: Length,
+    /// The longest finished in the year, by its id.
+    pub longest: Option<(i64, u32)>,
 }
 
-impl Genre {
-    pub fn average(&self) -> Option<f32> {
-        (self.rated > 0).then(|| self.points as f32 / self.rated as f32)
-    }
+/// How long some anime or manga are together.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(super) struct Length {
+    /// Episodes or chapters.
+    pub parts: u64,
+    /// Of the light novels, whose chapters nobody counts.
+    pub volumes: u64,
+    /// How many say how long they are.
+    pub known: usize,
+    pub unknown: usize,
 }
 
-/// A rating out of 10 as it is written here, with a comma.
-pub(super) fn rating(value: f32) -> String {
-    format!("{value:.1}").replace('.', ",")
-}
-
-/// The three counted the most. Names that differ only in case are one, written as most of them are,
-/// since a source may write "CD PROJEKT RED" and another "CD Projekt Red".
-fn ranking(counts: HashMap<&str, usize>) -> Vec<(String, usize)> {
-    let mut grouped: HashMap<String, (String, usize, usize)> = HashMap::new();
-    let mut spellings: Vec<(&str, usize)> = counts.into_iter().collect();
-    spellings.sort_unstable();
-    for (name, n) in spellings {
-        let entry = grouped
-            .entry(name.to_lowercase())
-            .or_insert_with(|| (name.to_owned(), 0, 0));
-        entry.1 += n;
-        if n > entry.2 {
-            entry.0 = name.to_owned();
-            entry.2 = n;
+impl Length {
+    fn add(&mut self, total: Option<u32>, by_volume: bool) {
+        match total {
+            Some(total) if by_volume => self.volumes += u64::from(total),
+            Some(total) => self.parts += u64::from(total),
+            None => {
+                self.unknown += 1;
+                return;
+            }
         }
+        self.known += 1;
     }
-    let mut rows: Vec<(String, usize)> = (grouped.into_values())
-        .map(|(name, n, _)| (name, n))
-        .collect();
-    rows.sort_unstable_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
-    rows.truncate(3);
-    rows
 }
 
 impl Stats {
     pub fn new(library: &Library, year: i32) -> Self {
         let mut stats = Self::default();
-        let mut platforms = HashMap::new();
-        let mut developers = HashMap::new();
-        let mut genres: HashMap<&str, Genre> = HashMap::new();
-        let mut titles = HashSet::new();
-        let mut games = HashMap::new();
-        let mut playing = Vec::new();
-        let mut systems = HashSet::new();
-        let completed: HashSet<_> = library
-            .finished
-            .iter()
+        stats.count_games(library, year);
+        stats.count_anime(library, year);
+        stats.count_manga(library, year);
+        stats
+    }
+
+    pub fn year(&self, group: Group) -> &Year {
+        match group {
+            Group::Games => &self.games,
+            Group::Anime => &self.anime,
+            Group::Manga => &self.manga,
+        }
+    }
+
+    fn count_games(&mut self, library: &Library, year: i32) {
+        let games: HashMap<i64, &GameInput> =
+            (library.games.iter()).map(|g| (g.id, &g.data)).collect();
+        let completed: HashSet<i64> = (library.finished.iter())
             .map(|entry| entry.data.game_id)
             .collect();
+        let mut playing = Vec::new();
+        let mut systems = HashSet::new();
         for game in &library.games {
-            games.insert(game.id, &game.data);
             if game.data.status != Some(GameStatus::Wishlist) || completed.contains(&game.id) {
-                stats.collection += 1;
-                if let Some(name) = game
-                    .data
-                    .platform
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                {
+                self.collection += 1;
+                let name = game.data.platform.as_deref().map(str::trim);
+                if let Some(name) = name.filter(|name| !name.is_empty()) {
                     systems.insert(name.to_ascii_uppercase());
                 }
             }
@@ -100,126 +103,167 @@ impl Stats {
                 playing.push((game.updated_at, game.id));
             }
             if game.data.status == Some(GameStatus::Backlog) {
-                stats.backlog += 1;
-                if let Some(seconds) = game
-                    .time_to_beat
-                    .as_ref()
-                    .and_then(|t| t.main)
-                    .filter(|s| *s > 0)
-                {
-                    stats.timed += 1;
-                    stats.seconds += u64::from(seconds);
+                self.backlog += 1;
+                let time = game.time_to_beat.as_ref().and_then(|t| t.main);
+                if let Some(seconds) = time.filter(|s| *s > 0) {
+                    self.timed += 1;
+                    self.seconds += u64::from(seconds);
                 }
             }
         }
+        self.playing = latest_first(playing);
+        self.systems = systems.len();
         for entry in &library.finished {
-            let f = &entry.data;
-            let Some(date) = f.finished_on else {
-                stats.undated += 1;
-                continue;
-            };
-            if date.year() != year {
-                continue;
-            }
-            titles.insert(f.game_id);
-            stats.finished[date.month0() as usize] += 1;
-            if let Some(i) =
-                (f.completion).and_then(|c| Completion::ALL.iter().position(|&o| o == c))
+            if entry.data.finished_on.is_some_and(|on| on.year() == year)
+                && let Some(i) = (entry.data.completion)
+                    .and_then(|c| Completion::ALL.iter().position(|&o| o == c))
             {
-                stats.completion[i] += 1;
-            }
-            let rating = f.rating.filter(|r| (1..=10).contains(r));
-            if let Some(r) = rating {
-                stats.ratings[usize::from(r - 1)] += 1;
-            }
-            let game = games.get(&f.game_id);
-            for name in game.into_iter().flat_map(|g| &g.genres) {
-                let name = name.trim();
-                if name.is_empty() {
-                    continue;
-                }
-                let genre = genres.entry(name).or_insert_with(|| Genre {
-                    name: name.to_owned(),
-                    finished: 0,
-                    rated: 0,
-                    points: 0,
-                });
-                genre.finished += 1;
-                if let Some(r) = rating {
-                    genre.rated += 1;
-                    genre.points += usize::from(r);
-                }
-            }
-            if let Some(name) = f
-                .played_on
-                .as_deref()
-                .or(f.platform.as_deref())
-                .or_else(|| game.and_then(|g| g.platform.as_deref()))
-                .filter(|v| !v.trim().is_empty())
-            {
-                *platforms.entry(name).or_default() += 1;
-            }
-            if let Some(name) = game
-                .and_then(|g| g.developer.as_deref())
-                .filter(|s| !s.trim().is_empty())
-            {
-                *developers.entry(name).or_default() += 1;
+                self.completion[i] += 1;
             }
         }
-        playing.sort_unstable_by(|a, b| b.cmp(a));
-        stats.playing = playing.into_iter().map(|(_, id)| id).collect();
-        stats.systems = systems.len();
-        stats.titles = titles.len();
-        stats.platforms = ranking(platforms);
-        stats.developers = ranking(developers);
-        stats.genres = genres.into_values().collect();
-        (stats.genres).sort_unstable_by(|a, b| {
-            (b.finished.cmp(&a.finished)).then_with(|| a.name.cmp(&b.name))
+        let done = library.finished.iter().map(|entry| {
+            let f = &entry.data;
+            let game = games.get(&f.game_id);
+            Done {
+                title: f.game_id,
+                on: f.finished_on,
+                rating: f.rating,
+                genres: game.map_or(&[], |g| &g.genres),
+                kind: (f.played_on.as_deref())
+                    .or(f.platform.as_deref())
+                    .or_else(|| game.and_then(|g| g.platform.as_deref())),
+                makers: (game.and_then(|g| g.developer.as_deref()))
+                    .into_iter()
+                    .collect(),
+            }
         });
-        stats
+        self.games = Year::of(done, year);
     }
 
-    /// Of every rating given in the year, if any was.
-    pub fn mean(&self) -> Option<f32> {
-        let n: usize = self.ratings.iter().sum();
-        let sum: usize = (self.ratings.iter().enumerate())
-            .map(|(i, count)| (i + 1) * count)
-            .sum();
-        (n > 0).then(|| sum as f32 / n as f32)
+    fn count_anime(&mut self, library: &Library, year: i32) {
+        let anime: HashMap<i64, &AnimeInput> =
+            (library.anime.iter()).map(|a| (a.id, &a.data)).collect();
+        let watched: HashSet<i64> = (library.watched.iter())
+            .map(|entry| entry.data.anime_id)
+            .collect();
+        let mut current = Vec::new();
+        for one in &library.anime {
+            match one.data.status {
+                Some(AnimeStatus::Watching) => current.push((one.updated_at, one.id)),
+                Some(AnimeStatus::Planning) => {
+                    self.watch.wanted += 1;
+                    self.watch.wanted_length.add(one.data.episodes, false);
+                }
+                _ => {}
+            }
+            if one.data.status != Some(AnimeStatus::Planning) || watched.contains(&one.id) {
+                self.watch.collection += 1;
+            }
+        }
+        self.watch.current = latest_first(current);
+        let done = library.watched.iter().filter_map(|entry| {
+            let data = anime.get(&entry.data.anime_id)?;
+            Some(Done {
+                title: entry.data.anime_id,
+                on: entry.data.finished_on,
+                rating: entry.data.rating,
+                genres: &data.genres,
+                kind: data.format.map(format::anime_format),
+                makers: data.studio.as_deref().into_iter().collect(),
+            })
+        });
+        self.anime = Year::of(done, year);
+        for entry in &library.watched {
+            if entry.data.finished_on.is_some_and(|on| on.year() == year)
+                && let Some(data) = anime.get(&entry.data.anime_id)
+            {
+                self.watch.finish(entry.data.anime_id, data.episodes, false);
+            }
+        }
     }
 
-    /// The genre rated best in the year: of those rated at least twice, unless none was.
-    pub fn best_genre(&self) -> Option<&Genre> {
-        let rated = || self.genres.iter().filter(|g| g.average().is_some());
-        let pool: Vec<_> = match rated().filter(|g| g.rated >= 2).count() {
-            0 => rated().collect(),
-            _ => rated().filter(|g| g.rated >= 2).collect(),
-        };
-        pool.into_iter().max_by(|a, b| {
-            (a.average().partial_cmp(&b.average()))
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| b.name.cmp(&a.name))
-        })
+    fn count_manga(&mut self, library: &Library, year: i32) {
+        let manga: HashMap<i64, &MangaInput> =
+            (library.manga.iter()).map(|m| (m.id, &m.data)).collect();
+        let read: HashSet<i64> = (library.read.iter())
+            .map(|entry| entry.data.manga_id)
+            .collect();
+        let mut current = Vec::new();
+        for one in &library.manga {
+            match one.data.status {
+                Some(MangaStatus::Reading) => current.push((one.updated_at, one.id)),
+                Some(MangaStatus::Planning) => {
+                    self.reading.wanted += 1;
+                    (self.reading.wanted_length).add(one.data.total(), one.data.counts_volumes());
+                }
+                _ => {}
+            }
+            if one.data.status != Some(MangaStatus::Planning) || read.contains(&one.id) {
+                self.reading.collection += 1;
+            }
+        }
+        self.reading.current = latest_first(current);
+        let done = library.read.iter().filter_map(|entry| {
+            let data = manga.get(&entry.data.manga_id)?;
+            Some(Done {
+                title: entry.data.manga_id,
+                on: entry.data.finished_on,
+                rating: entry.data.rating,
+                genres: &data.genres,
+                kind: (data.format).map(|f| format::manga_format(f, data.country.as_deref())),
+                // Written as one line, whoever wrote and whoever drew it.
+                makers: (data.authors.as_deref())
+                    .map_or_else(Vec::new, |a| a.split(", ").collect()),
+            })
+        });
+        self.manga = Year::of(done, year);
+        for entry in &library.read {
+            if entry.data.finished_on.is_some_and(|on| on.year() == year)
+                && let Some(data) = manga.get(&entry.data.manga_id)
+            {
+                (self.reading).finish(entry.data.manga_id, data.total(), data.counts_volumes());
+            }
+        }
     }
+}
 
-    pub fn average(&self) -> String {
-        self.mean().map_or_else(|| "—".into(), rating)
+impl Counted {
+    /// One more finished in the year.
+    fn finish(&mut self, id: i64, total: Option<u32>, by_volume: bool) {
+        self.year_length.add(total, by_volume);
+        // Volumes and chapters do not compare.
+        if let Some(total) = total.filter(|_| !by_volume)
+            && self.longest.is_none_or(|(_, most)| total > most)
+        {
+            self.longest = Some((id, total));
+        }
     }
+}
+
+fn latest_first<T: Ord>(mut ids: Vec<(T, i64)>) -> Vec<i64> {
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    ids.into_iter().map(|(_, id)| id).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{Local, NaiveDate};
-    use uroboros_shared::{FinishedEntry, FinishedInput};
+    use chrono::{DateTime, Duration, NaiveDate, Utc};
+    use uroboros_shared::{
+        Anime, FinishedEntry, FinishedInput, Game, Manga, MangaFormat, ReadEntry, ReadInput,
+        WatchEntry, WatchInput,
+    };
+
+    fn at(seconds: i64) -> DateTime<Utc> {
+        DateTime::UNIX_EPOCH + Duration::seconds(seconds)
+    }
+
     #[test]
     fn header_counts_the_collection_and_orders_current_games_by_update() {
-        use uroboros_shared::{Game, GameInput};
-        let now = chrono::Utc::now();
         let game = |id, status, platform: &str| Game {
             id,
-            created_at: now,
-            updated_at: now + chrono::Duration::seconds(id),
+            created_at: at(0),
+            updated_at: at(id),
             data: GameInput {
                 status: Some(status),
                 platform: Some(platform.into()),
@@ -236,12 +280,13 @@ mod tests {
             ],
             ..Default::default()
         };
-        let stats = Stats::new(&library, now.with_timezone(&Local).year());
+        let stats = Stats::new(&library, 2026);
         assert_eq!(stats.collection, 3);
         assert_eq!(stats.systems, 2);
         assert_eq!(stats.playing, [3, 1]);
         assert_eq!(stats.backlog, 1);
     }
+
     #[test]
     fn replay_and_leap_day_count_without_duplicate_titles() {
         let day = NaiveDate::from_ymd_opt(2024, 2, 29);
@@ -266,71 +311,105 @@ mod tests {
         })
         .collect();
         let library = Library {
-            games: vec![],
-            platform_games: vec![],
             finished,
             ..Library::default()
         };
-        let stats = Stats::new(&library, 2024);
-        assert_eq!(stats.titles, 1);
-        assert_eq!(stats.undated, 1);
-        assert_eq!(stats.finished[1], 2);
-        assert_eq!(stats.platforms, vec![("PC".into(), 2)]);
-        let mixed = HashMap::from([("CD PROJEKT RED", 1), ("CD Projekt Red", 2), ("Valve", 1)]);
-        assert_eq!(
-            super::ranking(mixed),
-            vec![("CD Projekt Red".into(), 3), ("Valve".into(), 1)]
-        );
-        assert_eq!(stats.average(), "8,5");
-        assert_eq!(Stats::new(&library, 2023).average(), "—");
+        let year = Stats::new(&library, 2024).games;
+        assert_eq!(year.titles, 1);
+        assert_eq!(year.undated, 1);
+        assert_eq!(year.months[1], 2);
+        assert_eq!(year.kinds, vec![("PC".into(), 2)]);
+        assert_eq!(year.average(), "8,5");
+        assert_eq!(Stats::new(&library, 2023).games.average(), "—");
     }
 
     #[test]
-    fn genres_count_each_finish_and_the_best_rated_needs_two_ratings() {
-        use uroboros_shared::{Game, GameInput};
-        let now = chrono::Utc::now();
-        let game = |id, genres: &[&str]| Game {
+    fn anime_count_each_watch_and_the_episodes_known() {
+        let anime = |id, status, episodes| Anime {
             id,
-            created_at: now,
-            updated_at: now,
-            data: GameInput {
-                genres: genres.iter().map(|g| g.to_string()).collect(),
+            data: AnimeInput {
+                title: format!("Anime {id}"),
+                status,
+                episodes,
+                studio: Some("Madhouse".into()),
                 ..Default::default()
             },
-            time_to_beat: None,
+            created_at: at(0),
+            updated_at: at(id),
         };
-        let day = NaiveDate::from_ymd_opt(2026, 5, 1);
-        let finish = |id, game_id, rating| FinishedEntry {
+        let watch = |id, anime_id, year| WatchEntry {
             id,
-            data: FinishedInput {
-                game_id,
-                finished_on: day,
-                rating,
+            data: WatchInput {
+                anime_id,
+                finished_on: NaiveDate::from_ymd_opt(year, 3, 1),
                 ..Default::default()
             },
         };
         let library = Library {
-            games: vec![
-                game(1, &["RPG"]),
-                game(2, &["RPG", "Action"]),
-                game(3, &["Puzzle"]),
+            anime: vec![
+                anime(1, None, Some(26)),
+                anime(2, Some(AnimeStatus::Watching), Some(12)),
+                anime(3, Some(AnimeStatus::Planning), Some(24)),
+                anime(4, Some(AnimeStatus::Planning), None),
+                anime(5, Some(AnimeStatus::Watching), None),
             ],
-            finished: vec![
-                finish(1, 1, Some(8)),
-                finish(2, 1, Some(10)),
-                finish(3, 2, Some(6)),
-                finish(4, 3, Some(10)),
-            ],
+            watched: vec![watch(1, 1, 2026), watch(2, 1, 2026), watch(3, 2, 2025)],
             ..Default::default()
         };
         let stats = Stats::new(&library, 2026);
-        let names: Vec<_> = stats
-            .genres
-            .iter()
-            .map(|g| (g.name.as_str(), g.finished))
-            .collect();
-        assert_eq!(names, [("RPG", 3), ("Action", 1), ("Puzzle", 1)]);
-        // Puzzle has a 10 but a single rating; RPG has three, averaging 8.
-        assert_eq!(stats.best_genre().map(|g| g.name.as_str()), Some("RPG"));
+        assert_eq!((stats.anime.total(), stats.anime.titles), (2, 1));
+        assert_eq!(stats.anime.makers, [("Madhouse".to_owned(), 2)]);
+        assert_eq!(stats.watch.current, [5, 2]);
+        assert_eq!((stats.watch.collection, stats.watch.wanted), (3, 2));
+        let wanted = stats.watch.wanted_length;
+        assert_eq!((wanted.parts, wanted.known, wanted.unknown), (24, 1, 1));
+        assert_eq!(stats.watch.year_length.parts, 52);
+        assert_eq!(stats.watch.longest, Some((1, 26)));
+        // The games and the manga have a year of their own.
+        assert_eq!((stats.games.total(), stats.manga.total()), (0, 0));
+    }
+
+    #[test]
+    fn manga_count_each_author_and_keep_volumes_apart_from_chapters() {
+        let manga = |id, format, chapters, volumes| Manga {
+            id,
+            data: MangaInput {
+                title: format!("Manga {id}"),
+                format: Some(format),
+                chapters,
+                volumes,
+                authors: Some("Takehiko Inoue, Eiji Yoshikawa".into()),
+                ..Default::default()
+            },
+            created_at: at(0),
+            updated_at: at(id),
+        };
+        let read = |id, manga_id| ReadEntry {
+            id,
+            data: ReadInput {
+                manga_id,
+                finished_on: NaiveDate::from_ymd_opt(2026, 3, 1),
+                ..Default::default()
+            },
+        };
+        let library = Library {
+            manga: vec![
+                manga(1, MangaFormat::Manga, Some(327), Some(37)),
+                manga(2, MangaFormat::Novel, None, Some(400)),
+            ],
+            read: vec![read(1, 1), read(2, 2)],
+            ..Default::default()
+        };
+        let stats = Stats::new(&library, 2026);
+        assert_eq!(
+            stats.manga.makers,
+            [
+                ("Eiji Yoshikawa".to_owned(), 2),
+                ("Takehiko Inoue".to_owned(), 2)
+            ]
+        );
+        let length = stats.reading.year_length;
+        assert_eq!((length.parts, length.volumes), (327, 400));
+        assert_eq!(stats.reading.longest, Some((1, 327)));
     }
 }

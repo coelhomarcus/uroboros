@@ -1,8 +1,14 @@
-//! The genres the user played in a year.
-use super::{CARD, Stats, card, charts::heading, detail, stats::rating};
+//! The genres of what the user finished in a year.
+use super::{
+    CARD, card,
+    charts::heading,
+    detail,
+    year::{Year, rating},
+};
 use crate::{
     format,
     hint::Hint as _,
+    nav::Group,
     theme::{self, TypeScale as _, color},
     widgets,
 };
@@ -13,7 +19,8 @@ use gpui_kit::{prelude::*, *};
 /// Genres listed; the rest are counted.
 const GENRES: usize = 3;
 
-pub(super) fn genres(s: &Stats, width: Pixels) -> Div {
+pub(super) fn genres(group: Group, s: &Year, width: Pixels) -> Div {
+    let (one, many) = group.done();
     let tint = color(theme::ACCENT);
     let most = s.genres.first().map_or(1, |g| g.finished).max(1);
     let best = s
@@ -47,7 +54,7 @@ pub(super) fn genres(s: &Stats, width: Pixels) -> Div {
             .hint(format!(
                 "{} · {}",
                 genre.name,
-                format::count(genre.finished, "zerado", "zerados")
+                format::count(genre.finished, one, many)
             ))
     });
     card(width, CARD)
@@ -63,7 +70,7 @@ pub(super) fn genres(s: &Stats, width: Pixels) -> Div {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .child(detail("Os zerados do ano não dizem seus gêneros.")),
+                    .child(detail(format!("Os {many} do ano não dizem seus gêneros."))),
             )
         })
         .child(v_flex().gap_1p5().children(rows))

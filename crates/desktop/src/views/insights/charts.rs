@@ -1,9 +1,16 @@
 //! Annual summaries, with current backlog coverage kept separate from dated playthroughs.
-use super::{CARD, Stats, card, detail};
+use super::{
+    CARD, Stats, card, detail,
+    stats::{Counted, Length},
+    year::Year,
+};
 use crate::{
     format,
     hint::Hint as _,
-    motion, systems,
+    motion,
+    nav::Group,
+    state::AppState,
+    systems,
     theme::{self, TypeScale as _, color},
     widgets::{self, section_title},
 };
@@ -62,15 +69,18 @@ fn bar(
         }))
 }
 
-/// The games finished each month of the year, a bar each.
+/// Between the parts of a bar, so that they are told apart by more than colour.
+const PART_GAP: Pixels = px(2.);
+
+/// What was finished each month of the year, a bar each: the games, the anime over them and the manga
+/// over those.
 pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
-    let high = s.finished.iter().copied().max().unwrap_or_default();
+    let of_month = |month: usize| Group::ALL.map(|group| (group, s.year(group).months[month]));
+    let total = |month: usize| -> usize { of_month(month).iter().map(|(_, n)| n).sum() };
+    let high = (0..12).map(total).max().unwrap_or_default();
     let step = high.div_ceil(4).max(1);
-    let tint = color(theme::SUCCESS);
     let axis = px(22.);
-    // The card spans the page when there is room: the bars and the names of the months widen.
-    let wide = width > px(480.);
-    let thickness = if wide { px(20.) } else { px(10.) };
+    let thickness = px(20.);
     let grid = v_flex()
         .absolute()
         .inset_0()
@@ -90,7 +100,30 @@ pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
         }));
     let plot = h_flex().relative().h(PLOT).child(grid).pl(axis).children(
         MONTHS.into_iter().enumerate().map(|(i, m)| {
-            let f = s.finished[i];
+            let parts = of_month(i);
+            // From the top down: the last there is ends the bar, and has its round corners.
+            let top = parts.iter().rposition(|(_, n)| *n > 0);
+            let segments = (parts.iter().enumerate()).rev().map(|(index, (group, n))| {
+                segment(
+                    *group,
+                    *n,
+                    step * 4,
+                    thickness,
+                    top == Some(index),
+                    // Over another part of the bar, not over the axis.
+                    parts[..index].iter().any(|(_, n)| *n > 0),
+                )
+            });
+            let said = match total(i) {
+                0 => "nada".to_owned(),
+                _ => (parts.iter().filter(|(_, n)| *n > 0))
+                    .map(|(group, n)| {
+                        let (one, many) = group.done();
+                        format::count(*n, one, many)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            };
             h_flex()
                 .id(("month", i))
                 .flex_1()
@@ -100,9 +133,9 @@ pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
                 .justify_center()
                 .rounded(theme::RADIUS_XS)
                 .hover(|el| el.bg(widgets::sheen()))
-                .child(bar("finished", f, step * 4, tint, PLOT, thickness))
+                .child(v_flex().flex_none().children(segments))
                 .child(
-                    detail(if wide { m } else { &m[..1] })
+                    detail(m)
                         .text_step(theme::LABEL)
                         .absolute()
                         .top(PLOT + px(6.))
@@ -110,26 +143,70 @@ pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
                         .w_full()
                         .text_center(),
                 )
-                .hint(format!("{m} · {}", format::count(f, "zerado", "zerados")))
+                .hint(format!("{m} · {said}"))
         }),
     );
+    let legend = Group::ALL.map(|group| {
+        let (one, many) = group.done();
+        h_flex()
+            .gap_1p5()
+            .child(
+                div()
+                    .size(px(8.))
+                    .rounded(px(2.))
+                    .bg(theme::group_color(group)),
+            )
+            .child(detail(format::count(s.year(group).total(), one, many)))
+    });
     card(width, CARD)
         .gap_0()
         .justify_between()
         .child(
             h_flex()
                 .justify_between()
-                .child(heading(IconName::CalendarDays, "Zerados por mês", tint))
-                .child(detail(format::count(
-                    s.finished.iter().sum(),
-                    "zerado",
-                    "zerados",
-                ))),
+                .child(heading(
+                    IconName::CalendarDays,
+                    "Concluídos por mês",
+                    color(theme::TEXT),
+                ))
+                .child(h_flex().gap_4().children(legend)),
         )
         .child(plot.mb(px(22.)))
 }
 
-pub(super) fn ratings(s: &Stats, width: Pixels) -> Div {
+/// The part of a bar that one kind takes, growing to its height.
+fn segment(
+    group: Group,
+    n: usize,
+    peak: usize,
+    width: Pixels,
+    is_top: bool,
+    is_over: bool,
+) -> impl IntoElement {
+    div().id(group.label()).child(motion::draw(move |w, cx| {
+        let share = n as f32 / peak.max(1) as f32;
+        let share = motion::value("height", share, motion::EMPHASIS, w, cx);
+        // The gap under it comes out of its own height, so that the bar still reads true on the axis.
+        let gap = if is_over { PART_GAP } else { px(0.) };
+        let height = PLOT * share;
+        div()
+            .w(width)
+            .h(if share > 0. {
+                height.max(px(3.))
+            } else {
+                px(0.)
+            })
+            .when(share > 0., |el| el.pb(gap))
+            .child(
+                div()
+                    .size_full()
+                    .when(is_top, |el| el.rounded_t(theme::RADIUS_XS))
+                    .bg(theme::group_color(group)),
+            )
+    }))
+}
+
+pub(super) fn ratings(s: &Year, width: Pixels) -> Div {
     let n = s.ratings.iter().sum();
     let gold = color(theme::GOLD);
     let peak = s.ratings.iter().max().copied().unwrap_or_default();
@@ -197,7 +274,33 @@ pub(super) fn ratings(s: &Stats, width: Pixels) -> Div {
         })
 }
 
-pub(super) fn ranking(
+/// The systems of the games, the formats of the rest.
+pub(super) fn kinds(group: Group, s: &Year, width: Pixels) -> Div {
+    let title = match group {
+        Group::Games => "Zerados por sistema",
+        Group::Anime | Group::Manga => "Formatos",
+    };
+    ranking(
+        group,
+        IconName::Layers,
+        title,
+        &s.kinds,
+        group == Group::Games,
+        width,
+    )
+}
+
+pub(super) fn makers(group: Group, s: &Year, width: Pixels) -> Div {
+    let (icon, title) = match group {
+        Group::Games => (IconName::Wrench, "Desenvolvedoras"),
+        Group::Anime => (IconName::Clapperboard, "Estúdios"),
+        Group::Manga => (IconName::PenTool, "Autores"),
+    };
+    ranking(group, icon, title, &s.makers, false, width)
+}
+
+fn ranking(
+    group: Group,
     icon: IconName,
     title: &'static str,
     rows: &[(String, usize)],
@@ -208,7 +311,7 @@ pub(super) fn ranking(
     card(width, CARD)
         .child(heading(icon, title, color(theme::ACCENT)))
         .when(rows.is_empty(), |el| {
-            el.child(detail("Sem zerados com esse dado."))
+            el.child(detail(format!("Sem {} com esse dado.", group.done().1)))
         })
         .children(rows.iter().enumerate().map(|(i, (label, n))| {
             let name = if system {
@@ -236,7 +339,7 @@ pub(super) fn ranking(
 /// How far the playthroughs of the year went. Those that do not say are counted apart, so that a
 /// year recorded before it could be said does not read as a year of stories alone.
 pub(super) fn completion(s: &Stats, width: Pixels) -> Div {
-    let total: usize = s.finished.iter().sum();
+    let total = s.games.total();
     let said: usize = s.completion.iter().sum();
     let most = s
         .completion
@@ -324,4 +427,128 @@ pub(super) fn backlog(s: &Stats, width: Pixels) -> Div {
                 s.timed, s.backlog
             )
         }))
+}
+
+/// "312 episódios", "1040 capítulos e 12 volumes": how long some anime or manga are together.
+fn length(group: Group, length: Length) -> String {
+    let parts = usize::try_from(length.parts).unwrap_or(usize::MAX);
+    let volumes = usize::try_from(length.volumes).unwrap_or(usize::MAX);
+    let (one, many) = match group {
+        Group::Manga => ("capítulo", "capítulos"),
+        Group::Games | Group::Anime => ("episódio", "episódios"),
+    };
+    let volumes = format::count(volumes, "volume", "volumes");
+    match (length.parts, length.volumes) {
+        (_, 0) => format::count(parts, one, many),
+        (0, _) => volumes,
+        _ => format!("{} e {volumes}", format::count(parts, one, many)),
+    }
+}
+
+fn lead(text: String) -> Div {
+    div()
+        .text_step(theme::HEADING)
+        .font_weight(FontWeight::SEMIBOLD)
+        .truncate()
+        .child(text)
+}
+
+/// What the user wants to watch or read, whatever the year, as [`backlog`] is of the games.
+pub(super) fn wanted(group: Group, s: &Counted, width: Pixels) -> Div {
+    let title = match group {
+        Group::Manga => "Quero ler",
+        Group::Games | Group::Anime => "Quero assistir",
+    };
+    let (one, many) = group.names();
+    let count = format::count(s.wanted, one, many);
+    let known = s.wanted_length.known;
+    card(width, CARD)
+        .child(heading(IconName::Bookmark, title, color(theme::TEXT)))
+        .child(lead(match known {
+            0 => count.clone(),
+            _ => format!("≈ {}", length(group, s.wanted_length)),
+        }))
+        .when(s.wanted > 0, |el| {
+            el.child(widgets::meter(
+                known as f32 / s.wanted as f32,
+                theme::status_color(uroboros_shared::GameStatus::Backlog),
+            ))
+        })
+        .child(detail(match (s.wanted, known) {
+            (0, _) => "Nada na fila".to_owned(),
+            (_, 0) => "Nenhum diz quantos são ao todo".to_owned(),
+            (all, known) => format!(
+                "{known} de {} dizem quantos são",
+                format::count(all, one, many)
+            ),
+        }))
+}
+
+/// How much was watched or read in the year, and the longest of it.
+pub(super) fn amount(group: Group, s: &Counted, year: &Year, width: Pixels, cx: &App) -> Div {
+    let state = AppState::get(cx);
+    let (one, many) = group.done();
+    let title = match group {
+        Group::Manga => "Quanto foi lido",
+        Group::Games | Group::Anime => "Quanto foi assistido",
+    };
+    let longest = s.longest.and_then(|(id, total)| {
+        let name = match group {
+            Group::Manga => &state.manga(id)?.data.title,
+            Group::Games | Group::Anime => &state.anime(id)?.data.title,
+        };
+        Some(format!("Mais longo: {name} · {total}"))
+    });
+    let unknown = s.year_length.unknown;
+    card(width, CARD)
+        .child(heading(IconName::Trophy, title, color(theme::GOLD)))
+        .when(year.total() == 0, |el| {
+            el.child(
+                v_flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .child(detail(format!("Sem {many} neste ano."))),
+            )
+        })
+        .when(year.total() > 0, |el| {
+            el.child(lead(match s.year_length.known {
+                0 => format::count(year.total(), one, many),
+                _ => length(group, s.year_length),
+            }))
+            .child(detail(format!(
+                "Em {}, de {}",
+                format::count(year.total(), one, many),
+                format::count(year.titles, "título", "títulos"),
+            )))
+            .children(longest.map(|text| detail(text).truncate()))
+            .child(div().flex_1())
+            .when(unknown > 0, |el| {
+                el.child(detail(format!(
+                    "{} sem dizer quantos são",
+                    format::count(unknown, one, many)
+                )))
+            })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Group, Length, length};
+
+    #[test]
+    fn says_chapters_and_volumes_apart() {
+        let of = |parts, volumes| Length {
+            parts,
+            volumes,
+            ..Length::default()
+        };
+        assert_eq!(length(Group::Anime, of(1, 0)), "1 episódio");
+        assert_eq!(length(Group::Manga, of(327, 0)), "327 capítulos");
+        assert_eq!(length(Group::Manga, of(0, 12)), "12 volumes");
+        assert_eq!(
+            length(Group::Manga, of(327, 12)),
+            "327 capítulos e 12 volumes"
+        );
+    }
 }
