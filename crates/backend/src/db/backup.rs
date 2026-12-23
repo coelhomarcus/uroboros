@@ -85,6 +85,8 @@ impl Db {
         })
     }
 
+    /// Replaces everything with `backup`, ids included, in one transaction: a failure leaves
+    /// the catalogue as it was. The caller checks that the links of the backup hold.
     pub async fn restore(&self, backup: &Backup) -> Result<()> {
         let mut transaction = self.write().await?;
         for delete in [
@@ -209,7 +211,6 @@ impl Db {
     }
 }
 
-/// A game that is not in the catalogue is refused by its foreign key.
 /// Games with the ids they had, as a restore puts them back.
 pub(super) async fn insert_games(connection: &mut SqliteConnection, games: &[Game]) -> Result<()> {
     for chunk in games.chunks(INSERT_CHUNK) {
@@ -304,6 +305,7 @@ pub(super) async fn insert_gallery(
     Ok(())
 }
 
+/// The queue, in its order. A game that is not in the catalogue is refused by its foreign key.
 pub(super) async fn insert_up_next(connection: &mut SqliteConnection, games: &[i64]) -> Result<()> {
     let order: Vec<(usize, &i64)> = games.iter().enumerate().collect();
     for chunk in order.chunks(INSERT_CHUNK) {

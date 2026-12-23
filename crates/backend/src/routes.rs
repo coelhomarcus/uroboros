@@ -395,11 +395,7 @@ async fn match_game(
 ) -> Result<Json<MatchReport>> {
     let game = state.db.game(id).await?;
     let game = match matching::auto_match(&state.integrations(), &game.data).await? {
-        Some(found) => {
-            let mut input = game.data;
-            found.apply_to(&mut input);
-            Some(state.db.update_game(id, &input).await?)
-        }
+        Some(found) => state.db.apply_match(id, &game.data.title, &found).await?,
         None => None,
     };
     Ok(Json(MatchReport { game }))

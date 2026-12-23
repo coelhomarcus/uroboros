@@ -192,7 +192,12 @@ impl LaunchBox {
         }
         progress(BoxPhase::Reading);
         let read = tokio::task::spawn_blocking(move || read(file));
-        read.await.map_err(unreadable)?
+        let games = read.await.map_err(unreadable)??;
+        // A file in another shape, not a world without boxes: what was read before stays.
+        if games.is_empty() {
+            return Err(unreadable("no game with a box in the file"));
+        }
+        Ok(games)
     }
 }
 

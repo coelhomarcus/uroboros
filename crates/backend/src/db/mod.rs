@@ -22,7 +22,7 @@ use uroboros_shared::{
     GameStatus, HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace, Manga,
     MangaFormat, MangaInput, MangaStatus, MediaKind, Medium, OfferPrice, PageArt, Platform,
     PlatformGame, PlayStationOffer, PricePoint, ReadEntry, ReadInput, Release, RemovedAnime,
-    RemovedGame, RemovedManga, StorePrice, Tier, TimeToBeat, WatchEntry, WatchInput,
+    RemovedGame, RemovedManga, SearchResult, StorePrice, Tier, TimeToBeat, WatchEntry, WatchInput,
 };
 
 use crate::{
@@ -497,14 +497,18 @@ impl Db {
             .context("cannot apply the database migrations")?;
         Ok(Self { pool })
     }
+
     pub async fn library(&self) -> Result<Library> {
+        // One snapshot, as a backup takes: a sync that ends between two reads would leave a link to
+        // a game this does not have.
+        let mut connection = self.pool.begin().await?;
         let games: Vec<GameRow> = sqlx::query_as("SELECT * FROM games ORDER BY lower(title), id")
-            .fetch_all(&self.pool)
+            .fetch_all(&mut *connection)
             .await?;
         let finished: Vec<FinishedRow> = sqlx::query_as(
             "SELECT * FROM finished_entries ORDER BY finished_on DESC NULLS LAST, started_on DESC NULLS LAST, id DESC",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *connection)
         .await?;
         let platform_games: Vec<PlatformGameRow> = sqlx::query_as(concat!(
             "SELECT * FROM ",
@@ -512,9 +516,8 @@ impl Db {
             " ORDER BY last_played_at DESC NULLS LAST, finished_on DESC NULLS LAST,
                  added_at DESC NULLS LAST, name"
         ))
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *connection)
         .await?;
-        let mut connection = self.pool.acquire().await?;
         let collections = fetch_collections(&mut connection).await?;
         let up_next = fetch_up_next(&mut connection).await?;
         let gallery = fetch_gallery(&mut connection).await?;
@@ -537,6 +540,7 @@ impl Db {
         )
         .fetch_all(&mut *connection)
         .await?;
+        connection.commit().await?;
         Ok(Library {
             games: games.into_iter().map(Game::from).collect(),
             finished: finished.into_iter().map(FinishedEntry::from).collect(),
@@ -554,6 +558,7 @@ impl Db {
         })
     }
 }
+
 fn found(rows: u64, what: &'static str) -> Result<()> {
     if rows == 0 {
         Err(Error::NotFound(what))

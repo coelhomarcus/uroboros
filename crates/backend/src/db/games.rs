@@ -26,62 +26,31 @@ impl Db {
 
     pub async fn update_game(&self, id: i64, input: &GameInput) -> Result<Game> {
         let mut transaction = self.write().await?;
-        let result = sqlx::query(
-            "UPDATE games SET title = $1, status = $2, platform = $3, started_on = $4, notes = $5,
-                 cover_url = $6, cover_explicit = $7, hero_url = $8, summary = $9, release_date = $10,
-                 developer = $11, genres = $12, igdb_id = $13, vndb_id = $14, steam_app_id = $15,
-                 updated_at = $16, logo_url = $18, logo_place = $19, box_art = $20, medium = $21,
-                 -- The times belong to the game they were looked up for. Another title or
-                 -- IGDB game may be another game, so they are forgotten.
-                 time_to_beat = CASE WHEN title = $1 AND igdb_id IS $13
-                                     THEN time_to_beat END
-             WHERE id = $17",
-        )
-        .bind(&input.title)
-        .bind(input.status.map(GameStatus::as_str))
-        .bind(&input.platform)
-        .bind(input.started_on)
-        .bind(&input.notes)
-        .bind(&input.cover_url)
-        .bind(input.cover_explicit)
-        .bind(&input.hero_url)
-        .bind(&input.summary)
-        .bind(input.release_date)
-        .bind(&input.developer)
-        .bind(Json(&input.genres))
-        .bind(input.igdb_id)
-        .bind(&input.vndb_id)
-        .bind(input.steam_app_id)
-        .bind(Utc::now())
-        .bind(id)
-        .bind(&input.logo_url)
-        .bind(input.logo_place.map(Json))
-        .bind(input.box_art.as_ref().map(Json))
-        .bind(input.medium.map(Medium::as_str))
-        .execute(&mut *transaction)
-        .await?;
-        found(result.rows_affected(), "game")?;
-        // An account game that came with images of its own follows those of the catalogue, so that
-        // it does not go back to the old ones when the game leaves.
-        sqlx::query(
-            "UPDATE account_artwork SET cover_url = $1, cover_explicit = $2, hero_url = $3,
-                 logo_url = $5, logo_place = $6
-             WHERE EXISTS (
-                 SELECT 1 FROM platform_games p
-                 WHERE p.game_id = $4 AND p.platform = account_artwork.platform
-                   AND p.external_id = account_artwork.external_id)",
-        )
-        .bind(&input.cover_url)
-        .bind(input.cover_explicit)
-        .bind(&input.hero_url)
-        .bind(id)
-        .bind(&input.logo_url)
-        .bind(input.logo_place.map(Json))
-        .execute(&mut *transaction)
-        .await?;
+        write_game(&mut transaction, id, input).await?;
         let game = fetch_game(&mut transaction, id).await?;
         transaction.commit().await?;
         Ok(game)
+    }
+
+    /// Gives a game the metadata found for `title`. Finding it takes seconds, in which the user may
+    /// have edited the game: it goes over the game as it is now, and nowhere when it has another
+    /// title by then.
+    pub async fn apply_match(
+        &self,
+        id: i64,
+        title: &str,
+        found: &SearchResult,
+    ) -> Result<Option<Game>> {
+        let mut transaction = self.write().await?;
+        let mut input = fetch_game(&mut transaction, id).await?.data;
+        if input.title != title {
+            return Ok(None);
+        }
+        found.apply_to(&mut input);
+        write_game(&mut transaction, id, &input).await?;
+        let game = fetch_game(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(Some(game))
     }
 
     /// Not a user edit, so `updated_at` stays.
@@ -174,21 +143,19 @@ impl Db {
         found(result.rows_affected(), "finished entry")
     }
 
-    /// Replaces everything with `backup`, ids included, in one transaction: a failure leaves
-    /// the catalogue as it was. The caller checks that the links of the backup hold.
     /// Folds `others` into `keep`, the same game added more than once: their playthroughs, the
     /// account games that stood for them, their collections, their place in the queue and their
     /// images go to it, what it lacks is taken from them, and they leave the catalogue. Asked for
     /// by the user, as any other change to playthroughs.
     pub async fn merge_games(&self, keep: i64, others: &[i64]) -> Result<Game> {
         let others: Vec<i64> = others.iter().copied().filter(|id| *id != keep).collect();
-        let kept = self.game(keep).await?;
+        let mut transaction = self.write().await?;
+        let kept = fetch_game(&mut transaction, keep).await?;
         let mut merged = Vec::new();
         for id in &others {
-            merged.push(self.game(*id).await?.data);
+            merged.push(fetch_game(&mut transaction, *id).await?.data);
         }
         let input = merge_input(&kept.data, &merged);
-        let mut transaction = self.write().await?;
         for id in &others {
             for query in [
                 "UPDATE finished_entries SET game_id = $1 WHERE game_id = $2",
@@ -214,8 +181,11 @@ impl Db {
                     .await?;
             }
         }
+        // With the rest: the others are gone, and what was taken from them is only here.
+        write_game(&mut transaction, keep, &input).await?;
+        let game = fetch_game(&mut transaction, keep).await?;
         transaction.commit().await?;
-        self.update_game(keep, &input).await
+        Ok(game)
     }
 
     /// Puts back a game the user has just removed, and what hung on it, as it was: the undo of a
@@ -331,6 +301,64 @@ pub(super) fn merge_input(keep: &GameInput, others: &[GameInput]) -> GameInput {
         }
     }
     merged
+}
+
+/// Writes every field of a game as the user, or a match, left it.
+async fn write_game(connection: &mut SqliteConnection, id: i64, input: &GameInput) -> Result<()> {
+    let result = sqlx::query(
+        "UPDATE games SET title = $1, status = $2, platform = $3, started_on = $4, notes = $5,
+             cover_url = $6, cover_explicit = $7, hero_url = $8, summary = $9, release_date = $10,
+             developer = $11, genres = $12, igdb_id = $13, vndb_id = $14, steam_app_id = $15,
+             updated_at = $16, logo_url = $18, logo_place = $19, box_art = $20, medium = $21,
+             -- The times belong to the game they were looked up for. Another title or
+             -- IGDB game may be another game, so they are forgotten.
+             time_to_beat = CASE WHEN title = $1 AND igdb_id IS $13
+                                 THEN time_to_beat END
+         WHERE id = $17",
+    )
+    .bind(&input.title)
+    .bind(input.status.map(GameStatus::as_str))
+    .bind(&input.platform)
+    .bind(input.started_on)
+    .bind(&input.notes)
+    .bind(&input.cover_url)
+    .bind(input.cover_explicit)
+    .bind(&input.hero_url)
+    .bind(&input.summary)
+    .bind(input.release_date)
+    .bind(&input.developer)
+    .bind(Json(&input.genres))
+    .bind(input.igdb_id)
+    .bind(&input.vndb_id)
+    .bind(input.steam_app_id)
+    .bind(Utc::now())
+    .bind(id)
+    .bind(&input.logo_url)
+    .bind(input.logo_place.map(Json))
+    .bind(input.box_art.as_ref().map(Json))
+    .bind(input.medium.map(Medium::as_str))
+    .execute(&mut *connection)
+    .await?;
+    found(result.rows_affected(), "game")?;
+    // An account game that came with images of its own follows those of the catalogue, so that
+    // it does not go back to the old ones when the game leaves.
+    sqlx::query(
+        "UPDATE account_artwork SET cover_url = $1, cover_explicit = $2, hero_url = $3,
+             logo_url = $5, logo_place = $6
+         WHERE EXISTS (
+             SELECT 1 FROM platform_games p
+             WHERE p.game_id = $4 AND p.platform = account_artwork.platform
+               AND p.external_id = account_artwork.external_id)",
+    )
+    .bind(&input.cover_url)
+    .bind(input.cover_explicit)
+    .bind(&input.hero_url)
+    .bind(id)
+    .bind(&input.logo_url)
+    .bind(input.logo_place.map(Json))
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
 }
 
 pub(super) async fn fetch_game(connection: &mut SqliteConnection, id: i64) -> Result<Game> {

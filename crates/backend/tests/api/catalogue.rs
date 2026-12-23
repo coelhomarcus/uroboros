@@ -167,6 +167,43 @@ async fn merging_folds_a_duplicate_into_the_game_kept() {
     assert!(status.is_client_error());
 }
 
+/// Looking for metadata takes seconds, in which the user goes on editing the game.
+#[tokio::test]
+async fn a_match_keeps_what_was_edited_while_it_was_looked_for() {
+    let app = TestApp::new().await;
+    let game: Game = app
+        .ok(Method::POST, "/api/games", json!({ "title": "Celeste" }))
+        .await;
+    let found: uroboros_shared::SearchResult = serde_json::from_value(json!({
+        "provider": "igdb", "external_id": "26226", "title": "Celeste",
+        "cover_url": "https://cdn/celeste.png", "cover_explicit": false,
+        "genres": ["Platform"], "platforms": []
+    }))
+    .unwrap();
+    let uri = format!("/api/games/{}", game.id);
+    let _: Game = app
+        .ok(
+            Method::PUT,
+            &uri,
+            json!({ "title": "Celeste", "notes": "Capítulo 7", "status": "playing" }),
+        )
+        .await;
+    let db = &app.state.db;
+    let matched = db.apply_match(game.id, "Celeste", &found).await.unwrap();
+    let matched = matched.unwrap().data;
+    assert_eq!(matched.notes, "Capítulo 7");
+    assert!(matched.status.is_some());
+    assert_eq!(matched.igdb_id, Some(26226));
+
+    // Under another title it may be another game, which nobody looked for.
+    let _: Game = app
+        .ok(Method::PUT, &uri, json!({ "title": "Towerfall" }))
+        .await;
+    let matched = db.apply_match(game.id, "Celeste", &found).await.unwrap();
+    assert!(matched.is_none());
+    assert_eq!(app.library().await.games[0].data.igdb_id, None);
+}
+
 /// A game removed and put back is as it was: its playthroughs, the account game that stood for it,
 /// its place in a collection and in the queue, and its images, all with their ids.
 #[tokio::test]
