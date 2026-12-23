@@ -432,7 +432,7 @@ async fn a_check_tells_whether_a_service_works_and_new_keys_forget_how_it_went()
 }
 
 #[tokio::test]
-async fn account_profiles_come_from_steam_and_playstation() {
+async fn account_profiles_come_from_every_account() {
     let app = TestApp::new().await;
     app.mock_psn().await;
     Mock::given(method("GET"))
@@ -461,6 +461,12 @@ async fn account_profiles_come_from_steam_and_playstation() {
         ] }),
     )
     .await;
+    app.mock(
+        "GET",
+        "/vndb/user",
+        json!({ "reader": { "id": "u2", "username": "Reader" } }),
+    )
+    .await;
 
     let profiles: Vec<AccountProfile> = app
         .ok(Method::GET, "/api/accounts/profiles", Value::Null)
@@ -477,6 +483,11 @@ async fn account_profiles_come_from_steam_and_playstation() {
                 platform: Platform::Playstation,
                 name: "marcus_psn".into(),
                 avatar_url: Some("https://avatars/psn-xl.png".into()),
+            },
+            AccountProfile {
+                platform: Platform::Vndb,
+                name: "Reader".into(),
+                avatar_url: None,
             },
         ]
     );

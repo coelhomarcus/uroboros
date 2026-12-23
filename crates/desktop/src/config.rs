@@ -117,7 +117,8 @@ pub fn save_providers(settings: &ProviderSettings) -> Result<()> {
     save_secret(PROVIDERS, &serde_json::to_vec(settings)?)?;
     if (previous.steam.steam_id != settings.steam.steam_id
         || previous.steam.api_key != settings.steam.api_key
-        || previous.playstation.npsso != settings.playstation.npsso)
+        || previous.playstation.npsso != settings.playstation.npsso
+        || previous.vndb.user != settings.vndb.user)
         && let Err(error) = crate::profile::cache_accounts(&[])
     {
         tracing::warn!("cannot clear cached account profiles: {error:#}");

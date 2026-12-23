@@ -9,7 +9,7 @@ use uroboros_shared::{
     Screenshot, SearchResult, Showcase,
 };
 
-use super::fetch_json;
+use super::{Profile, fetch_json};
 use crate::{
     config::VndbAccount,
     error::{Error, Result},
@@ -37,6 +37,8 @@ struct Response<T> {
 #[derive(Deserialize)]
 struct User {
     id: String,
+    /// Only shown: reading the list must not fail without it.
+    username: Option<String>,
 }
 
 /// Dates and votes are the user's own; `vn` is the subset of fields a row needs.
@@ -324,19 +326,31 @@ impl Vndb {
         if is_id {
             return Ok(name.to_owned());
         }
+        Ok(self.user(account).await?.id)
+    }
+
+    /// The name of the user as VNDB writes it, also when it is known by the id. It has no pictures.
+    pub async fn profile(&self) -> Result<Profile> {
+        let account = self.account.as_ref().ok_or(Error::NotConfigured(NAME))?;
+        Ok(Profile {
+            name: (self.user(account).await?.username).unwrap_or_else(|| account.user.clone()),
+            avatar_url: None,
+        })
+    }
+
+    async fn user(&self, account: &VndbAccount) -> Result<User> {
         // The reply has the query as its only key, with `null` when nobody has that name.
         let found: HashMap<String, Option<User>> = fetch_json(
             NAME,
             self.http
                 .get(format!("{}/user", self.api))
-                .query(&[("q", name)]),
+                .query(&[("q", account.user.as_str())]),
         )
         .await?;
         found
             .into_values()
             .flatten()
             .next()
-            .map(|user| user.id)
             .ok_or_else(|| Error::upstream(NAME, "user not found; check VNDB_USER"))
     }
 }

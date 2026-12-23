@@ -708,7 +708,7 @@ impl Integrations {
         {
             return profiles.clone();
         }
-        let (steam, playstation) = tokio::join!(
+        let (steam, playstation, vndb) = tokio::join!(
             async {
                 match self.steam.is_configured() {
                     true => Some(self.steam.profile().await),
@@ -721,12 +721,19 @@ impl Integrations {
                     false => None,
                 }
             },
+            async {
+                match self.vndb.has_account() {
+                    true => Some(self.vndb.profile().await),
+                    false => None,
+                }
+            },
         );
         let mut profiles = Vec::new();
         let mut complete = true;
         for (platform, result) in [
             (Platform::Steam, steam),
             (Platform::Playstation, playstation),
+            (Platform::Vndb, vndb),
         ] {
             let Some(result) = result else { continue };
             match result {
