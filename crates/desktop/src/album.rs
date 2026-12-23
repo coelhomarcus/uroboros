@@ -20,7 +20,7 @@ use sha2::{Digest as _, Sha256};
 use uroboros_shared::{GalleryImage, GalleryInput};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-use crate::config;
+use crate::{config, images::MAX_SIDE};
 
 /// Larger than any screenshot, smaller than a mistake.
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
@@ -49,19 +49,35 @@ pub fn import(source: &Path) -> Result<GalleryInput> {
     let size = fs::metadata(source)?.len();
     ensure!(size <= MAX_BYTES, "a imagem passa de 50 MB");
     let bytes = fs::read(source).with_context(|| format!("cannot read {}", source.display()))?;
-    let format = match image::guess_format(&bytes) {
-        Ok(image::ImageFormat::Png) => "png",
-        Ok(image::ImageFormat::Jpeg) => "jpg",
-        Ok(image::ImageFormat::WebP) => "webp",
-        Ok(image::ImageFormat::Gif) => "gif",
-        _ => bail!("não é uma imagem PNG, JPEG, WebP ou GIF"),
-    };
+    let format = format_of(&bytes)?;
     let input = GalleryInput {
         hash: digest(&bytes),
         format: format.to_owned(),
     };
     store(&config::gallery_dir()?, &input, &bytes)?;
     Ok(input)
+}
+
+/// The extension of an image the gallery takes. One the app could not show is refused here, with a
+/// reason, rather than kept as a blank: a strip of a manga may be taller than any screen.
+fn format_of(bytes: &[u8]) -> Result<&'static str> {
+    let kind = image::guess_format(bytes).ok();
+    let format = match kind {
+        Some(image::ImageFormat::Png) => "png",
+        Some(image::ImageFormat::Jpeg) => "jpg",
+        Some(image::ImageFormat::WebP) => "webp",
+        Some(image::ImageFormat::Gif) => "gif",
+        _ => bail!("não é uma imagem PNG, JPEG, WebP ou GIF"),
+    };
+    let (width, height) = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()?
+        .into_dimensions()
+        .map_err(|_| anyhow::anyhow!("a imagem está danificada"))?;
+    ensure!(
+        width.max(height) <= MAX_SIDE,
+        "a imagem passa de {MAX_SIDE} pixels de lado"
+    );
+    Ok(format)
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -144,7 +160,17 @@ pub fn write_zip(
     images: &[GalleryImage],
     pictures: &[PathBuf],
 ) -> Result<usize> {
-    write_zip_from(&config::gallery_dir()?, target, json, images, pictures)
+    // It may take the place of an older backup, which must stay until this one is whole.
+    let partial = config::partial(target);
+    let written = write_zip_from(&config::gallery_dir()?, &partial, json, images, pictures)
+        .and_then(|missing| {
+            fs::rename(&partial, target)?;
+            Ok(missing)
+        });
+    if written.is_err() {
+        fs::remove_file(&partial).ok();
+    }
+    written
 }
 
 /// Where the pictures of the profiles are kept, beside the config.
@@ -308,6 +334,22 @@ mod tests {
             hash: digest(bytes),
             format: "png".into(),
         }
+    }
+
+    #[test]
+    fn refuses_an_image_the_app_could_not_show() {
+        let png = |width, height| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_luma8(width, height)
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            bytes.into_inner()
+        };
+        let good = png(4, MAX_SIDE);
+        assert_eq!(format_of(&good).unwrap(), "png");
+        assert!(format_of(&png(4, MAX_SIDE + 1)).is_err());
+        assert!(format_of(&good[..12]).is_err());
+        assert!(format_of(b"not an image").is_err());
     }
 
     #[test]

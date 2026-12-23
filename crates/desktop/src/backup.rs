@@ -94,7 +94,9 @@ pub async fn write(api: &Api, reason: Option<&str>) -> Result<()> {
         name.push_str(reason);
     }
     let path = dir.join(format!("{name}.json"));
-    tokio::fs::write(&path, &content).await?;
+    // Half a copy would count as that of the day, and keep `sweep` from ever finishing.
+    let bytes = content.clone().into_bytes();
+    tokio::task::spawn_blocking(move || config::write_whole(&path, &bytes)).await??;
     prune(&dir).await?;
     if let Err(error) = sweep(api, Some(&content)).await {
         tracing::warn!("cannot clean the gallery: {error:#}");

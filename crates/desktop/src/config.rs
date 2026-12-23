@@ -78,9 +78,30 @@ impl Config {
     pub fn save(&self) -> Result<()> {
         let dir = config_dir()?;
         fs::create_dir_all(&dir)?;
-        fs::write(dir.join("config.json"), serde_json::to_string_pretty(self)?)?;
+        write_whole(
+            &dir.join("config.json"),
+            serde_json::to_string_pretty(self)?.as_bytes(),
+        )?;
         Ok(())
     }
+}
+
+/// Writes a file whole or not at all: closed in the middle, the app would leave half of it where a
+/// good one was.
+pub fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
+    let partial = partial(path);
+    let written = fs::write(&partial, bytes).and_then(|()| fs::rename(&partial, path));
+    if written.is_err() {
+        fs::remove_file(&partial).ok();
+    }
+    Ok(written?)
+}
+
+/// Where a file is written before it takes the place of `path`, in the same folder.
+pub fn partial(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".tmp");
+    name.into()
 }
 
 /// The keys and accounts of the integrations. Missing or unreadable, every one is off.
@@ -116,7 +137,7 @@ fn save_credentials(settings: &ProviderSettings) -> Result<()> {
     if is_overridden() {
         let dir = config_dir()?;
         fs::create_dir_all(&dir)?;
-        fs::write(dir.join(PROVIDERS_FILE), bytes)?;
+        write_whole(&dir.join(PROVIDERS_FILE), &bytes)?;
         return Ok(());
     }
     if bytes.len() > MAX_CREDENTIAL_BYTES {
@@ -278,6 +299,21 @@ mod tests {
         .unwrap();
         assert_eq!(config.theme, Scheme::Purple);
         assert!(!config.show_3d_boxes);
+    }
+
+    #[test]
+    fn a_file_is_replaced_whole_and_one_that_fails_leaves_nothing() {
+        let dir = std::env::temp_dir().join(format!("uroboros-whole-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("copy.json");
+        write_whole(&path, b"old").unwrap();
+        write_whole(&path, b"new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        // A folder cannot be replaced by a file: what was written on the way goes.
+        fs::create_dir_all(dir.join("folder/inside")).unwrap();
+        assert!(write_whole(&dir.join("folder"), b"x").is_err());
+        assert!(!partial(&path).exists() && !partial(&dir.join("folder")).exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

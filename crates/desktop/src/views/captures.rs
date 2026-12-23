@@ -164,7 +164,11 @@ pub fn add(owner: GalleryOwner, paths: Vec<PathBuf>, window: &mut Window, cx: &m
                 );
                 let kept = tokio::task::spawn_blocking(move || album::import(&path)).await;
                 match kept {
-                    Ok(Ok(input)) => added.push(api.add_gallery_image(owner, input).await?),
+                    // One that fails does not hide those that are already in.
+                    Ok(Ok(input)) => match api.add_gallery_image(owner, input).await {
+                        Ok(image) => added.push(image),
+                        Err(error) => refused.push(format!("{name}: {error}")),
+                    },
                     Ok(Err(error)) => refused.push(format!("{name}: {error}")),
                     Err(error) => refused.push(format!("{name}: {error}")),
                 }

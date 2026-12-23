@@ -17,6 +17,8 @@ use tokio::sync::Semaphore;
 use crate::{api::runtime, config, profile::Shows};
 
 const MAX_DOWNLOAD_BYTES: usize = 25 * 1024 * 1024;
+/// Of an image on either side, in pixels. A larger one is never shown.
+pub const MAX_SIDE: u32 = 12_000;
 const MAX_PARALLEL_DOWNLOADS: usize = 8;
 /// Pixels kept in memory, about 280 covers. GPUI keeps as much again on the graphics card. By size and
 /// not by number, for a screenshot takes as much as four covers.
@@ -573,8 +575,8 @@ async fn fetch(
 fn decode(bytes: &[u8]) -> Result<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = Limits::default();
-    limits.max_image_width = Some(12_000);
-    limits.max_image_height = Some(12_000);
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
     reader.limits(limits);
     Ok(reader.decode()?)
 }

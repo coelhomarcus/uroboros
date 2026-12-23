@@ -165,7 +165,7 @@ impl SettingsView {
             ""
         };
         let description: SharedString = format!(
-            "O catálogo será apagado e trocado pelo backup de {} às {}: {}, {} e {}. \
+            "O catálogo será apagado e trocado pelo backup de {} às {}: {}, {}, {}, {} e {}. \
              Antes, o Uroboros guarda uma cópia do catálogo de agora entre as cópias automáticas, \
              para você poder voltar atrás.{settings}{images}",
             created.format("%d/%m/%Y"),
@@ -177,6 +177,8 @@ impl SettingsView {
                 "jogo das contas",
                 "jogos das contas"
             ),
+            format::count(backup.anime.len(), "anime", "animes"),
+            format::count(backup.manga.len(), "mangá", "mangás"),
         )
         .into();
         // Shared, not copied, because the dialog is built again on every frame.
@@ -414,7 +416,7 @@ fn write_backup(
             .and_then(|backup| kind.write(&backup))
             .map_err(|error| format!("Não foi possível montar a lista: {error}"))?,
     };
-    std::fs::write(path, content)
+    config::write_whole(path, content.as_bytes())
         .map(|()| 0)
         .map_err(|error| format!("Não foi possível salvar o arquivo: {error}"))
 }
