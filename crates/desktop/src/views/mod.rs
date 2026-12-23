@@ -26,6 +26,7 @@ pub mod manage;
 pub mod manga;
 pub mod manga_page;
 pub mod media_art;
+pub mod media_count;
 pub mod media_page;
 pub mod one_of;
 pub mod page_head;

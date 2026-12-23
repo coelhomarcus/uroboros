@@ -23,7 +23,7 @@ use crate::{
     views::{
         add_manga::AddManga,
         game_form::text_input,
-        page_head,
+        media_count, page_head,
         tiles::{self, Group, Head, PAGE_PADDING, Tile},
         watch_form::WatchForm,
     },
@@ -484,7 +484,8 @@ pub fn set_status(manga: &Manga, status: Option<MangaStatus>, window: &mut Windo
         return;
     };
     let mut input = manga.data.clone();
-    if status == Some(MangaStatus::Reading) && input.status != status {
+    // One already begun was not begun today.
+    if status == Some(MangaStatus::Reading) && input.status != status && input.progress == 0 {
         input.started_on = input.started_on.or(Some(Local::now().date_naive()));
     }
     input.status = status;
@@ -537,6 +538,7 @@ pub fn tile_menu(id: i64, read: Option<i64>, cx: &App) -> Menu {
         Menu::new()
             .min_w(px(220.))
             .submenu(IconName::Layers, "Situação", status_menu(&manga));
+    menu = media_count::menu_items(menu, MediaKind::Manga, id, cx);
     if let Some(entry) = entry.cloned() {
         menu = menu.submenu(IconName::Star, "Nota", rating_menu(entry));
     }

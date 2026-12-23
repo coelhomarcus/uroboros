@@ -5,12 +5,11 @@
 use crate::views::{
     add_anime::AddAnime,
     edit_media::{self, EditMedia},
-    media_page,
+    media_count, media_page,
 };
 
-use chrono::Local;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
+use gpui_kit::component::{Selectable as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Anime, AnimeStatus, MediaKind, WatchEntry};
 
@@ -32,8 +31,6 @@ use crate::{
 };
 
 const SECTION_GAP: Pixels = px(32.);
-/// Of the side of the buttons that count episodes.
-const STEP_BUTTON: f32 = 28.;
 
 pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(anime) = AppState::get(cx).anime(id).cloned() else {
@@ -68,7 +65,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
                 last.data.finished_on,
                 watches.len(),
             )),
-            None => progress(&anime, cx),
+            None => media_count::on_page(MediaKind::Anime, id, window, cx),
         },
         gear: gear(&anime).into_any_element(),
         synopsis: synopsis(&anime),
@@ -133,105 +130,6 @@ fn watch_again(anime: &Anime) -> Div {
                 anime::set_status(&again, Some(AnimeStatus::Watching), window, cx);
             }),
     )
-}
-
-/// How many episodes the user watched this time, and the buttons that count them.
-fn progress(anime: &Anime, cx: &App) -> Option<Div> {
-    let data = &anime.data;
-    // A count on its way: the next one waits for it.
-    let busy = AppState::get(cx).is_saving(MediaKind::Anime, anime.id);
-    let total = data.episodes;
-    let is_film = total == Some(1);
-    let label = match total {
-        Some(total) => format!("{} / {total}", data.progress),
-        None => data.progress.to_string(),
-    };
-    let id = anime.id;
-    (!is_film).then(|| {
-        h_flex()
-            .justify_between()
-            .gap_3()
-            .child(
-                v_flex()
-                    .child(
-                        div()
-                            .text_step(theme::LABEL)
-                            .text_color(color(theme::MUTED))
-                            .child("Episódios"),
-                    )
-                    .child(
-                        div()
-                            .text_step(theme::SECTION)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(theme::STRONG))
-                            .child(label),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_1()
-                    .child(
-                        icon_only(
-                            Button::new("episode-less").glassy(),
-                            IconName::Minus,
-                            STEP_BUTTON,
-                        )
-                        .tooltip("Um episódio a menos")
-                        .disabled(busy || data.progress == 0)
-                        .on_click(move |_, window, cx| count(id, -1, window, cx)),
-                    )
-                    .child(
-                        icon_only(
-                            Button::new("episode-more").glassy(),
-                            IconName::Plus,
-                            STEP_BUTTON,
-                        )
-                        .tooltip("Assisti mais um")
-                        .disabled(busy || total.is_some_and(|total| data.progress >= total))
-                        .on_click(move |_, window, cx| count(id, 1, window, cx)),
-                    ),
-            )
-    })
-}
-
-/// Counts an episode more or less. The first one puts the anime among those being watched, and the
-/// last one asks whether it was watched to its end: only the user records that.
-fn count(id: i64, by: i32, window: &mut Window, cx: &mut App) {
-    // What it is now, not what the page showed: a count may have come in since.
-    let Some(anime) = AppState::get(cx).anime(id).cloned() else {
-        return;
-    };
-    let mut input = anime.data.clone();
-    let counted = input.progress.saturating_add_signed(by);
-    input.progress = match input.episodes {
-        Some(total) => counted.min(total),
-        None => counted,
-    };
-    if input.progress == anime.data.progress {
-        return;
-    }
-    if by > 0 && input.status != Some(AnimeStatus::Watching) {
-        input.status = Some(AnimeStatus::Watching);
-        input.started_on = input.started_on.or(Some(Local::now().date_naive()));
-    }
-    let is_last = by > 0 && input.episodes == Some(input.progress);
-    save_media(
-        MediaKind::Anime,
-        id,
-        window,
-        cx,
-        move |api| async move { api.update_anime(id, input).await },
-        move |result, window, cx| {
-            let Ok(updated) = result else {
-                return;
-            };
-            let edit = crate::edit::Edit::from(updated.clone());
-            AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
-            if is_last {
-                WatchForm::open_new(&updated, window, cx);
-            }
-        },
-    );
 }
 
 /// What is done now and then: bringing it up to date, opening it on AniList, taking it out.

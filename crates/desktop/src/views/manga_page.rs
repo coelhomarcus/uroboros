@@ -5,12 +5,11 @@
 use crate::views::{
     add_manga::AddManga,
     edit_media::{self, EditMedia},
-    media_page,
+    media_count, media_page,
 };
 
-use chrono::Local;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
+use gpui_kit::component::{Selectable as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Manga, MangaStatus, MediaKind, ReadEntry};
 
@@ -32,8 +31,6 @@ use crate::{
 };
 
 const SECTION_GAP: Pixels = px(32.);
-/// Of the side of the buttons that count chapters.
-const STEP_BUTTON: f32 = 28.;
 
 pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(manga) = AppState::get(cx).manga(id).cloned() else {
@@ -71,7 +68,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
                 last.data.finished_on,
                 reads.len(),
             )),
-            None => progress(&manga, cx),
+            None => media_count::on_page(MediaKind::Manga, id, window, cx),
         },
         gear: gear(&manga).into_any_element(),
         synopsis: synopsis(&manga),
@@ -136,110 +133,6 @@ fn read_again(manga: &Manga) -> Div {
                 manga::set_status(&again, Some(MangaStatus::Reading), window, cx);
             }),
     )
-}
-
-/// How many chapters the user read this time, and the buttons that count them: volumes, for a light
-/// novel whose chapters nobody counts.
-fn progress(manga: &Manga, cx: &App) -> Option<Div> {
-    let data = &manga.data;
-    // A count on its way: the next one waits for it.
-    let busy = AppState::get(cx).is_saving(MediaKind::Manga, manga.id);
-    let total = data.total();
-    let (unit, fewer) = match data.counts_volumes() {
-        true => ("Volumes", "Um volume a menos"),
-        false => ("Capítulos", "Um capítulo a menos"),
-    };
-    let is_one_shot = total == Some(1);
-    let label = match total {
-        Some(total) => format!("{} / {total}", data.progress),
-        None => data.progress.to_string(),
-    };
-    let id = manga.id;
-    (!is_one_shot).then(|| {
-        h_flex()
-            .justify_between()
-            .gap_3()
-            .child(
-                v_flex()
-                    .child(
-                        div()
-                            .text_step(theme::LABEL)
-                            .text_color(color(theme::MUTED))
-                            .child(unit),
-                    )
-                    .child(
-                        div()
-                            .text_step(theme::SECTION)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(theme::STRONG))
-                            .child(label),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_1()
-                    .child(
-                        icon_only(
-                            Button::new("chapter-less").glassy(),
-                            IconName::Minus,
-                            STEP_BUTTON,
-                        )
-                        .tooltip(fewer)
-                        .disabled(busy || data.progress == 0)
-                        .on_click(move |_, window, cx| count(id, -1, window, cx)),
-                    )
-                    .child(
-                        icon_only(
-                            Button::new("chapter-more").glassy(),
-                            IconName::Plus,
-                            STEP_BUTTON,
-                        )
-                        .tooltip("Li mais um")
-                        .disabled(busy || total.is_some_and(|total| data.progress >= total))
-                        .on_click(move |_, window, cx| count(id, 1, window, cx)),
-                    ),
-            )
-    })
-}
-
-/// Counts a chapter more or less. The first one puts the manga among those being read, and the last
-/// one asks whether it was read to its end: only the user records that.
-fn count(id: i64, by: i32, window: &mut Window, cx: &mut App) {
-    // What it is now, not what the page showed: a count may have come in since.
-    let Some(manga) = AppState::get(cx).manga(id).cloned() else {
-        return;
-    };
-    let mut input = manga.data.clone();
-    let counted = input.progress.saturating_add_signed(by);
-    input.progress = match input.total() {
-        Some(total) => counted.min(total),
-        None => counted,
-    };
-    if input.progress == manga.data.progress {
-        return;
-    }
-    if by > 0 && input.status != Some(MangaStatus::Reading) {
-        input.status = Some(MangaStatus::Reading);
-        input.started_on = input.started_on.or(Some(Local::now().date_naive()));
-    }
-    let is_last = by > 0 && input.total() == Some(input.progress);
-    save_media(
-        MediaKind::Manga,
-        id,
-        window,
-        cx,
-        move |api| async move { api.update_manga(id, input).await },
-        move |result, window, cx| {
-            let Ok(updated) = result else {
-                return;
-            };
-            let edit = crate::edit::Edit::from(updated.clone());
-            AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
-            if is_last {
-                WatchForm::open_new_read(&updated, window, cx);
-            }
-        },
-    );
 }
 
 /// What is done now and then: bringing it up to date, opening it on AniList, taking it out.

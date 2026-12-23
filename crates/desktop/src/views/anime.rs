@@ -23,7 +23,7 @@ use crate::{
     views::{
         add_anime::AddAnime,
         game_form::text_input,
-        page_head,
+        media_count, page_head,
         tiles::{self, Group, Head, PAGE_PADDING, Tile},
         watch_form::WatchForm,
     },
@@ -504,7 +504,8 @@ pub fn set_status(anime: &Anime, status: Option<AnimeStatus>, window: &mut Windo
         return;
     };
     let mut input = anime.data.clone();
-    if status == Some(AnimeStatus::Watching) && input.status != status {
+    // One already begun was not begun today.
+    if status == Some(AnimeStatus::Watching) && input.status != status && input.progress == 0 {
         input.started_on = input.started_on.or(Some(Local::now().date_naive()));
     }
     input.status = status;
@@ -557,6 +558,7 @@ pub fn tile_menu(id: i64, watch: Option<i64>, cx: &App) -> Menu {
         Menu::new()
             .min_w(px(220.))
             .submenu(IconName::Layers, "Situação", status_menu(&anime));
+    menu = media_count::menu_items(menu, MediaKind::Anime, id, cx);
     if let Some(entry) = entry.cloned() {
         menu = menu.submenu(IconName::Star, "Nota", rating_menu(entry));
     }
