@@ -56,6 +56,7 @@ impl Backend {
             providers,
             syncs: sync::Running::default(),
             boxes_read: tokio::sync::watch::Sender::new(sync::BoxIndex::default()),
+            synced: tokio::sync::watch::Sender::new(()),
         };
         Self {
             router: routes::router(state.clone()),
@@ -91,6 +92,12 @@ impl Backend {
     /// The current phase and the last successful read, including for late subscribers.
     pub fn boxes_read(&self) -> tokio::sync::watch::Receiver<sync::BoxIndex> {
         self.state.boxes_read.subscribe()
+    }
+
+    /// Changes when the scheduled sync wrote to the catalogue, or learned that a sign-in expired or
+    /// works again: whoever shows them has to read them again.
+    pub fn synced(&self) -> tokio::sync::watch::Receiver<()> {
+        self.state.synced.subscribe()
     }
 
     /// Takes the settings the user saved, from the next request on.

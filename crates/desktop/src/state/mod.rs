@@ -20,7 +20,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, Global, SharedString, Task, Window,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task,
+    WeakEntity, Window,
 };
 use uroboros_backend::{Backend, config::ProviderSettings};
 use uroboros_shared::{
@@ -306,6 +307,8 @@ impl AppState {
                 Ok(backend) => {
                     let api = Api::new(backend.clone());
                     this.look_again_for_boxes(backend.boxes_read(), cx);
+                    // Before the syncs start, so that none ends unheard.
+                    this.follow_syncs(api.clone(), backend.synced(), cx);
                     backend.enable_boxes(this.config.show_3d_boxes);
                     runtime().spawn(backend.run_syncs());
                     runtime().spawn(backup::run_daily(api.clone()));
@@ -346,7 +349,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Fetches the library again. The current one stays on screen meanwhile.
     /// Applies changes the server confirmed, without reading the library again.
     pub fn apply(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
         let before = self.library.clone();
@@ -370,6 +372,7 @@ impl AppState {
         cx.notify();
     }
 
+    /// Fetches the library again. The current one stays on screen meanwhile.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.fetch(cx).detach();
     }
@@ -379,30 +382,15 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return Task::ready(Ok(()));
         };
-        let library = api.spawn(Api::library);
-        let integrations = api.spawn(Api::integrations);
         cx.spawn(async move |this, cx| {
-            let library = flatten(library.await);
-            let integrations = flatten(integrations.await);
+            let (library, integrations) = Self::read(&this, &api, cx).await;
             let outcome = library.as_ref().map(|_| ()).map_err(ApiError::clone);
             this.update(cx, |this, cx| {
                 // First: what is read next depends on which accounts are connected.
-                if let Ok(integrations) = integrations
-                    && this.integrations != integrations
-                {
-                    this.integrations = integrations;
-                    // A source connected now may have the logo none of the others had.
-                    this.page_art.clear();
-                }
+                this.take_integrations(integrations);
                 match library {
                     Ok(library) => {
-                        this.index = Index::of(&library);
-                        let before = std::mem::replace(&mut this.library, library);
-                        this.revision += 1;
-                        this.forget_old_presentations(&before, cx);
-                        this.phase = Phase::Ready;
-                        this.load_prices(cx);
-                        this.load_gallery_icons(cx);
+                        this.take_library(library, cx);
                         this.load_profiles(cx);
                         this.load_health(cx);
                         this.load_friends(cx).detach();
@@ -414,6 +402,74 @@ impl AppState {
             .ok();
             outcome
         })
+    }
+
+    /// The library and the integrations as they are now. An edit that lands while they are read may
+    /// not be in the answer, which would take it off the screen: they are read again.
+    async fn read(
+        this: &WeakEntity<Self>,
+        api: &Api,
+        cx: &mut AsyncApp,
+    ) -> (ApiResult<Library>, ApiResult<IntegrationStatus>) {
+        loop {
+            let revision = this.read_with(cx, |this, _| this.revision).ok();
+            let library = api.spawn(Api::library);
+            let integrations = api.spawn(Api::integrations);
+            let answer = (flatten(library.await), flatten(integrations.await));
+            let now = this.read_with(cx, |this, _| this.revision).ok();
+            if answer.0.is_err() || now == revision {
+                return answer;
+            }
+        }
+    }
+
+    fn take_integrations(&mut self, integrations: ApiResult<IntegrationStatus>) {
+        if let Ok(integrations) = integrations
+            && self.integrations != integrations
+        {
+            self.integrations = integrations;
+            // A source connected now may have the logo none of the others had.
+            self.page_art.clear();
+        }
+    }
+
+    fn take_library(&mut self, library: Library, cx: &mut Context<Self>) {
+        self.index = Index::of(&library);
+        let before = std::mem::replace(&mut self.library, library);
+        self.revision += 1;
+        self.forget_old_presentations(&before, cx);
+        self.phase = Phase::Ready;
+        self.load_prices(cx);
+        self.load_gallery_icons(cx);
+    }
+
+    /// Shows what the scheduled sync wrote, each time it did. Nobody is waiting for it: when it
+    /// changed nothing the page is left alone, and when it cannot be read what was there stays.
+    fn follow_syncs(
+        &mut self,
+        api: Api,
+        mut synced: tokio::sync::watch::Receiver<()>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            while synced.changed().await.is_ok() {
+                let (library, integrations) = Self::read(&this, &api, cx).await;
+                let shown = this.update(cx, |this, cx| {
+                    this.take_integrations(integrations);
+                    this.load_health(cx);
+                    match library {
+                        Ok(library) if this.library != library => this.take_library(library, cx),
+                        Ok(_) => {}
+                        Err(error) => tracing::warn!("cannot read what was synced: {error}"),
+                    }
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Refresh the names and pictures in the background. A failed provider

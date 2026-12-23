@@ -64,7 +64,11 @@ async fn scheduled_sync_reads_every_account_and_ignores_empty_ones() {
     .await;
     app.mock_psn().await;
     app.mock_vndb_list().await;
+    let mut told = app.backend.synced();
     sync::all(&app.state).await;
+    // The app shows what it wrote without being asked to read again.
+    assert!(told.has_changed().unwrap());
+    told.mark_unchanged();
     let synced = app.library().await;
     assert_eq!(synced.platform_games.len(), 6);
     assert_eq!(synced.finished, before.finished);
@@ -75,6 +79,7 @@ async fn scheduled_sync_reads_every_account_and_ignores_empty_ones() {
     app.mock_steam(json!([]), json!({})).await;
     sync::all(&app.state).await;
     assert_eq!(app.library().await.platform_games, synced.platform_games);
+    assert!(!told.has_changed().unwrap());
 }
 
 #[tokio::test]
@@ -98,8 +103,10 @@ async fn an_expired_playstation_sign_in_is_reported_until_it_works_again() {
         .respond_with(refuse)
         .mount(&app.providers)
         .await;
+    let told = app.backend.synced();
     sync::all(&app.state).await;
     assert!(expired().await);
+    assert!(told.has_changed().unwrap());
 
     app.providers.reset().await;
     app.mock_psn().await;

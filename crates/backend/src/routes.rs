@@ -46,6 +46,8 @@ pub struct AppState {
     pub providers: Providers,
     pub syncs: sync::Running,
     pub boxes_read: tokio::sync::watch::Sender<sync::BoxIndex>,
+    /// Changes each time a sync nobody asked for changed something.
+    pub synced: tokio::sync::watch::Sender<()>,
 }
 
 impl AppState {

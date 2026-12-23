@@ -162,15 +162,23 @@ pub async fn all(state: &AppState) {
         (Platform::Playstation, status.playstation),
         (Platform::Vndb, status.vndb),
     ];
+    let mut changed = false;
     for (platform, configured) in accounts {
         if !configured {
             continue;
         }
         match scheduled(state, platform).await {
-            Ok(Some(report)) => tracing::info!(?platform, ?report, "account synced"),
+            Ok(Some(report)) => {
+                changed = true;
+                tracing::info!(?platform, ?report, "account synced");
+            }
             Ok(None) => tracing::warn!(?platform, "empty account ignored by the scheduled sync"),
             Err(error) => tracing::warn!(?platform, %error, "scheduled sync failed"),
         }
+    }
+    // Once for all of them, so that they are read again once.
+    if changed || state.integrations().status() != status {
+        state.synced.send_replace(());
     }
 }
 
