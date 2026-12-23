@@ -1,6 +1,7 @@
-//! The gallery: every screenshot the user added, of games, anime and manga, the latest first and by
-//! month, as large as the window lets them be. One opens in the viewer, as large as it goes; they are
-//! narrowed down to those of the games, of the anime, of the manga or of one of them.
+//! The galleries: every image the user added to the games, the anime or the manga, each in its own
+//! tab, or to all of them, opened from the profile. The latest first and by month, as large as the
+//! window lets them be. One opens in the viewer, as large as it goes; they are narrowed down to those
+//! of one title, and that of everything to one of the groups too.
 
 use chrono::Local;
 use gpui_kit::assets::IconName;
@@ -12,7 +13,7 @@ use crate::{
     format,
     hint::Hint as _,
     menu::{Dropdown, Menu, MenuItem},
-    nav::Group,
+    nav::{Group, Route},
     state::AppState,
     theme::{self, TypeScale as _, color},
     views::{
@@ -25,16 +26,20 @@ use crate::{
 /// The narrowest a screenshot is on the wall; more fit as the window grows.
 const NARROWEST: Pixels = px(260.);
 const GAP: Pixels = px(14.);
+const EVERYTHING: &str = "Todas as capturas";
 /// Under each: what it is of, and when it came.
 const CAPTION: Pixels = px(44.);
 
-pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
-    let filter = w.use_keyed_state("gallery-filter", cx, |_, _| Album::All);
+/// The gallery of `group`, or that of everything.
+pub fn render(group: Option<Group>, w: &mut Window, cx: &mut App) -> AnyElement {
+    let whole = group.map_or(Album::All, Album::Of);
+    let key = group.map_or(Group::ALL.len(), |group| group as usize);
+    let filter = w.use_keyed_state(("gallery-filter", key), cx, |_, _| whole);
     let mut shown = *filter.read(cx);
     let mut album = gallery::album(shown, cx);
     if album.is_empty() {
         // One whose images are all gone shows everything again.
-        shown = Album::All;
+        shown = whole;
         album = gallery::album(shown, cx);
     }
     let source = Source::Album(shown);
@@ -43,7 +48,7 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
     let width = ((room - GAP * (columns as f32 - 1.)) / columns as f32).floor();
     let height = (width * 9. / 16.).floor();
 
-    let head = head(album.len(), shown, filter, cx);
+    let head = head(album.len(), group, shown, filter, cx);
     if album.is_empty() {
         return v_flex()
             .size_full()
@@ -51,8 +56,10 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
             .child(empty_state(
                 IconName::Camera,
                 "Nenhuma captura ainda",
-                "Elas entram pela engrenagem da página de um jogo, anime ou mangá, ou arrastando \
-             imagens até ela.",
+                format!(
+                    "Elas entram pela engrenagem da página de um {}, ou arrastando imagens até ela.",
+                    group.map_or("jogo, anime ou mangá", |group| group.names().0)
+                ),
             ))
             .into_any_element();
     }
@@ -80,13 +87,13 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
             .child(widgets::group_heading(None, month, count))
             .child(v_flex().gap(GAP).children(rows))
     });
-    let scroll = crate::nav::scroll_of(crate::nav::Route::Gallery, cx);
+    let scroll = crate::nav::scroll_of(group.map_or(Route::Captures, Route::Gallery), cx);
     div()
         .relative()
         .size_full()
         .child(
             v_flex()
-                .id("gallery-page")
+                .id(("gallery-page", key))
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
@@ -122,10 +129,17 @@ fn of_what(owners: &[GalleryOwner]) -> String {
 }
 
 /// The name of the page, how many images there are and of what, and the menu that narrows them down.
-fn head(count: usize, shown: Album, filter: Entity<Album>, cx: &mut App) -> Div {
+fn head(
+    count: usize,
+    within: Option<Group>,
+    shown: Album,
+    filter: Entity<Album>,
+    cx: &mut App,
+) -> Div {
     let state = AppState::get(cx);
     let mut owners: Vec<GalleryOwner> = (state.library.gallery.iter())
         .map(|image| image.owner)
+        .filter(|owner| within.is_none_or(|group| Group::of(*owner) == group))
         .collect();
     owners.sort_unstable();
     owners.dedup();
@@ -135,7 +149,8 @@ fn head(count: usize, shown: Album, filter: Entity<Album>, cx: &mut App) -> Div 
     named.sort_by_key(|(_, title)| format::fold(title));
     let every = |group: Group| format!("Todos os {}", group.names().1);
     let (label, icon) = match shown {
-        Album::All => ("Todas as capturas".to_owned(), IconName::LayoutGrid),
+        Album::All => (EVERYTHING.to_owned(), IconName::LayoutGrid),
+        Album::Of(_) if within.is_some() => (EVERYTHING.to_owned(), IconName::LayoutGrid),
         Album::Of(group) => (every(group), group.icon()),
         Album::One(owner) => (
             state.title_of(owner).unwrap_or_default().to_owned(),
@@ -145,6 +160,7 @@ fn head(count: usize, shown: Album, filter: Entity<Album>, cx: &mut App) -> Div 
     let captures = format::count(count, "captura", "capturas");
     let details = match shown {
         Album::One(_) => captures,
+        Album::Of(_) if owners.is_empty() => captures,
         Album::Of(group) => {
             owners.retain(|owner| Group::of(*owner) == group);
             format!("{captures} de {}", of_what(&owners))
@@ -178,11 +194,12 @@ fn head(count: usize, shown: Album, filter: Entity<Album>, cx: &mut App) -> Div 
                     .on_click(pick(album))
             };
             let menu = Menu::new().min_w(px(240.)).item(line(
-                "Todas as capturas".into(),
+                EVERYTHING.into(),
                 IconName::LayoutGrid,
-                Album::All,
+                within.map_or(Album::All, Album::Of),
             ));
-            // Each group under a line of its own, which has them all.
+            // Each group under a line of its own, which has them all: where there is only one, the
+            // line over it is that.
             Group::ALL.into_iter().fold(menu, |menu, group| {
                 let mut of_group = (named.iter())
                     .filter(|(owner, _)| Group::of(*owner) == group)
@@ -190,9 +207,9 @@ fn head(count: usize, shown: Album, filter: Entity<Album>, cx: &mut App) -> Div 
                 if of_group.peek().is_none() {
                     return menu;
                 }
-                let menu =
-                    menu.separator()
-                        .item(line(every(group), group.icon(), Album::Of(group)));
+                let menu = menu.separator().when(within.is_none(), |menu| {
+                    menu.item(line(every(group), group.icon(), Album::Of(group)))
+                });
                 of_group.fold(menu, |menu, (owner, title)| {
                     let owner = *owner;
                     menu.item(

@@ -89,7 +89,7 @@ pub fn section(cx: &mut App) -> Div {
                             .glassy()
                             .label("Abrir a galeria")
                             .on_click(|_, _, cx| {
-                                AppState::navigate(crate::nav::Route::Gallery, cx)
+                                AppState::navigate(crate::nav::Route::Captures, cx)
                             }),
                     )
                 }),

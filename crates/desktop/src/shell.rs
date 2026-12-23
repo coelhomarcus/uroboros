@@ -328,10 +328,10 @@ impl Shell {
         }
         match state.phase.clone() {
             Phase::Loading => match (route.tab(), route.section()) {
-                (Some(Tab::Profile), _) => {
+                (Some(Tab::Profile), _) if route == Route::Profile => {
                     crate::views::insights::loading(window, cx).into_any_element()
                 }
-                (_, Some(Section::Diary)) | (Some(Tab::Anime | Tab::Manga), _) => {
+                (_, Some(Section::Diary | Section::Anime | Section::Manga)) => {
                     page_head::skeleton(Shape::Portrait, window).into_any_element()
                 }
                 (_, Some(Section::Wishes)) => {
@@ -352,7 +352,10 @@ impl Shell {
             }
             Phase::Ready => match route {
                 Route::Profile => crate::views::insights::render(window, cx),
-                Route::Gallery => crate::views::gallery_page::render(window, cx),
+                Route::Captures => crate::views::gallery_page::render(None, window, cx),
+                Route::Gallery(group) => {
+                    crate::views::gallery_page::render(Some(group), window, cx)
+                }
                 Route::Anime | Route::AnimeShelf(_) => self.anime.clone().into_any_element(),
                 Route::AnimePage(id) => crate::views::anime_page::render(id, window, cx),
                 Route::Manga | Route::MangaShelf(_) => self.manga.clone().into_any_element(),
@@ -492,6 +495,9 @@ impl Render for Shell {
         let (last, t) = crate::motion::changed("route", route, crate::motion::PAGE, window, cx);
         let same_page = last.is_some_and(|old| {
             (old.tab(), old.section()) == (route.tab(), route.section())
+                // The images are a page of their own beside the profile, in no section.
+                && old != Route::Captures
+                && route != Route::Captures
                 && !old.is_page_of_one()
                 && !route.is_page_of_one()
         });

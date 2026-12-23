@@ -23,7 +23,7 @@ impl AppState {
         Self::navigate(target, cx);
     }
 
-    /// Opens a section of the games where it was left.
+    /// Opens a section of a tab where it was left.
     pub fn open_section(section: Section, cx: &mut App) {
         let state = Self::get(cx);
         let target = state.history.section_target(section, state.route);
