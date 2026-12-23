@@ -73,7 +73,7 @@ crates/
     src/logos.rs         The logos of the integrations, as app icons.
     src/menu.rs          Our menus (the gear of a page, a right click, the order of a list), drawn
                          as Steam draws its own: the kit's lines are too small.
-    src/nav.rs           The pages, the tab each one belongs to, the sections of the games' tab and
+    src/nav.rs           The pages, the tab each one belongs to, the sections of the tabs and
                          the history of the arrows.
     src/profile.rs       Who uses the app: a name and a picture over the accounts.
     src/shell.rs         The window: the title bar (tabs, and the icons to add a game, open the
@@ -99,7 +99,7 @@ crates/
                          and `duplicates.rs` the copies to merge, `drive.rs` the
                          backup on Google Drive), `activity.rs` what runs now,
                          `insights/` the profile on three columns, laid out as a console's user
-                         page, `gallery_page.rs` the gallery, `gallery.rs` its viewer and
+                         page, `gallery_page.rs` the galleries, `gallery.rs` their viewer and
                          `captures.rs` the "Capturas" of the page of a game, an anime or a manga.
                          `anime.rs` and `manga.rs` their walls, `anime_page.rs` and `manga_page.rs`
                          their pages, `add_anime.rs` and `add_manga.rs` the dialogs that find them,
@@ -125,13 +125,13 @@ backend's to use: the desktop only stores them (Credential Manager) and hands th
 ## Screens
 
 The desktop is divided as Steam is: the tab at the top decides what the page shows. The tabs are
-Perfil, Jogos, Animes and Mangás; the arrow beside Jogos opens its sections (Biblioteca, Lista de
-desejos, Galeria), and each section, as each tab, returns to the page it was left at. The accounts
-and the settings have a sidebar; every other page takes the whole window. A new page goes in
-`nav::Route`, with its tab, and its section when it belongs to the games. The title bar has, beside
-the tabs, a "+" that adds to what is in sight (an anime on Animes, a manga on Mangás, a wish on Lista
-de desejos, else the shelf of the diary open, else the backlog), the friends, the accounts and the
-settings.
+Perfil, Jogos, Animes and Mangás; the arrow beside each of the last three opens its sections
+(Biblioteca and Galeria, and Lista de desejos in Jogos), and each section, as each tab, returns to the
+page it was left at. The accounts and the settings have a sidebar; every other page takes the whole
+window. A new page goes in `nav::Route`, with its section, or its tab when that has none. The title
+bar has, beside the tabs, a "+" that adds to what is in sight (an anime on Animes, a manga on Mangás,
+a wish on Lista de desejos, else the shelf of the diary open, else the backlog), the friends, the
+accounts and the settings.
 
 - **Perfil** (`Tab::Profile`): who the user is and what they play, watch and read, on three columns
   (`views/insights/`), as a console lays out its user page: the header, "Jogando agora", "Assistindo
@@ -152,16 +152,20 @@ settings.
   game is there once, with the logos of the wishlists it is on, and when it comes out or what it
   costs. One of the catalogue opens its page in this tab (`Route::Wished`); any other, the dialog of
   its account (`views/wish_dialog.rs`). The total value of the wishes is at the right of its tabs.
-- **Galeria** (`Section::Gallery`): every image the user added to a game, an anime or a manga, on one
-  page without a sidebar (`views/gallery_page.rs`): the latest first, by month, with a kind or a
-  title to narrow them down to. They come from the gear of a page or are dropped on it. One opens
-  in the viewer, and a click on it there shows it alone over the whole window.
-- **Animes** (`Tab::Anime`): the anime, laid out as the diary (`views/anime.rs`): "Todos" and the
-  shelves Assistindo, Assistidos, Quero assistir, Pausados and Abandonados. Each season and each
-  film is an anime of its own, as AniList counts them. Its page (`anime_page.rs`) counts the
-  episodes watched; counting the last opens "Registrar assistido", which the user still saves.
-- **Mangás** (`Tab::Manga`): the same for manga, light novels and one-shots (`views/manga.rs`):
-  Lendo, Lidos, Quero ler, Pausados and Abandonados, and pages that count chapters.
+- **Galeria** (`Section::Gallery`): one in each of Jogos, Animes and Mangás, with only the images the
+  user added to what is of that tab, on one page without a sidebar (`views/gallery_page.rs`): the
+  latest first, by month, with a title to narrow them down to. That of everything
+  (`Route::Captures`), which narrows down to a kind too, opens from the screenshots of the profile
+  and belongs to its tab. The images come from the gear of a page or are dropped on it. One opens in
+  the viewer, and a click on it there shows it alone over the whole window.
+- **Animes** (`Tab::Anime`, its library `Section::Anime`): the anime, laid out as the diary
+  (`views/anime.rs`): "Todos" and the shelves Assistindo, Assistidos, Quero assistir, Pausados and
+  Abandonados. Each season and each film is an anime of its own, as AniList counts them. Its page
+  (`anime_page.rs`) counts the episodes watched; counting the last opens "Registrar assistido", which
+  the user still saves.
+- **Mangás** (`Tab::Manga`, its library `Section::Manga`): the same for manga, light novels and
+  one-shots (`views/manga.rs`): Lendo, Lidos, Quero ler, Pausados and Abandonados, and pages that count
+  chapters.
 
 The cover of an anime or a manga is MyAnimeList's when it has one, as published: AniList crops and
 tints its own, which stay only where MyAnimeList has none or has no Client ID. The tab "Arte" of
