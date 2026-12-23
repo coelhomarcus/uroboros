@@ -6,6 +6,7 @@ pub mod anime;
 pub mod anime_page;
 pub mod artwork_picker;
 pub mod box_picker;
+pub mod captures;
 pub mod collections;
 pub mod date_field;
 pub mod diary;

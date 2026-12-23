@@ -282,7 +282,7 @@ impl Db {
             insert_up_next(&mut transaction, &order).await?;
         }
         let gallery: Vec<GalleryImage> = (removed.gallery.iter())
-            .filter(|image| image.game_id == id)
+            .filter(|image| image.owner == GalleryOwner::Game(id))
             .cloned()
             .collect();
         insert_gallery(&mut transaction, &gallery).await?;

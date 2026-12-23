@@ -210,7 +210,7 @@ async fn anime_round_trip_through_a_backup() {
         )
         .await;
     let backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
-    assert_eq!(backup.version, 6);
+    assert_eq!(backup.version, 7);
     assert_eq!((backup.anime.len(), backup.watched.len()), (2, 1));
 
     let other = TestApp::new().await;
@@ -863,14 +863,27 @@ async fn a_removed_anime_or_manga_comes_back_with_its_records() {
     let manga_uri = format!("/api/manga/{}", manga.id);
     let _: Manga = app.ok(Method::PUT, &manga_uri, json!(again)).await;
 
+    for owner in [GalleryOwner::Anime(anime.id), GalleryOwner::Manga(manga.id)] {
+        let _: GalleryImage = app
+            .ok(
+                Method::POST,
+                &format!("/api/{}", owner.route()),
+                json!({ "hash": "a".repeat(64), "format": "png" }),
+            )
+            .await;
+    }
+
     let before: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
     let removed_anime = RemovedAnime {
         anime: before.anime[0].clone(),
         watched: before.watched.clone(),
+        // Only its own come back with it, whatever is handed in.
+        gallery: before.gallery.clone(),
     };
     let removed_manga = RemovedManga {
         manga: before.manga[0].clone(),
         read: before.read.clone(),
+        gallery: before.gallery.clone(),
     };
     assert_eq!((before.watched.len(), before.read.len()), (2, 2));
     let anime_uri = format!("/api/anime/{}", anime.id);
@@ -880,7 +893,7 @@ async fn a_removed_anime_or_manga_comes_back_with_its_records() {
     }
     let gone = app.library().await;
     assert!(gone.anime.is_empty() && gone.watched.is_empty());
-    assert!(gone.manga.is_empty() && gone.read.is_empty());
+    assert!(gone.manga.is_empty() && gone.read.is_empty() && gone.gallery.is_empty());
 
     let undo = [
         ("/api/anime/restore", json!(removed_anime)),

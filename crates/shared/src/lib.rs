@@ -1170,7 +1170,8 @@ pub struct Library {
     /// The games the user means to start next, the first first.
     #[serde(default)]
     pub up_next: Vec<i64>,
-    /// The user's own images, each game's in the order they were added.
+    /// The user's own images: those of the games, of the anime and of the manga, each gallery in the
+    /// order they were added.
     #[serde(default)]
     pub gallery: Vec<GalleryImage>,
     #[serde(default)]
@@ -1188,12 +1189,58 @@ pub struct Library {
 /// The kinds of file a gallery takes, by the extension its files are saved with.
 pub const GALLERY_FORMATS: [&str; 4] = ["png", "jpg", "webp", "gif"];
 
-/// A screenshot or image of a game the user added. The catalogue only names it: the file is kept by
+/// What an image of the gallery is of. The games come first, as the gallery lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum GalleryOwner {
+    #[serde(rename = "game_id")]
+    Game(i64),
+    #[serde(rename = "anime_id")]
+    Anime(i64),
+    #[serde(rename = "manga_id")]
+    Manga(i64),
+}
+
+impl GalleryOwner {
+    /// The route its images are added at.
+    pub fn route(self) -> String {
+        let (kind, id) = match self {
+            Self::Game(id) => ("games", id),
+            Self::Anime(id) => ("anime", id),
+            Self::Manga(id) => ("manga", id),
+        };
+        format!("{kind}/{id}/gallery")
+    }
+
+    pub fn game(self) -> Option<i64> {
+        match self {
+            Self::Game(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn anime(self) -> Option<i64> {
+        match self {
+            Self::Anime(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn manga(self) -> Option<i64> {
+        match self {
+            Self::Manga(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+/// A screenshot or image the user added of a game, an anime or a manga. The catalogue only names it: the file is kept by
 /// the desktop, named by `hash`, the SHA-256 of its bytes in lower-case hex, and `format`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GalleryImage {
     pub id: i64,
-    pub game_id: i64,
+    /// Written as `game_id`, `anime_id` or `manga_id`: before version 7 there was only the first.
+    #[serde(flatten)]
+    pub owner: GalleryOwner,
     pub hash: String,
     /// One of [`GALLERY_FORMATS`].
     pub format: String,
@@ -1216,7 +1263,7 @@ pub struct GalleryNote {
     pub note: String,
 }
 
-/// An image to add to the gallery of a game, already kept by the desktop.
+/// An image to add to a gallery, already kept by the desktop.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GalleryInput {
     pub hash: String,
@@ -1559,19 +1606,23 @@ pub struct RemovedGame {
     pub gallery: Vec<GalleryImage>,
 }
 
-/// An anime just removed from the catalogue, with its watches, for the user to take the removal back.
+/// An anime just removed from the catalogue, with its watches and images, for the user to take the removal back.
 /// Ids are kept, as in [`RemovedGame`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RemovedAnime {
     pub anime: Anime,
     pub watched: Vec<WatchEntry>,
+    #[serde(default)]
+    pub gallery: Vec<GalleryImage>,
 }
 
-/// A manga just removed from the catalogue, with its reads.
+/// A manga just removed from the catalogue, with its reads and images.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RemovedManga {
     pub manga: Manga,
     pub read: Vec<ReadEntry>,
+    #[serde(default)]
+    pub gallery: Vec<GalleryImage>,
 }
 
 /// An account game that stood for a game of the catalogue.
@@ -1851,8 +1902,9 @@ pub struct MatchReport {
 
 /// Version of [`Backup`] this build writes. Raise it when a change would make an older
 /// server read a backup wrongly; a server refuses backups newer than it knows. 6 brought the anime
-/// and the manga, which an older one would leave out without a word.
-pub const BACKUP_VERSION: u32 = 6;
+/// and the manga, which an older one would leave out without a word; 7, the images of both, which an
+/// older one cannot read.
+pub const BACKUP_VERSION: u32 = 7;
 
 /// Everything the database holds, as `GET /api/backup` returns it and `POST /api/restore`
 /// takes it back. Ids are kept, so the links between games, playthroughs and account games
@@ -1997,6 +2049,26 @@ mod tests {
             updated_at: now,
         });
         assert!(!manga.is_empty());
+    }
+
+    /// The images of games are written as they always were, so that older backups still read.
+    #[test]
+    fn an_image_says_what_it_is_of_by_the_name_of_its_id() {
+        let written = |id: &str| {
+            format!(
+                r#"{{"id":1,"{id}":7,"hash":"a","format":"png","added_at":"2026-12-21T00:00:00Z"}}"#
+            )
+        };
+        for (id, owner) in [
+            ("game_id", GalleryOwner::Game(7)),
+            ("anime_id", GalleryOwner::Anime(7)),
+            ("manga_id", GalleryOwner::Manga(7)),
+        ] {
+            let image: GalleryImage = serde_json::from_str(&written(id)).unwrap();
+            assert_eq!(image.owner, owner);
+            assert_eq!(serde_json::to_value(&image).unwrap()[id], 7);
+        }
+        assert!(serde_json::from_str::<GalleryImage>(&written("book_id")).is_err());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Where the window is: the pages, the history of the arrows and the tabs of the settings.
 
 use gpui_kit::{App, Context};
-use uroboros_shared::{GameStatus, MediaKind};
+use uroboros_shared::{GalleryOwner, GameStatus, MediaKind};
 
 use super::{AppState, Loaded, SettingsTab};
 use crate::nav::{Route, Section, Tab};
@@ -50,6 +50,15 @@ impl AppState {
             false => Route::Game(id),
         };
         Self::navigate(page, cx);
+    }
+
+    /// Opens the page of what an image of the gallery is of, in its tab.
+    pub fn open_owner(owner: GalleryOwner, cx: &mut App) {
+        match owner {
+            GalleryOwner::Game(id) => Self::open_game(id, cx),
+            GalleryOwner::Anime(id) => Self::navigate(Route::AnimePage(id), cx),
+            GalleryOwner::Manga(id) => Self::navigate(Route::MangaPage(id), cx),
+        }
     }
 
     pub fn forward(cx: &mut App) {

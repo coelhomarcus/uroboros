@@ -6,8 +6,8 @@
 use std::cmp::Reverse;
 
 use uroboros_shared::{
-    Anime, ChosenArtwork, Collection, FinishedEntry, GalleryImage, Game, Library, Manga, Platform,
-    PlatformGame, ReadEntry, WatchEntry,
+    Anime, ChosenArtwork, Collection, FinishedEntry, GalleryImage, GalleryOwner, Game, Library,
+    Manga, Platform, PlatformGame, ReadEntry, WatchEntry,
 };
 
 #[derive(Debug, Clone)]
@@ -34,20 +34,20 @@ pub enum Edit {
     CollectionRemoved(i64),
     /// The games to play next, in their new order.
     UpNext(Vec<i64>),
-    /// An image at the end of the gallery of its game.
+    /// An image at the end of its gallery.
     GalleryImage(GalleryImage),
     /// Its file stays in the store until nothing names it.
     GalleryImageRemoved(i64),
     /// An anime created or updated. Boxed, as a game is.
     Anime(Box<Anime>),
-    /// Its watches go with it.
+    /// Its watches and images go with it.
     AnimeRemoved(i64),
     Watch(WatchEntry),
     /// A new watch: the server also takes its anime off its shelf and starts its count over.
     WatchCreated(WatchEntry),
     WatchRemoved(i64),
     Manga(Box<Manga>),
-    /// Its reads go with it.
+    /// Its reads and images go with it.
     MangaRemoved(i64),
     Read(ReadEntry),
     /// A new read: the server also takes its manga off its shelf and starts its count over.
@@ -150,7 +150,7 @@ pub fn apply(library: &mut Library, edit: Edit) {
                 collection.tiers.remove(&id);
             }
             library.up_next.retain(|game| *game != id);
-            library.gallery.retain(|image| image.game_id != id);
+            (library.gallery).retain(|image| image.owner != GalleryOwner::Game(id));
             let mut removed = Vec::new();
             library.finished.retain(|entry| {
                 let keep = entry.data.game_id != id;
@@ -226,10 +226,9 @@ pub fn apply(library: &mut Library, edit: Edit) {
             {
                 // A note written keeps it where it is.
                 Some(known) => *known = image,
-                // The server lists them by game, each gallery in its order.
+                // The server lists them by what they are of, each gallery in its order.
                 None => {
-                    let at =
-                        (library.gallery).partition_point(|other| other.game_id <= image.game_id);
+                    let at = (library.gallery).partition_point(|other| other.owner <= image.owner);
                     library.gallery.insert(at, image);
                 }
             }
@@ -239,6 +238,7 @@ pub fn apply(library: &mut Library, edit: Edit) {
         Edit::AnimeRemoved(id) => {
             library.anime.retain(|anime| anime.id != id);
             library.watched.retain(|entry| entry.data.anime_id != id);
+            (library.gallery).retain(|image| image.owner != GalleryOwner::Anime(id));
         }
         Edit::Watch(entry) => put_watch(library, entry),
         Edit::WatchCreated(entry) => {
@@ -254,6 +254,7 @@ pub fn apply(library: &mut Library, edit: Edit) {
         Edit::MangaRemoved(id) => {
             library.manga.retain(|manga| manga.id != id);
             library.read.retain(|entry| entry.data.manga_id != id);
+            (library.gallery).retain(|image| image.owner != GalleryOwner::Manga(id));
         }
         Edit::Read(entry) => put_read(library, entry),
         Edit::ReadCreated(entry) => {
@@ -553,9 +554,9 @@ mod tests {
 
     #[test]
     fn new_images_go_at_the_end_of_their_gallery() {
-        let image = |id, game_id| GalleryImage {
+        let image = |id, game| GalleryImage {
             id,
-            game_id,
+            owner: GalleryOwner::Game(game),
             hash: "a".repeat(64),
             format: "png".into(),
             added_at: DateTime::UNIX_EPOCH,
@@ -574,6 +575,17 @@ mod tests {
         let ids: Vec<i64> = library.gallery.iter().map(|image| image.id).collect();
         assert_eq!(ids, [1, 3, 2]);
         assert_eq!(library.gallery[0].note, "Chefe final");
+        // Those of a manga come after those of any game, and go with it.
+        let mut page = image(4, 1);
+        page.owner = GalleryOwner::Manga(1);
+        apply(&mut library, Edit::from(page));
+        apply(&mut library, Edit::from(image(5, 9)));
+        let ids: Vec<i64> = library.gallery.iter().map(|image| image.id).collect();
+        assert_eq!(ids, [1, 3, 2, 5, 4]);
+        apply(&mut library, Edit::GalleryImageRemoved(5));
+        apply(&mut library, Edit::MangaRemoved(1));
+        let ids: Vec<i64> = library.gallery.iter().map(|image| image.id).collect();
+        assert_eq!(ids, [1, 3, 2]);
         apply(&mut library, Edit::GameRemoved(1));
         apply(&mut library, Edit::GalleryImageRemoved(2));
         assert!(library.gallery.is_empty());

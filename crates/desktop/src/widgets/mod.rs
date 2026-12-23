@@ -11,7 +11,7 @@ pub use highlight::highlight;
 mod titles;
 
 pub use art::{
-    Shape, artwork, aspect_ratio, avatar, cover, cover_image, game_icon, no_art, profile_picture,
+    Shape, artwork, aspect_ratio, avatar, cover, cover_image, no_art, owner_icon, profile_picture,
     whole,
 };
 pub use badges::{

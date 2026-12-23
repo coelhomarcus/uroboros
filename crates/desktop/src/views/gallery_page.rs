@@ -1,21 +1,22 @@
-//! The gallery: every screenshot the user added, of every game, the latest first and by month, as
-//! large as the window lets them be. One opens in the viewer, as large as it goes; a game narrows
-//! them down to its own.
+//! The gallery: every screenshot the user added, of games, anime and manga, the latest first and by
+//! month, as large as the window lets them be. One opens in the viewer, as large as it goes; they are
+//! narrowed down to those of the games, of the anime, of the manga or of one of them.
 
 use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{GalleryImage, Screenshot};
+use uroboros_shared::{GalleryImage, GalleryOwner, Screenshot};
 
 use crate::{
     format,
     hint::Hint as _,
     menu::{Dropdown, Menu, MenuItem},
+    nav::Group,
     state::AppState,
     theme::{self, TypeScale as _, color},
     views::{
-        gallery::{self, Source},
+        gallery::{self, Album, Source},
         tiles::PAGE_PADDING,
     },
     widgets::{self, Button, Glassy as _, empty_state},
@@ -24,26 +25,25 @@ use crate::{
 /// The narrowest a screenshot is on the wall; more fit as the window grows.
 const NARROWEST: Pixels = px(260.);
 const GAP: Pixels = px(14.);
-/// Under each: the game, and when it came.
+/// Under each: what it is of, and when it came.
 const CAPTION: Pixels = px(44.);
 
 pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
-    let filter = w.use_keyed_state("gallery-filter", cx, |_, _| None::<i64>);
-    let game = *filter.read(cx);
-    // A game whose images are all gone shows everything again.
-    let game = game
-        .filter(|id| (AppState::get(cx).library.gallery.iter()).any(|image| image.game_id == *id));
-    let album = gallery::album(game, cx);
-    let source = match game {
-        Some(id) => Source::Album(id),
-        None => Source::Everything,
-    };
+    let filter = w.use_keyed_state("gallery-filter", cx, |_, _| Album::All);
+    let mut shown = *filter.read(cx);
+    let mut album = gallery::album(shown, cx);
+    if album.is_empty() {
+        // One whose images are all gone shows everything again.
+        shown = Album::All;
+        album = gallery::album(shown, cx);
+    }
+    let source = Source::Album(shown);
     let room = w.viewport_size().width - PAGE_PADDING * 2. - theme::SCROLL_GUTTER;
     let columns = ((room + GAP) / (NARROWEST + GAP)).floor().max(1.) as usize;
     let width = ((room - GAP * (columns as f32 - 1.)) / columns as f32).floor();
     let height = (width * 9. / 16.).floor();
 
-    let head = head(album.len(), game, filter, cx);
+    let head = head(album.len(), shown, filter, cx);
     if album.is_empty() {
         return v_flex()
             .size_full()
@@ -51,7 +51,8 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
             .child(empty_state(
                 IconName::Camera,
                 "Nenhuma captura ainda",
-                "Elas entram pela engrenagem da página de um jogo, ou arrastando imagens até ela.",
+                "Elas entram pela engrenagem da página de um jogo, anime ou mangá, ou arrastando \
+             imagens até ela.",
             ))
             .into_any_element();
     }
@@ -102,65 +103,103 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// The name of the page, how many images there are and of how many games, and the game to narrow
-/// them down to.
-fn head(count: usize, game: Option<i64>, filter: Entity<Option<i64>>, cx: &mut App) -> Div {
-    let state = AppState::get(cx);
-    let mut games: Vec<i64> = state
-        .library
-        .gallery
-        .iter()
-        .map(|image| image.game_id)
+/// "3 jogos, 1 anime e 2 mangás": of how many of each there are images.
+fn of_what(owners: &[GalleryOwner]) -> String {
+    let mut parts: Vec<String> = (Group::ALL.into_iter())
+        .filter_map(|group| {
+            let count = (owners.iter())
+                .filter(|owner| Group::of(**owner) == group)
+                .count();
+            let (one, many) = group.names();
+            (count > 0).then(|| format::count(count, one, many))
+        })
         .collect();
-    games.sort_unstable();
-    games.dedup();
-    let mut named: Vec<(i64, String)> = (games.iter())
-        .filter_map(|id| Some((*id, state.game(*id)?.data.title.clone())))
+    match parts.pop() {
+        Some(last) if parts.is_empty() => last,
+        Some(last) => format!("{} e {last}", parts.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// The name of the page, how many images there are and of what, and the menu that narrows them down.
+fn head(count: usize, shown: Album, filter: Entity<Album>, cx: &mut App) -> Div {
+    let state = AppState::get(cx);
+    let mut owners: Vec<GalleryOwner> = (state.library.gallery.iter())
+        .map(|image| image.owner)
+        .collect();
+    owners.sort_unstable();
+    owners.dedup();
+    let mut named: Vec<(GalleryOwner, String)> = (owners.iter())
+        .filter_map(|owner| Some((*owner, state.title_of(*owner)?.to_owned())))
         .collect();
     named.sort_by_key(|(_, title)| format::fold(title));
-    let label = game
-        .and_then(|id| state.game(id))
-        .map_or_else(|| "Todos os jogos".to_owned(), |g| g.data.title.clone());
-    let details = match game {
-        Some(_) => format::count(count, "captura", "capturas"),
-        None => format!(
-            "{} de {}",
-            format::count(count, "captura", "capturas"),
-            format::count(named.len(), "jogo", "jogos")
+    let every = |group: Group| format!("Todos os {}", group.names().1);
+    let (label, icon) = match shown {
+        Album::All => ("Todas as capturas".to_owned(), IconName::LayoutGrid),
+        Album::Of(group) => (every(group), group.icon()),
+        Album::One(owner) => (
+            state.title_of(owner).unwrap_or_default().to_owned(),
+            Group::of(owner).icon(),
         ),
     };
-    let has_games = !named.is_empty();
+    let captures = format::count(count, "captura", "capturas");
+    let details = match shown {
+        Album::One(_) => captures,
+        Album::Of(group) => {
+            owners.retain(|owner| Group::of(*owner) == group);
+            format!("{captures} de {}", of_what(&owners))
+        }
+        Album::All if owners.is_empty() => captures,
+        Album::All => format!("{captures} de {}", of_what(&owners)),
+    };
+    let has_any = !named.is_empty();
     let picker = Dropdown::new(
-        "gallery-game",
+        "gallery-of",
         move |is_open| {
-            Button::new("gallery-game-button")
-                .icon(IconName::Gamepad2)
+            Button::new("gallery-of-button")
+                .icon(icon)
                 .label(label.clone())
                 .dropdown_caret(true)
                 .glassy_open(is_open)
         },
         move |_, _| {
-            let pick = |id: Option<i64>| {
+            let pick = |album: Album| {
                 let filter = filter.clone();
                 move |_: &mut Window, cx: &mut App| {
                     filter.update(cx, |shown, cx| {
-                        *shown = id;
+                        *shown = album;
                         cx.notify();
                     })
                 }
             };
-            let every = MenuItem::new("Todos os jogos", IconName::LayoutGrid)
-                .checked(game.is_none())
-                .on_click(pick(None));
-            let menu = Menu::new().min_w(px(240.)).item(every).separator();
-            named.iter().fold(menu, |menu, (id, title)| {
-                let game_id = *id;
-                menu.item(
-                    MenuItem::new(title.clone(), IconName::Gamepad2)
-                        .picture(move |cx| widgets::game_icon(game_id, px(16.), cx))
-                        .checked(game == Some(game_id))
-                        .on_click(pick(Some(game_id))),
-                )
+            let line = |label: String, icon, album: Album| {
+                MenuItem::new(label, icon)
+                    .checked(shown == album)
+                    .on_click(pick(album))
+            };
+            let menu = Menu::new().min_w(px(240.)).item(line(
+                "Todas as capturas".into(),
+                IconName::LayoutGrid,
+                Album::All,
+            ));
+            // Each group under a line of its own, which has them all.
+            Group::ALL.into_iter().fold(menu, |menu, group| {
+                let mut of_group = (named.iter())
+                    .filter(|(owner, _)| Group::of(*owner) == group)
+                    .peekable();
+                if of_group.peek().is_none() {
+                    return menu;
+                }
+                let menu =
+                    menu.separator()
+                        .item(line(every(group), group.icon(), Album::Of(group)));
+                of_group.fold(menu, |menu, (owner, title)| {
+                    let owner = *owner;
+                    menu.item(
+                        line(title.clone(), group.icon(), Album::One(owner))
+                            .picture(move |cx| widgets::owner_icon(owner, px(16.), cx)),
+                    )
+                })
             })
         },
     );
@@ -180,10 +219,10 @@ fn head(count: usize, game: Option<i64>, filter: Entity<Option<i64>>, cx: &mut A
                 )
                 .child(div().text_color(color(theme::MUTED)).child(details)),
         )
-        .when(has_games, |el| el.child(picker))
+        .when(has_any, |el| el.child(picker))
 }
 
-/// A screenshot of the wall, over the game it is of and when it came. A click opens the viewer at it.
+/// A screenshot of the wall, over what it is of and when it came. A click opens the viewer at it.
 fn card(
     index: usize,
     image: &GalleryImage,
@@ -193,16 +232,15 @@ fn card(
     height: Pixels,
     cx: &mut App,
 ) -> Div {
-    let state = AppState::get(cx);
-    let game = image.game_id;
-    let title = (state.game(game))
-        .map(|game| game.data.title.clone())
-        .unwrap_or_default();
+    let owner = image.owner;
+    let title = (AppState::get(cx).title_of(owner))
+        .unwrap_or_default()
+        .to_owned();
     let added = image.added_at.with_timezone(&Local);
     let note = image.note.clone();
     let id = image.id as u64;
     let source = source.clone();
-    let icon = widgets::game_icon(game, px(16.), cx);
+    let icon = widgets::owner_icon(owner, px(16.), cx);
     v_flex()
         .flex_none()
         .w(width)
@@ -246,7 +284,7 @@ fn card(
                         .text_color(color(theme::TEXT))
                         .cursor_pointer()
                         .hover(|this| this.text_color(color(theme::STRONG)))
-                        .on_click(move |_, _, cx| AppState::open_game(game, cx))
+                        .on_click(move |_, _, cx| AppState::open_owner(owner, cx))
                         .child(icon)
                         .child(div().min_w_0().truncate().child(title)),
                 )
@@ -263,4 +301,20 @@ fn card(
                         )),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GalleryOwner, of_what};
+
+    #[test]
+    fn says_of_how_many_of_each_there_are_images() {
+        let (game, anime) = (GalleryOwner::Game, GalleryOwner::Anime);
+        assert_eq!(of_what(&[game(1)]), "1 jogo");
+        assert_eq!(of_what(&[game(1), anime(1), anime(2)]), "1 jogo e 2 animes");
+        assert_eq!(
+            of_what(&[game(1), anime(1), GalleryOwner::Manga(1)]),
+            "1 jogo, 1 anime e 1 mangá"
+        );
+    }
 }

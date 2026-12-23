@@ -9,8 +9,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
-    AccountList, FinishedEntry, Game, GameStatus, Platform, PlatformGame, PricePoint, Reviews,
-    StorePrice,
+    AccountList, FinishedEntry, GalleryOwner, Game, GameStatus, Platform, PlatformGame, PricePoint,
+    Reviews, StorePrice,
 };
 
 use crate::{
@@ -20,6 +20,7 @@ use crate::{
     state::{AppState, Presentation},
     theme::{self, TypeScale as _, color},
     views::{
+        captures,
         diary::{show_collection, show_genre},
         friends, manage,
     },
@@ -28,7 +29,6 @@ use crate::{
 
 mod about;
 mod achievements;
-pub(crate) mod album;
 pub(crate) mod banner;
 mod diary;
 mod facts;
@@ -105,7 +105,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let shots = presentation
         .as_ref()
         .and_then(|entry| screenshots(subject.clone(), entry.clone(), room.text, cx));
-    let mine = album::my_images(id, room.text, cx);
+    let mine = captures::section(GalleryOwner::Game(id), room.text, cx);
     let announced = news(steam_app, room.text, window, cx);
     let content = (showcase.as_ref())
         .and_then(|showcase| store_page::dlcs(id.to_string(), showcase, &accounts, window, cx));

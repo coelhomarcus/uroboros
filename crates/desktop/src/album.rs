@@ -1,7 +1,7 @@
-//! The user's own screenshots and images of their games, kept in `gallery\` beside the catalogue.
+//! The user's own screenshots and images of their games, anime and manga, kept in `gallery\` beside the catalogue.
 //!
 //! Each file is named by the SHA-256 of its bytes and never changes once written, so the same image is
-//! kept once however many games have it, and every automatic copy of the catalogue still finds the
+//! kept once however many of them have it, and every automatic copy of the catalogue still finds the
 //! files it names: those copies are JSON only. A file goes only when neither the catalogue nor any
 //! kept copy names it ([`prune`]). A backup the user saves to take elsewhere is a zip of the JSON and
 //! the files it names ([`write_zip`]), and restoring one brings them back ([`read_zip`]). The zip
@@ -295,7 +295,7 @@ mod tests {
     fn image(bytes: &[u8], game_id: i64) -> GalleryImage {
         GalleryImage {
             id: game_id,
-            game_id,
+            owner: uroboros_shared::GalleryOwner::Game(game_id),
             hash: digest(bytes),
             format: "png".into(),
             added_at: chrono::DateTime::UNIX_EPOCH,

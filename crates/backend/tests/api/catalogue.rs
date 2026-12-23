@@ -159,7 +159,7 @@ async fn merging_folds_a_duplicate_into_the_game_kept() {
     assert_eq!(library.collections[0].game_ids, [keep.id]);
     assert_eq!(library.up_next, [keep.id]);
     assert_eq!(library.gallery.len(), 1);
-    assert_eq!(library.gallery[0].game_id, keep.id);
+    assert_eq!(library.gallery[0].owner.game(), Some(keep.id));
 
     let (status, _) = app
         .send(Method::POST, &uri, json!({ "from": [] }).to_string().into())
@@ -246,7 +246,7 @@ async fn a_removed_game_comes_back_whole() {
         collections: before.collections.clone(),
         up_next: before.up_next.clone(),
         gallery: (before.gallery.iter())
-            .filter(|image| image.game_id == echoes)
+            .filter(|image| image.owner == GalleryOwner::Game(echoes))
             .cloned()
             .collect(),
     };
@@ -498,7 +498,10 @@ async fn the_gallery_names_the_files_of_the_user_in_the_order_they_came() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let gallery = app.library().await.gallery;
-    let of_first: Vec<&GalleryImage> = gallery.iter().filter(|i| i.game_id == first).collect();
+    let of_first: Vec<&GalleryImage> = gallery
+        .iter()
+        .filter(|i| i.owner.game() == Some(first))
+        .collect();
     assert_eq!(of_first.len(), 3);
     assert_eq!(of_first[1].file_name(), format!("{}.jpg", digest("f")));
 
@@ -549,7 +552,7 @@ async fn the_gallery_names_the_files_of_the_user_in_the_order_they_came() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let gallery = app.library().await.gallery;
     assert_eq!(gallery.len(), 1);
-    assert_eq!(gallery[0].game_id, second);
+    assert_eq!(gallery[0].owner.game(), Some(second));
 }
 
 #[tokio::test]

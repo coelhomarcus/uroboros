@@ -98,7 +98,7 @@ impl Db {
         found(result.rows_affected(), "manga")
     }
 
-    /// Puts back a manga the user has just removed, with its reads, as it was: the undo of a removal,
+    /// Puts back a manga the user has just removed, with its reads and images, as it was: the undo of a removal,
     /// an explicit action of the user like any other that writes reads. One added again since is not
     /// put beside itself.
     pub async fn restore_manga(&self, removed: &RemovedManga) -> Result<()> {
@@ -111,6 +111,8 @@ impl Db {
             .cloned()
             .collect();
         insert_reads(&mut transaction, &read).await?;
+        let gallery = images_of(&removed.gallery, GalleryOwner::Manga(id));
+        insert_gallery(&mut transaction, &gallery).await?;
         transaction.commit().await?;
         Ok(())
     }
@@ -231,7 +233,7 @@ impl Db {
         found(result.rows_affected(), "anime")
     }
 
-    /// Puts back an anime the user has just removed, with its watches, as [`Self::restore_manga`]
+    /// Puts back an anime the user has just removed, with its watches and images, as [`Self::restore_manga`]
     /// does.
     pub async fn restore_anime(&self, removed: &RemovedAnime) -> Result<()> {
         let id = removed.anime.id;
@@ -243,6 +245,8 @@ impl Db {
             .cloned()
             .collect();
         insert_watches(&mut transaction, &watched).await?;
+        let gallery = images_of(&removed.gallery, GalleryOwner::Anime(id));
+        insert_gallery(&mut transaction, &gallery).await?;
         transaction.commit().await?;
         Ok(())
     }
@@ -295,6 +299,13 @@ impl Db {
             .await?;
         found(result.rows_affected(), "watch")
     }
+}
+
+fn images_of(gallery: &[GalleryImage], owner: GalleryOwner) -> Vec<GalleryImage> {
+    (gallery.iter())
+        .filter(|image| image.owner == owner)
+        .cloned()
+        .collect()
 }
 
 pub(super) async fn fetch_anime(connection: &mut SqliteConnection, id: i64) -> Result<Anime> {

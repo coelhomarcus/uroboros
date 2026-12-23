@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{GameInput, Platform};
+use uroboros_shared::{GalleryOwner, GameInput, Platform};
 
 use super::placeholder;
 use crate::{
@@ -373,9 +373,51 @@ pub fn profile_picture(shown: &profile::Shown, cx: &mut App) -> AnyElement {
     }
 }
 
+/// What an image of the gallery is of, small and square beside its name: the icon of a game, the cover
+/// of an anime or a manga.
+pub fn owner_icon(owner: GalleryOwner, size: Pixels, cx: &mut App) -> AnyElement {
+    let state = crate::state::AppState::get(cx);
+    let cover = match owner {
+        GalleryOwner::Game(id) => return game_icon(id, size, cx),
+        GalleryOwner::Anime(id) => (state.anime(id)).map(|anime| {
+            let data = &anime.data;
+            (
+                data.title.clone(),
+                data.cover_url.clone(),
+                data.cover_explicit,
+            )
+        }),
+        GalleryOwner::Manga(id) => (state.manga(id)).map(|manga| {
+            let data = &manga.data;
+            (
+                data.title.clone(),
+                data.cover_url.clone(),
+                data.cover_explicit,
+            )
+        }),
+    };
+    let frame = div()
+        .flex_none()
+        .size(size)
+        .rounded(theme::RADIUS_XS)
+        .overflow_hidden();
+    match cover {
+        Some((title, Some(url), explicit)) => {
+            frame.child(cover_image(&title, Some(&url), explicit, size, cx).size_full())
+        }
+        // The small cover of what has none is that of a game.
+        _ => frame.child(
+            Icon::new(crate::nav::Group::of(owner).icon())
+                .size(size)
+                .text_color(color(theme::MUTED)),
+        ),
+    }
+    .into_any_element()
+}
+
 /// The icon of a game, small and square, beside its name where the name is small: the one
 /// SteamGridDB draws, else its cover, cut square.
-pub fn game_icon(game_id: i64, size: Pixels, cx: &mut App) -> AnyElement {
+fn game_icon(game_id: i64, size: Pixels, cx: &mut App) -> AnyElement {
     let state = crate::state::AppState::get(cx);
     let icon = state.icons.get(&game_id).cloned().flatten();
     let data = state.game(game_id).map(|game| game.data.clone());

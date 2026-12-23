@@ -2,8 +2,8 @@
 
 use gpui_kit::{App, SharedString, Window};
 use uroboros_shared::{
-    AddPlatformGame, GameInput, GameLink, HidePlatformGame, LogoPlace, MediaKind, Platform,
-    PlatformGame, RemovedAnime, RemovedGame, RemovedManga,
+    AddPlatformGame, GalleryOwner, GameInput, GameLink, HidePlatformGame, LogoPlace, MediaKind,
+    Platform, PlatformGame, RemovedAnime, RemovedGame, RemovedManga,
 };
 
 use super::{AppState, flatten, notify_error};
@@ -149,10 +149,7 @@ fn removed_game(id: i64, state: &AppState) -> Option<RemovedGame> {
             true => library.up_next.clone(),
             false => Vec::new(),
         },
-        gallery: (library.gallery.iter())
-            .filter(|image| image.game_id == id)
-            .cloned()
-            .collect(),
+        gallery: state.images_of(GalleryOwner::Game(id)),
     })
 }
 
@@ -193,14 +190,19 @@ pub fn remove_game(id: i64, window: &mut Window, cx: &mut App) {
 }
 
 /// Removes an anime from the catalogue, and lets the user take it back while the toast is there, with its
-/// watches.
+/// watches and images.
 pub fn remove_anime(id: i64, window: &mut Window, cx: &mut App) {
     let state = AppState::get(cx);
     let Some(anime) = state.anime(id).cloned() else {
         return;
     };
     let watched = state.watches_of(id).cloned().collect();
-    let removed = RemovedAnime { anime, watched };
+    let gallery = state.images_of(GalleryOwner::Anime(id));
+    let removed = RemovedAnime {
+        anime,
+        watched,
+        gallery,
+    };
     submit(
         window,
         cx,
@@ -222,8 +224,10 @@ pub fn remove_anime(id: i64, window: &mut Window, cx: &mut App) {
                     move |api| async move {
                         api.restore_anime(&removed).await?;
                         let watched = removed.watched.into_iter().map(Edit::Watch);
+                        let gallery = removed.gallery.into_iter().map(Edit::from);
                         Ok(std::iter::once(Edit::from(removed.anime))
                             .chain(watched)
+                            .chain(gallery)
                             .collect::<Vec<_>>())
                     },
                 );
@@ -234,14 +238,19 @@ pub fn remove_anime(id: i64, window: &mut Window, cx: &mut App) {
 }
 
 /// Removes a manga from the catalogue, and lets the user take it back while the toast is there, with its
-/// reads.
+/// reads and images.
 pub fn remove_manga(id: i64, window: &mut Window, cx: &mut App) {
     let state = AppState::get(cx);
     let Some(manga) = state.manga(id).cloned() else {
         return;
     };
     let read = state.reads_of(id).cloned().collect();
-    let removed = RemovedManga { manga, read };
+    let gallery = state.images_of(GalleryOwner::Manga(id));
+    let removed = RemovedManga {
+        manga,
+        read,
+        gallery,
+    };
     submit(
         window,
         cx,
@@ -263,8 +272,10 @@ pub fn remove_manga(id: i64, window: &mut Window, cx: &mut App) {
                     move |api| async move {
                         api.restore_manga(&removed).await?;
                         let read = removed.read.into_iter().map(Edit::Read);
+                        let gallery = removed.gallery.into_iter().map(Edit::from);
                         Ok(std::iter::once(Edit::from(removed.manga))
                             .chain(read)
+                            .chain(gallery)
                             .collect::<Vec<_>>())
                     },
                 );

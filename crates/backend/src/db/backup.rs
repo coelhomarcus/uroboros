@@ -88,11 +88,11 @@ impl Db {
     pub async fn restore(&self, backup: &Backup) -> Result<()> {
         let mut transaction = self.write().await?;
         for delete in [
+            "DELETE FROM gallery_images",
             "DELETE FROM manga_reads",
             "DELETE FROM manga",
             "DELETE FROM anime_watches",
             "DELETE FROM anime",
-            "DELETE FROM gallery_images",
             "DELETE FROM up_next",
             "DELETE FROM collection_games",
             "DELETE FROM collections",
@@ -196,13 +196,13 @@ impl Db {
 
         insert_up_next(&mut transaction, &backup.up_next).await?;
 
-        // In the order of the backup, which is that of each gallery.
-        insert_gallery(&mut transaction, &backup.gallery).await?;
-
         insert_anime(&mut transaction, &backup.anime).await?;
         insert_watches(&mut transaction, &backup.watched).await?;
         insert_manga(&mut transaction, &backup.manga).await?;
         insert_reads(&mut transaction, &backup.read).await?;
+
+        // After all it may be of, and in the order of the backup, which is that of each gallery.
+        insert_gallery(&mut transaction, &backup.gallery).await?;
 
         transaction.commit().await?;
         Ok(())
@@ -285,11 +285,14 @@ pub(super) async fn insert_gallery(
     let images: Vec<(usize, &GalleryImage)> = images.iter().enumerate().collect();
     for chunk in images.chunks(INSERT_CHUNK) {
         let mut insert = QueryBuilder::new(
-            "INSERT INTO gallery_images (id, game_id, hash, format, position, added_at, note) ",
+            "INSERT INTO gallery_images (id, game_id, anime_id, manga_id, hash, format, position,
+                 added_at, note) ",
         );
         insert.push_values(chunk, |mut row, (position, image)| {
             row.push_bind(image.id)
-                .push_bind(image.game_id)
+                .push_bind(image.owner.game())
+                .push_bind(image.owner.anime())
+                .push_bind(image.owner.manga())
                 .push_bind(&image.hash)
                 .push_bind(&image.format)
                 .push_bind(*position as i64 + 1)

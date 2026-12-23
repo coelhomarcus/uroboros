@@ -18,11 +18,11 @@ use sqlx::{
 use uroboros_shared::{
     AccountArtwork, AccountList, Anime, AnimeFormat, AnimeInput, AnimeSeason, AnimeStatus,
     ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork, Collection, Completion,
-    FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game, GameInput, GameStatus,
-    HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace, Manga, MangaFormat,
-    MangaInput, MangaStatus, MediaKind, Medium, OfferPrice, PageArt, Platform, PlatformGame,
-    PlayStationOffer, PricePoint, ReadEntry, ReadInput, Release, RemovedAnime, RemovedGame,
-    RemovedManga, StorePrice, Tier, TimeToBeat, WatchEntry, WatchInput,
+    FinishedEntry, FinishedInput, GalleryImage, GalleryInput, GalleryOwner, Game, GameInput,
+    GameStatus, HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace, Manga,
+    MangaFormat, MangaInput, MangaStatus, MediaKind, Medium, OfferPrice, PageArt, Platform,
+    PlatformGame, PlayStationOffer, PricePoint, ReadEntry, ReadInput, Release, RemovedAnime,
+    RemovedGame, RemovedManga, StorePrice, Tier, TimeToBeat, WatchEntry, WatchInput,
 };
 
 use crate::{
@@ -90,6 +90,7 @@ mod media;
 use backup::*;
 use collections::*;
 use games::*;
+use media::*;
 
 #[derive(Clone)]
 pub struct Db {
@@ -564,7 +565,9 @@ fn found(rows: u64, what: &'static str) -> Result<()> {
 #[derive(FromRow)]
 struct GalleryRow {
     id: i64,
-    game_id: i64,
+    game_id: Option<i64>,
+    anime_id: Option<i64>,
+    manga_id: Option<i64>,
     hash: String,
     format: String,
     added_at: DateTime<Utc>,
@@ -573,9 +576,15 @@ struct GalleryRow {
 
 impl From<GalleryRow> for GalleryImage {
     fn from(row: GalleryRow) -> Self {
+        // The table checks that one of the three is there.
+        let owner = match (row.anime_id, row.manga_id) {
+            (Some(id), _) => GalleryOwner::Anime(id),
+            (_, Some(id)) => GalleryOwner::Manga(id),
+            _ => GalleryOwner::Game(row.game_id.unwrap_or_default()),
+        };
         Self {
             id: row.id,
-            game_id: row.game_id,
+            owner,
             hash: row.hash,
             format: row.format,
             added_at: row.added_at,
@@ -588,10 +597,9 @@ impl From<GalleryRow> for GalleryImage {
 mod tests {
     use super::*;
 
-    /// Making the table of the games again must keep every game and what refers to it, and its
-    /// foreign keys must still cascade afterwards.
-    #[tokio::test]
-    async fn the_status_ongoing_keeps_the_games_and_what_refers_to_them() {
+    /// A database in memory with the migrations up to `last` applied, for what is written before a
+    /// later one, and the way to apply the rest.
+    async fn migrated_to(last: i64) -> SqlitePool {
         let options = SqliteConnectOptions::from_str("sqlite::memory:")
             .unwrap()
             .foreign_keys(true);
@@ -602,23 +610,63 @@ mod tests {
             .connect_with(options)
             .await
             .unwrap();
-        let migrations = sqlx::migrate!();
-        let run = |range: std::ops::RangeInclusive<i64>| {
-            let pool = pool.clone();
-            let sql: Vec<String> = (migrations.iter())
-                .filter(|migration| range.contains(&migration.version))
-                .map(|migration| migration.sql.as_str().to_owned())
-                .collect();
-            async move {
-                for sql in sql {
-                    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-                        .execute(&pool)
-                        .await
-                        .unwrap();
-                }
+        run(&pool, 1..=last).await;
+        pool
+    }
+
+    async fn run(pool: &SqlitePool, range: std::ops::RangeInclusive<i64>) {
+        for migration in sqlx::migrate!().iter() {
+            if range.contains(&migration.version) {
+                sqlx::raw_sql(sqlx::AssertSqlSafe(migration.sql.as_str().to_owned()))
+                    .execute(pool)
+                    .await
+                    .unwrap();
             }
-        };
-        run(1..=15).await;
+        }
+    }
+
+    /// The images there were stay with their games, in their order and with their notes, once the
+    /// gallery takes those of anime and manga; and an image is of one thing alone.
+    #[tokio::test]
+    async fn the_gallery_of_media_keeps_the_images_of_the_games() {
+        let pool = migrated_to(25).await;
+        sqlx::raw_sql(
+            "INSERT INTO games (id, title, created_at, updated_at)
+                 VALUES (7, 'Celeste', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+             INSERT INTO gallery_images (id, game_id, hash, format, position, added_at, note)
+                 VALUES (3, 7, printf('%064d', 1), 'png', 2, '2026-01-02T00:00:00Z', 'segunda'),
+                        (4, 7, printf('%064d', 2), 'gif', 1, '2026-01-03T00:00:00Z', 'primeira');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        run(&pool, 26..=i64::MAX).await;
+
+        let db = Db { pool: pool.clone() };
+        let gallery = db.library().await.unwrap().gallery;
+        let kept: Vec<(i64, GalleryOwner, &str)> = (gallery.iter())
+            .map(|image| (image.id, image.owner, image.note.as_str()))
+            .collect();
+        let game = GalleryOwner::Game(7);
+        assert_eq!(kept, [(4, game, "primeira"), (3, game, "segunda")]);
+
+        for wrong in [
+            "UPDATE gallery_images SET game_id = NULL",
+            "INSERT INTO anime (id, title, created_at, updated_at)
+                 VALUES (1, 'Frieren', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+             UPDATE gallery_images SET anime_id = 1",
+        ] {
+            assert!(sqlx::raw_sql(wrong).execute(&pool).await.is_err());
+        }
+        db.delete_game(7).await.unwrap();
+        assert!(db.library().await.unwrap().gallery.is_empty());
+    }
+
+    /// Making the table of the games again must keep every game and what refers to it, and its
+    /// foreign keys must still cascade afterwards.
+    #[tokio::test]
+    async fn the_status_ongoing_keeps_the_games_and_what_refers_to_them() {
+        let pool = migrated_to(15).await;
         sqlx::raw_sql(
             "INSERT INTO games (id, title, status, created_at, updated_at, logo_url)
                  VALUES (7, 'Minecraft', 'playing', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',
@@ -629,7 +677,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        run(16..=i64::MAX).await;
+        run(&pool, 16..=i64::MAX).await;
 
         let db = Db { pool: pool.clone() };
         let library = db.library().await.unwrap();

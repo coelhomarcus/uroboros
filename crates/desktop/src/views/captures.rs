@@ -1,4 +1,4 @@
-//! "Capturas": the user's own screenshots and images of a game, above the images of the stores. They
+//! "Capturas": the user's own screenshots and images of a game, an anime or a manga, on its page. They
 //! come from a file picker or are dropped on the page from the file manager, and open in the same
 //! viewer as the screenshots. The files are kept by [`crate::album`].
 
@@ -11,6 +11,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::GalleryOwner;
 
 use crate::{
     album,
@@ -19,7 +20,7 @@ use crate::{
     hint::Hint as _,
     state::{AppState, submit},
     theme, toast,
-    views::gallery::{self, Source, album_shots},
+    views::gallery::{self, Album, Source},
     widgets::{
         Button, Glassy as _, confirm_removal, dialog_title, form_footer, icon_only,
         open_form_dialog, section_row, section_title,
@@ -32,29 +33,27 @@ const SPACE: Pixels = px(10.);
 /// Two rows on the page; the rest open in the viewer.
 const SHOWN: usize = COLUMNS * 2;
 
-/// The section, while the game has images. Without any, the page says nothing of them: they come
-/// from the menu of the game or by dropping files on the page.
-pub(super) fn my_images(game: i64, text_width: Pixels, cx: &mut App) -> Option<Div> {
-    let shots = album_shots(Some(game), cx);
+/// The section, while `owner` has images. Without any, the page says nothing of them: they come
+/// from the gear of the page or by dropping files on the page.
+pub fn section(owner: GalleryOwner, text_width: Pixels, cx: &mut App) -> Option<Div> {
+    let album = Album::One(owner);
+    let shots = gallery::album(album, cx);
     if shots.is_empty() {
         return None;
     }
-    let images: Vec<(i64, String)> = (AppState::get(cx).library.gallery.iter())
-        .filter(|image| image.game_id == game)
-        .map(|image| (image.id, image.note.clone()))
-        .collect();
     let width = ((text_width - SPACE * (COLUMNS - 1) as f32) / COLUMNS as f32).floor();
     let height = (width * 9. / 16.).floor();
     let count = shots.len();
-    let thumbs: Vec<_> = (shots.iter().zip(images).take(SHOWN).enumerate())
-        .map(|(index, (shot, (id, note)))| {
+    let thumbs: Vec<_> = (shots.iter().take(SHOWN).enumerate())
+        .map(|(index, (image, shot))| {
+            let (id, note) = (image.id, image.note.clone());
             let group = SharedString::from(format!("album-{id}"));
             gallery::thumb(("album", id as u64), shot, width, height, cx)
                 .w_full()
                 .group(group.clone())
                 .hover(|this| this.opacity(0.9))
                 .on_click(move |_, window, cx| {
-                    gallery::open_viewer(Source::Album(game), index, window, cx);
+                    gallery::open_viewer(Source::Album(album), index, window, cx);
                 })
                 // What was written about it shows under the pointer.
                 .when(!note.is_empty(), |this| {
@@ -99,7 +98,9 @@ pub(super) fn my_images(game: i64, text_width: Pixels, cx: &mut App) -> Option<D
         Button::new("all-images")
             .glassy()
             .label(format!("Ver todas ({count})"))
-            .on_click(move |_, window, cx| gallery::open_viewer(Source::Album(game), 0, window, cx))
+            .on_click(move |_, window, cx| {
+                gallery::open_viewer(Source::Album(album), 0, window, cx)
+            })
     });
     let actions = h_flex()
         .gap_2()
@@ -109,7 +110,7 @@ pub(super) fn my_images(game: i64, text_width: Pixels, cx: &mut App) -> Option<D
                 .glassy()
                 .icon(IconName::ImagePlus)
                 .label("Adicionar")
-                .on_click(move |_, window, cx| choose(game, window, cx)),
+                .on_click(move |_, window, cx| choose(owner, window, cx)),
         )
         .into_any_element();
     Some(
@@ -126,8 +127,8 @@ pub(super) fn my_images(game: i64, text_width: Pixels, cx: &mut App) -> Option<D
     )
 }
 
-/// Asks for images on this computer and adds them to the gallery of `game`.
-pub fn choose(game: i64, window: &mut Window, cx: &mut App) {
+/// Asks for images on this computer and adds them to the gallery of `owner`.
+pub fn choose(owner: GalleryOwner, window: &mut Window, cx: &mut App) {
     let paths = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
@@ -139,14 +140,14 @@ pub fn choose(game: i64, window: &mut Window, cx: &mut App) {
             let Ok(Ok(Some(paths))) = paths.await else {
                 return;
             };
-            cx.update(|window, cx| add(game, paths, window, cx)).ok();
+            cx.update(|window, cx| add(owner, paths, window, cx)).ok();
         })
         .detach();
 }
 
-/// Keeps a copy of each file in the store and adds it to the gallery of `game`. What is not an image
+/// Keeps a copy of each file in the store and adds it to the gallery of `owner`. What is not an image
 /// the gallery takes is left out and said; the rest still goes in.
-pub fn add(game: i64, paths: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
+pub fn add(owner: GalleryOwner, paths: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
     if paths.is_empty() {
         return;
     }
@@ -163,7 +164,7 @@ pub fn add(game: i64, paths: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
                 );
                 let kept = tokio::task::spawn_blocking(move || album::import(&path)).await;
                 match kept {
-                    Ok(Ok(input)) => added.push(api.add_gallery_image(game, input).await?),
+                    Ok(Ok(input)) => added.push(api.add_gallery_image(owner, input).await?),
                     Ok(Err(error)) => refused.push(format!("{name}: {error}")),
                     Err(error) => refused.push(format!("{name}: {error}")),
                 }
@@ -199,7 +200,7 @@ pub fn add(game: i64, paths: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
 fn remove(id: i64, window: &mut Window, cx: &mut App) {
     confirm_removal(
         "Remover captura?",
-        "Ela sai da galeria do jogo. As cópias automáticas do catálogo ainda a guardam por alguns dias.",
+        "Ela sai da galeria. As cópias automáticas do catálogo ainda a guardam por alguns dias.",
         window,
         cx,
         move |window, cx| {

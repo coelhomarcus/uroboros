@@ -5,7 +5,7 @@ use crate::widgets::Button;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Game, LogoPlace, Platform};
+use uroboros_shared::{GalleryOwner, Game, LogoPlace, Platform};
 
 use crate::{
     api::Subject,
@@ -13,10 +13,9 @@ use crate::{
     menu::{Dropdown, Menu, MenuItem},
     state::{AppState, change_game, remove_game},
     views::{
-        collections,
+        captures, collections,
         edit_game::{self, EditGame},
         game_form::text_input,
-        game_page,
         search_panel::SearchPanel,
         up_next,
     },
@@ -79,7 +78,7 @@ pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
         )
         .item(
             item("Adicionar capturas…", IconName::ImagePlus)
-                .on_click(move |window, cx| game_page::album::choose(id, window, cx)),
+                .on_click(move |window, cx| captures::choose(GalleryOwner::Game(id), window, cx)),
         )
         .when_some(
             logo_item(Subject::Game(id), data.logo_place, cx),

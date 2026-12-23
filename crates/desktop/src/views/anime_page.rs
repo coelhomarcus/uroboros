@@ -4,6 +4,7 @@
 
 use crate::views::{
     add_anime::AddAnime,
+    captures,
     edit_media::{self, EditMedia},
     media_count, media_page,
 };
@@ -11,7 +12,7 @@ use crate::views::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Selectable as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Anime, AnimeStatus, MediaKind, WatchEntry};
+use uroboros_shared::{Anime, AnimeStatus, GalleryOwner, MediaKind, WatchEntry};
 
 use crate::{
     format,
@@ -30,8 +31,6 @@ use crate::{
     },
 };
 
-const SECTION_GAP: Pixels = px(32.);
-
 pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(anime) = AppState::get(cx).anime(id).cloned() else {
         return empty_state(
@@ -47,6 +46,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let done = watches.first().filter(|_| data.status.is_none());
     let parts = media_page::Parts {
         key: format!("anime-{id}"),
+        owner: GalleryOwner::Anime(id),
         title: data.title.clone(),
         other_title: (data.title_romaji.clone()).or(data.title_native.clone()),
         banner_url: data.banner_url.clone(),
@@ -156,6 +156,11 @@ fn gear(anime: &Anime) -> impl IntoElement + use<> {
             },
         ));
         let menu = menu.item(
+            MenuItem::new("Adicionar capturas…", IconName::ImagePlus).on_click(
+                move |window, cx| captures::choose(GalleryOwner::Anime(edited), window, cx),
+            ),
+        );
+        let menu = menu.item(
             MenuItem::new(
                 match source {
                     Some(_) => "Trocar o vínculo",
@@ -249,7 +254,7 @@ fn refresh(anime: &Anime, window: &mut Window, cx: &mut App) {
 }
 
 fn section(content: impl IntoElement) -> Div {
-    div().pb(SECTION_GAP).child(content)
+    div().pb(media_page::SECTION_GAP).child(content)
 }
 
 /// The synopsis, or why there is none.

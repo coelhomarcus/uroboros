@@ -8,6 +8,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, spinner::Spinner, v_flex};
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::GalleryOwner;
 
 use super::{
     banner::{self, Art},
@@ -21,7 +22,7 @@ use crate::{
     shell::game_page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
-    views::{game_box::GameBox, manage, tiles::PAGE_PADDING},
+    views::{captures, game_box::GameBox, manage, tiles::PAGE_PADDING},
     widgets::glass,
 };
 
@@ -207,7 +208,7 @@ impl Page {
         };
         // Images dropped on the page of a game of the catalogue go into its gallery.
         let game = match &self.subject {
-            Subject::Game(id) => Some(*id),
+            Subject::Game(id) => Some(GalleryOwner::Game(*id)),
             Subject::Account(..) => None,
         };
         div()
@@ -215,7 +216,7 @@ impl Page {
             .size_full()
             .when_some(game, |this, game| {
                 this.on_drop(move |dropped: &ExternalPaths, window, cx| {
-                    super::album::add(game, dropped.paths().to_vec(), window, cx);
+                    captures::add(game, dropped.paths().to_vec(), window, cx);
                 })
             })
             .child(

@@ -132,7 +132,7 @@ impl AppState {
             .library
             .gallery
             .iter()
-            .map(|image| image.game_id)
+            .filter_map(|image| image.owner.game())
             .collect();
         ids.sort_unstable();
         ids.dedup();

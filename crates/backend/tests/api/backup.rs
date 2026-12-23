@@ -76,10 +76,38 @@ async fn backup_round_trips_through_restore() {
         let _: GalleryImage = app.ok(Method::PUT, &note, json!({ "note": digit })).await;
     }
 
+    let anime: Anime = app
+        .ok(Method::POST, "/api/anime", json!({ "title": "Mushishi" }))
+        .await;
+    let manga: Manga = app
+        .ok(Method::POST, "/api/manga", json!({ "title": "Vagabond" }))
+        .await;
+    for (uri, digit) in [
+        (format!("/api/manga/{}/gallery", manga.id), "d"),
+        (format!("/api/anime/{}/gallery", anime.id), "e"),
+        (format!("/api/anime/{}/gallery", anime.id), "f"),
+    ] {
+        let image = json!({ "hash": digit.repeat(64), "format": "webp" });
+        let image: GalleryImage = app.ok(Method::POST, &uri, image).await;
+        let note = format!("/api/gallery/{}", image.id);
+        let _: GalleryImage = app.ok(Method::PUT, &note, json!({ "note": digit })).await;
+    }
+
     let mut backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
     assert_eq!((backup.games.len(), backup.finished.len()), (5, 5));
     assert_eq!(backup.up_next, queue);
-    assert_eq!(backup.gallery.len(), 3);
+    // Those of the games first, then of the anime and of the manga, each gallery in its order.
+    let of_media: Vec<(GalleryOwner, &str)> = (backup.gallery[3..].iter())
+        .map(|image| (image.owner, image.note.as_str()))
+        .collect();
+    assert_eq!(
+        of_media,
+        [
+            (GalleryOwner::Anime(anime.id), "e"),
+            (GalleryOwner::Anime(anime.id), "f"),
+            (GalleryOwner::Manga(manga.id), "d"),
+        ]
+    );
     assert!(backup.gallery.iter().all(|image| !image.note.is_empty()));
     assert_eq!(backup.collections.len(), 1);
     assert_eq!(backup.collections[0].game_ids.len(), 2);
@@ -207,11 +235,12 @@ fn assert_same_catalogue(tag: &str, written: &Value, restored: &Library) {
     written_finished.sort();
     restored_finished.sort();
     assert_eq!(restored_finished, written_finished, "{tag}: playthroughs");
-    for kind in ["anime", "manga", "collections"] {
+    for kind in ["anime", "manga", "collections", "gallery"] {
         let written = written[kind].as_array().map_or(0, Vec::len);
         let restored = match kind {
             "anime" => restored.anime.len(),
             "manga" => restored.manga.len(),
+            "gallery" => restored.gallery.len(),
             _ => restored.collections.len(),
         };
         assert_eq!(restored, written, "{tag}: {kind}");
@@ -323,6 +352,19 @@ async fn write_fixture() {
             json!({ "manga_id": manga.id, "finished_on": "2026-05-01" }),
         )
         .await;
+    for (owner, digit) in [
+        (GalleryOwner::Game(library.games[0].id), "a"),
+        (GalleryOwner::Anime(anime.id), "b"),
+        (GalleryOwner::Manga(manga.id), "c"),
+    ] {
+        let _: GalleryImage = app
+            .ok(
+                Method::POST,
+                &format!("/api/{}", owner.route()),
+                json!({ "hash": digit.repeat(64), "format": "png" }),
+            )
+            .await;
+    }
 
     let backup: Value = app.ok(Method::GET, "/api/backup", Value::Null).await;
     let out = PathBuf::from(std::env::var("FIXTURE_DIR").expect("FIXTURE_DIR"));
@@ -457,18 +499,26 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
     queued_twice.up_next = vec![backup.games[0].id, backup.games[0].id];
     let mut queued_missing = backup.clone();
     queued_missing.up_next = vec![999_999];
-    let image = |game_id: i64, hash: String| GalleryImage {
+    let image = |owner: GalleryOwner, hash: String| GalleryImage {
         id: 1,
-        game_id,
+        owner,
         hash,
         format: "png".into(),
         added_at: backup.created_at,
         note: String::new(),
     };
     let mut image_without_game = backup.clone();
-    image_without_game.gallery = vec![image(999_999, "a".repeat(64))];
+    image_without_game.gallery = vec![image(GalleryOwner::Game(999_999), "a".repeat(64))];
+    let mut image_without_anime = backup.clone();
+    image_without_anime.gallery = vec![image(
+        GalleryOwner::Anime(backup.games[0].id),
+        "a".repeat(64),
+    )];
     let mut image_without_file = backup.clone();
-    image_without_file.gallery = vec![image(backup.games[0].id, "../secrets".into())];
+    image_without_file.gallery = vec![image(
+        GalleryOwner::Game(backup.games[0].id),
+        "../secrets".into(),
+    )];
 
     for broken in [
         newer,
@@ -480,6 +530,7 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
         queued_twice,
         queued_missing,
         image_without_game,
+        image_without_anime,
         image_without_file,
     ] {
         let body = serde_json::to_string(&broken).unwrap();

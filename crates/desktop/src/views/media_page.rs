@@ -8,11 +8,14 @@ use std::sync::Arc;
 use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
 
+use uroboros_shared::GalleryOwner;
+
 use crate::{
+    grow::grow,
     images::{Cache, ImageSize, Picture},
     shell::game_page_width,
     theme::{self, TypeScale as _, color},
-    views::tiles::PAGE_PADDING,
+    views::{captures, tiles::PAGE_PADDING},
     widgets::{Button, Glassy as _, Shape, artwork, aspect_ratio, no_art, panel, placeholder},
 };
 
@@ -28,6 +31,8 @@ const BANNER_SHARE: f32 = 0.32;
 const BANNER_MIN: Pixels = px(200.);
 const BANNER_MAX: Pixels = px(330.);
 const COLUMN_GAP: Pixels = px(32.);
+/// Under each section of the wide column.
+pub const SECTION_GAP: Pixels = px(32.);
 /// A synopsis longer than this many lines shows that many, until the user asks for the rest.
 const SYNOPSIS_LINES: usize = 7;
 
@@ -35,6 +40,8 @@ const SYNOPSIS_LINES: usize = 7;
 pub struct Parts {
     /// Tells the page of one from that of another, for its scroll and what it keeps.
     pub key: String,
+    /// Whose images the page shows and takes.
+    pub owner: GalleryOwner,
     pub title: String,
     /// The romaji, else the native one, under the title.
     pub other_title: Option<String>,
@@ -125,7 +132,25 @@ pub fn layout(parts: Parts, window: &mut Window, cx: &mut App) -> AnyElement {
             .child(about),
     };
     let side = v_flex().flex_none().gap_4().children(parts.side);
-    let main = v_flex().flex_1().min_w_0().children(parts.main);
+    // The images the user added come under what they wrote. They ease in when the first is added.
+    let owner = parts.owner;
+    let inner = page.min(MAX_PAGE) - PAGE_PADDING * 2.;
+    let main_width = match is_wide {
+        true => inner - COVER - COLUMN_GAP,
+        false => inner,
+    };
+    let images = captures::section(owner, main_width, cx);
+    let images = grow(
+        SharedString::from(format!("{}-captures", parts.key)),
+        div().children(images.map(|images| images.pb(SECTION_GAP))),
+        window,
+        cx,
+    );
+    let main = v_flex()
+        .flex_1()
+        .min_w_0()
+        .children(parts.main)
+        .child(images);
     let body = match is_wide {
         true => h_flex()
             .items_start()
@@ -145,6 +170,10 @@ pub fn layout(parts: Parts, window: &mut Window, cx: &mut App) -> AnyElement {
     div()
         .relative()
         .size_full()
+        // Images dropped on the page go into its gallery, as on that of a game.
+        .on_drop(move |dropped: &ExternalPaths, window, cx| {
+            captures::add(owner, dropped.paths().to_vec(), window, cx);
+        })
         .child(
             div()
                 .id(SharedString::from(format!("{}-page", parts.key)))

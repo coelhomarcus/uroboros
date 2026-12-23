@@ -3,7 +3,9 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, Global, ScrollHandle};
-use uroboros_shared::{Anime, AnimeStatus, Game, GameStatus, Manga, MangaStatus, Platform};
+use uroboros_shared::{
+    Anime, AnimeStatus, GalleryOwner, Game, GameStatus, Manga, MangaStatus, Platform,
+};
 
 use crate::format;
 
@@ -300,6 +302,61 @@ impl Tab {
             Self::Anime => Route::Anime,
             Self::Manga => Route::Manga,
             Self::Accounts => Route::Platform(Platform::Steam),
+        }
+    }
+}
+
+/// What the catalogue holds, as the tabs of the app part it: for what is the same for the three but
+/// for which it is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Games,
+    Anime,
+    Manga,
+}
+
+impl Group {
+    pub const ALL: [Self; 3] = [Self::Games, Self::Anime, Self::Manga];
+
+    pub fn of(owner: GalleryOwner) -> Self {
+        match owner {
+            GalleryOwner::Game(_) => Self::Games,
+            GalleryOwner::Anime(_) => Self::Anime,
+            GalleryOwner::Manga(_) => Self::Manga,
+        }
+    }
+
+    /// One of them, and more than one.
+    pub fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Games => ("jogo", "jogos"),
+            Self::Anime => ("anime", "animes"),
+            Self::Manga => ("mangá", "mangás"),
+        }
+    }
+
+    /// Those finished, one and more than one.
+    pub fn done(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Games => ("zerado", "zerados"),
+            Self::Anime => ("assistido", "assistidos"),
+            Self::Manga => ("lido", "lidos"),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Games => Tab::Games.label(),
+            Self::Anime => Tab::Anime.label(),
+            Self::Manga => Tab::Manga.label(),
+        }
+    }
+
+    pub fn icon(self) -> IconName {
+        match self {
+            Self::Games => IconName::Gamepad2,
+            Self::Anime => IconName::Tv,
+            Self::Manga => IconName::BookOpen,
         }
     }
 }

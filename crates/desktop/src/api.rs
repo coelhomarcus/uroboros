@@ -17,10 +17,10 @@ use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime, AnimeInput,
     AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, Collection,
     CollectionInput, CollectionTier, CoversSwitched, ErrorBody, FinishedEntry, FinishedInput,
-    FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput,
-    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga, MangaInput,
-    MangaResult, MatchReport, MediaArt, MediaKind, MediaSource, MergeGames, NewsItem, PageArt,
-    Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput,
+    FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, GalleryOwner, Game,
+    GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga,
+    MangaInput, MangaResult, MatchReport, MediaArt, MediaKind, MediaSource, MergeGames, NewsItem,
+    PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput,
     RemovedAnime, RemovedGame, RemovedManga, SearchResult, Service, ServiceHealth, Showcase,
     StorePrice, SyncReport, Tier, Translation, TranslationRequest, WatchEntry, WatchInput,
 };
@@ -349,14 +349,13 @@ impl Api {
             .await
     }
 
-    /// Names an image already in the store as one of the gallery of `game_id`.
+    /// Names an image already in the store as one of the gallery of `owner`.
     pub async fn add_gallery_image(
         &self,
-        game_id: i64,
+        owner: GalleryOwner,
         input: GalleryInput,
     ) -> ApiResult<GalleryImage> {
-        self.with_body(Method::POST, &format!("games/{game_id}/gallery"), &input)
-            .await
+        self.with_body(Method::POST, &owner.route(), &input).await
     }
 
     pub async fn set_gallery_note(&self, id: i64, note: String) -> ApiResult<GalleryImage> {

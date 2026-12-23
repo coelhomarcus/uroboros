@@ -4,12 +4,13 @@ use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{GalleryImage, Screenshot};
+use uroboros_shared::{GalleryImage, GalleryOwner, Screenshot};
 
 use crate::{
     api::Subject,
     hint::Hint as _,
     images::{self, Cache, ImageSize, Picture},
+    nav::Group,
     state::{AppState, Presentation},
     theme::{self, TypeScale as _, color},
     widgets::{Glassy as _, accent, accent_outline, aspect_ratio, dialog_title, placeholder},
@@ -39,39 +40,59 @@ pub fn shown(screenshots: &[Screenshot], cx: &App) -> (Vec<Screenshot>, usize) {
 pub enum Source {
     /// The screenshots the stores have of a game.
     Store(Subject),
-    /// The images the user added to a game of the catalogue.
-    Album(i64),
-    /// The images the user added to every game, the latest first.
-    Everything,
+    /// The images the user added.
+    Album(Album),
+}
+
+/// Which of the user's own images.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Album {
+    /// Every one, the latest first.
+    All,
+    /// Those of every game, anime or manga, the latest first.
+    Of(Group),
+    /// Those of one of them, in the order they were added.
+    One(GalleryOwner),
+}
+
+impl Album {
+    fn holds(self, owner: GalleryOwner) -> bool {
+        match self {
+            Self::All => true,
+            Self::Of(group) => Group::of(owner) == group,
+            Self::One(one) => owner == one,
+        }
+    }
 }
 
 impl Source {
     fn title(&self) -> &'static str {
         match self {
             Self::Store(_) => "Imagens da Loja",
-            Self::Album(_) => "Capturas",
-            Self::Everything => "Todas as capturas",
+            Self::Album(Album::One(_)) => "Capturas",
+            Self::Album(Album::All) => "Todas as capturas",
+            Self::Album(Album::Of(Group::Games)) => "Capturas de jogos",
+            Self::Album(Album::Of(Group::Anime)) => "Capturas de animes",
+            Self::Album(Album::Of(Group::Manga)) => "Capturas de mangás",
         }
     }
 
-    /// Of which games it shows the user's own images: one, or every one. None for a store.
-    fn album(&self) -> Option<Option<i64>> {
+    /// Which of the user's own images it shows. None for a store.
+    fn album(&self) -> Option<Album> {
         match self {
             Self::Store(_) => None,
-            Self::Album(game) => Some(Some(*game)),
-            Self::Everything => Some(None),
+            Self::Album(album) => Some(*album),
         }
     }
 }
 
-/// The images of the gallery of `game`, or of every game the latest first, each as the viewer takes
-/// a screenshot.
-pub fn album(game: Option<i64>, cx: &App) -> Vec<(GalleryImage, Screenshot)> {
+/// The images of `album`, in its order, each as the viewer takes a screenshot.
+pub fn album(album: Album, cx: &App) -> Vec<(GalleryImage, Screenshot)> {
     let gallery = &AppState::get(cx).library.gallery;
     let mut images: Vec<&GalleryImage> = (gallery.iter())
-        .filter(|image| game.is_none_or(|game| image.game_id == game))
+        .filter(|image| album.holds(image.owner))
         .collect();
-    if game.is_none() {
+    if !matches!(album, Album::One(_)) {
         images.sort_by(|a, b| b.added_at.cmp(&a.added_at).then(b.id.cmp(&a.id)));
     }
     (images.into_iter())
@@ -85,10 +106,6 @@ pub fn album(game: Option<i64>, cx: &App) -> Vec<(GalleryImage, Screenshot)> {
             Some((image.clone(), shot))
         })
         .collect()
-}
-
-pub fn album_shots(game: Option<i64>, cx: &App) -> Vec<Screenshot> {
-    album(game, cx).into_iter().map(|(_, shot)| shot).collect()
 }
 
 /// Opens the pictures as large as the window allows, starting at `index`.
@@ -521,8 +538,9 @@ type Pictures = (
 impl Gallery {
     fn pictures(&self, cx: &App) -> Pictures {
         let subject = match &self.source {
-            Source::Album(_) | Source::Everything => {
-                let shots = album_shots(self.source.album().flatten(), cx);
+            Source::Album(which) => {
+                let shots = album(*which, cx).into_iter().map(|(_, shot)| shot);
+                let shots = shots.collect();
                 return (shots, 0, Some(("Sem capturas.", None)));
             }
             Source::Store(subject) => subject,
@@ -551,9 +569,9 @@ impl Gallery {
 
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let album_game = self.source.album().filter(|_| self.is_viewer);
+        let shown_album = self.source.album().filter(|_| self.is_viewer);
         let width = if self.is_viewer {
-            viewer_width(window, album_game.is_some())
+            viewer_width(window, shown_album.is_some())
         } else {
             self.width
         };
@@ -620,11 +638,11 @@ impl Render for Gallery {
             .when(shots.len() > 1, |this| {
                 this.child(self.strip(&shots, width, cx))
             })
-            .children(album_game.and_then(|game| {
-                let image = album(game, cx).into_iter().nth(self.selected)?.0;
-                // Among every game's, each says which it is of.
-                let of_game = game.is_none();
-                Some(details(&image, &shots[self.selected], width, of_game, cx))
+            .children(shown_album.and_then(|which| {
+                let image = album(which, cx).into_iter().nth(self.selected)?.0;
+                // Among those of others, each says what it is of.
+                let named = !matches!(which, Album::One(_));
+                Some(details(&image, &shots[self.selected], width, named, cx))
             }))
             .children(hidden_note)
     }
@@ -636,17 +654,15 @@ fn details(
     image: &GalleryImage,
     shot: &Screenshot,
     width: Pixels,
-    of_game: bool,
+    named: bool,
     cx: &mut App,
 ) -> Div {
     let added = image.added_at.with_timezone(&Local);
-    let game = (of_game)
-        .then(|| AppState::get(cx).game(image.game_id))
-        .flatten()
-        .map(|game| (game.id, game.data.title.clone()));
-    let icon = game
-        .as_ref()
-        .map(|(id, _)| crate::widgets::game_icon(*id, px(16.), cx));
+    let owner = image.owner;
+    let title = (named)
+        .then(|| AppState::get(cx).title_of(owner).map(str::to_owned))
+        .flatten();
+    let icon = (title.is_some()).then(|| crate::widgets::owner_icon(owner, px(16.), cx));
     let mut facts = vec![format!(
         "Adicionada em {} às {}",
         added.format("%d/%m/%Y"),
@@ -687,10 +703,10 @@ fn details(
                         .min_w_0()
                         .text_step(theme::CAPTION)
                         .text_color(color(theme::MUTED))
-                        .children(game.map(|(id, title)| {
-                            // Leads to the game, closing the viewer over the page.
+                        .children(title.map(|title| {
+                            // Leads to its page, closing the viewer over this one.
                             h_flex()
-                                .id(("of-game", id as u64))
+                                .id(("of-owner", id as u64))
                                 .flex_none()
                                 .max_w(px(320.))
                                 .gap_1p5()
@@ -698,10 +714,10 @@ fn details(
                                 .text_color(color(theme::TEXT))
                                 .cursor_pointer()
                                 .hover(|this| this.text_color(color(theme::STRONG)))
-                                .hint("Abrir a página do jogo")
+                                .hint("Abrir a página")
                                 .on_click(move |_, window, cx| {
                                     window.close_all_dialogs(cx);
-                                    AppState::open_game(id, cx);
+                                    AppState::open_owner(owner, cx);
                                 })
                                 .children(icon)
                                 .child(div().min_w_0().truncate().child(title))
@@ -719,7 +735,7 @@ fn details(
                     "Anotar"
                 })
                 .on_click(move |_, window, cx| {
-                    crate::views::game_page::album::NoteForm::open(id, window, cx);
+                    crate::views::captures::NoteForm::open(id, window, cx);
                 }),
         )
 }

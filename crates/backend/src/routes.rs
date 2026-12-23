@@ -19,8 +19,8 @@ use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime,
     AnimeInput, AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION,
     Backup, BoxArt, Collection, CollectionInput, CollectionTier, CoversSwitched, FinishedEntry,
-    FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game,
-    GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
+    FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, GalleryOwner,
+    Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
     LogoPlace, MalStats, Manga, MangaInput, MangaResult, MatchReport, MediaArt, MediaKind,
     MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer,
     PricePoint, Provider, ReadEntry, ReadInput, RemovedAnime, RemovedGame, RemovedManga,
@@ -124,7 +124,9 @@ pub fn router(state: AppState) -> Router {
             put(set_collection_tier),
         )
         .route("/up-next", put(set_up_next))
-        .route("/games/{id}/gallery", post(add_gallery_image))
+        .route("/games/{id}/gallery", post(add_game_image))
+        .route("/anime/{id}/gallery", post(add_anime_image))
+        .route("/manga/{id}/gallery", post(add_manga_image))
         .route(
             "/gallery/{id}",
             put(set_gallery_note).delete(delete_gallery_image),
@@ -318,15 +320,39 @@ async fn set_collection_tier(
     ))
 }
 
-async fn add_gallery_image(
+async fn add_game_image(
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(input): Json<GalleryInput>,
 ) -> Result<(StatusCode, Json<GalleryImage>)> {
+    add_gallery_image(&state, GalleryOwner::Game(id), input).await
+}
+
+async fn add_anime_image(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<GalleryInput>,
+) -> Result<(StatusCode, Json<GalleryImage>)> {
+    add_gallery_image(&state, GalleryOwner::Anime(id), input).await
+}
+
+async fn add_manga_image(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<GalleryInput>,
+) -> Result<(StatusCode, Json<GalleryImage>)> {
+    add_gallery_image(&state, GalleryOwner::Manga(id), input).await
+}
+
+async fn add_gallery_image(
+    state: &AppState,
+    owner: GalleryOwner,
+    input: GalleryInput,
+) -> Result<(StatusCode, Json<GalleryImage>)> {
     if !input.is_valid() {
         return Err(Error::Invalid("not an image of the gallery".into()));
     }
-    let image = state.db.add_gallery_image(id, &input).await?;
+    let image = state.db.add_gallery_image(owner, &input).await?;
     Ok((StatusCode::CREATED, Json(image)))
 }
 
@@ -1502,22 +1528,6 @@ fn check_backup(backup: &Backup) -> Result<()> {
     if let Some(game) = backup.up_next.iter().find(|game| !games.contains(game)) {
         return invalid(format!("the queue names game {game}, which is missing"));
     }
-    let mut images = HashSet::new();
-    for image in &backup.gallery {
-        if !images.insert(image.id) {
-            return invalid(format!("gallery image {} appears twice", image.id));
-        }
-        if !games.contains(&image.game_id) {
-            return invalid(format!("gallery image {} has no game", image.id));
-        }
-        let named = GalleryInput {
-            hash: image.hash.clone(),
-            format: image.format.clone(),
-        };
-        if !named.is_valid() {
-            return invalid(format!("gallery image {} names no file", image.id));
-        }
-    }
     let (mut anime, mut on_anilist, mut on_mal) = (HashSet::new(), HashSet::new(), HashSet::new());
     for one in &backup.anime {
         if !anime.insert(one.id) {
@@ -1574,6 +1584,27 @@ fn check_backup(backup: &Backup) -> Result<()> {
         }
         if !valid_rating(read.data.rating) {
             return invalid(format!("read {} has an invalid rating", read.id));
+        }
+    }
+    let mut images = HashSet::new();
+    for image in &backup.gallery {
+        if !images.insert(image.id) {
+            return invalid(format!("gallery image {} appears twice", image.id));
+        }
+        let (kind, is_there) = match image.owner {
+            GalleryOwner::Game(id) => ("game", games.contains(&id)),
+            GalleryOwner::Anime(id) => ("anime", anime.contains(&id)),
+            GalleryOwner::Manga(id) => ("manga", manga.contains(&id)),
+        };
+        if !is_there {
+            return invalid(format!("gallery image {} has no {kind}", image.id));
+        }
+        let named = GalleryInput {
+            hash: image.hash.clone(),
+            format: image.format.clone(),
+        };
+        if !named.is_valid() {
+            return invalid(format!("gallery image {} names no file", image.id));
         }
     }
     Ok(())

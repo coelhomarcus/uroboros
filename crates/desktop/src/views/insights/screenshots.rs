@@ -1,5 +1,5 @@
-//! Every screenshot the user added, of every game, on the profile: the latest in a row, each with the
-//! game it is of and the day it came, and all of them in the viewer.
+//! Every screenshot the user added, of games, anime and manga, on the profile: the latest in a row,
+//! each with what it is of and the day it came, and all of them in the viewer.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -10,7 +10,7 @@ use crate::{
     hint::Hint as _,
     state::AppState,
     theme::{self, TypeScale as _, color},
-    views::gallery::{self, Source},
+    views::gallery::{self, Album, Source},
     widgets::{self, Button, Glassy as _, panel, section_title},
 };
 
@@ -18,7 +18,7 @@ use crate::{
 const SHOT_WIDTH: Pixels = px(208.);
 const SHOT_HEIGHT: Pixels = px(117.);
 const GAP: Pixels = px(12.);
-/// Under each: the name of the game and the day, a line each.
+/// Under each: the name of what it is of and the day, a line each.
 const CAPTION: Pixels = px(42.);
 const ROW: Pixels = px(117. + 6. + 42.);
 /// The latest that the row shows; the rest open in the viewer.
@@ -28,7 +28,7 @@ const SHOWN: usize = 24;
 pub const SECTION_HEIGHT: Pixels = px(16. * 2. + 2. + 28. + 12. + 117. + 6. + 42.);
 
 pub fn section(cx: &mut App) -> Div {
-    let album = gallery::album(None, cx);
+    let album = gallery::album(Album::All, cx);
     let count = album.len();
     let cards: Vec<AnyElement> = (album.iter().take(SHOWN).enumerate())
         .map(|(index, (image, shot))| card(index, image, shot, cx).into_any_element())
@@ -50,8 +50,8 @@ pub fn section(cx: &mut App) -> Div {
                     .text_step(theme::CAPTION)
                     .text_color(color(theme::MUTED))
                     .child(
-                        "Elas entram pela engrenagem da página de um jogo, ou arrastando imagens \
-                         até ela.",
+                        "Elas entram pela engrenagem da página de um jogo, anime ou mangá, ou \
+                         arrastando imagens até ela.",
                     ),
             )
             .into_any_element()
@@ -97,20 +97,19 @@ pub fn section(cx: &mut App) -> Div {
         .child(body)
 }
 
-/// A screenshot, opening the viewer of all of them at it, over the game it is of and when it came.
+/// A screenshot, opening the viewer of all of them at it, over what it is of and when it came.
 fn card(
     index: usize,
     image: &GalleryImage,
     shot: &uroboros_shared::Screenshot,
     cx: &mut App,
 ) -> Div {
-    let state = AppState::get(cx);
-    let game = image.game_id;
-    let title = (state.game(game))
-        .map(|game| game.data.title.clone())
-        .unwrap_or_default();
+    let owner = image.owner;
+    let title = (AppState::get(cx).title_of(owner))
+        .unwrap_or_default()
+        .to_owned();
     let added = image.added_at.with_timezone(&chrono::Local);
-    let icon = widgets::game_icon(game, px(16.), cx);
+    let icon = widgets::owner_icon(owner, px(16.), cx);
     let note = image.note.clone();
     let id = image.id as u64;
     v_flex()
@@ -121,7 +120,7 @@ fn card(
             gallery::thumb(("profile-shot", id), shot, SHOT_WIDTH, SHOT_HEIGHT, cx)
                 .hover(|this| this.opacity(0.9))
                 .on_click(move |_, window, cx| {
-                    gallery::open_viewer(Source::Everything, index, window, cx);
+                    gallery::open_viewer(Source::Album(Album::All), index, window, cx);
                 })
                 .when(!note.is_empty(), |this| {
                     this.child(
@@ -155,7 +154,7 @@ fn card(
                         .text_color(color(theme::TEXT))
                         .cursor_pointer()
                         .hover(|this| this.text_color(color(theme::STRONG)))
-                        .on_click(move |_, _, cx| AppState::open_game(game, cx))
+                        .on_click(move |_, _, cx| AppState::open_owner(owner, cx))
                         .child(icon)
                         .child(div().min_w_0().truncate().child(title)),
                 )

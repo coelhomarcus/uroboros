@@ -24,9 +24,9 @@ use gpui_kit::{
 };
 use uroboros_backend::{Backend, config::ProviderSettings};
 use uroboros_shared::{
-    AccountFriends, AccountProfile, AchievementReport, BoxArt, FinishedEntry, FriendOwner, Game,
-    GameStatus, IntegrationStatus, Library, LogoPlace, NewsItem, PageArt, Platform, PlatformGame,
-    Service, ServiceHealth, Showcase, StorePrice,
+    AccountFriends, AccountProfile, AchievementReport, BoxArt, FinishedEntry, FriendOwner,
+    GalleryImage, GalleryOwner, Game, GameStatus, IntegrationStatus, Library, LogoPlace, NewsItem,
+    PageArt, Platform, PlatformGame, Service, ServiceHealth, Showcase, StorePrice,
 };
 
 use crate::{
@@ -467,6 +467,23 @@ impl AppState {
 
     pub fn anime(&self, id: i64) -> Option<&uroboros_shared::Anime> {
         self.index.anime(&self.library, id)
+    }
+
+    /// The user's own images of `owner`, in the order they were added.
+    pub fn images_of(&self, owner: GalleryOwner) -> Vec<GalleryImage> {
+        (self.library.gallery.iter())
+            .filter(|image| image.owner == owner)
+            .cloned()
+            .collect()
+    }
+
+    /// What an image of the gallery is of, by name.
+    pub fn title_of(&self, owner: GalleryOwner) -> Option<&str> {
+        match owner {
+            GalleryOwner::Game(id) => self.game(id).map(|game| game.data.title.as_str()),
+            GalleryOwner::Anime(id) => self.anime(id).map(|anime| anime.data.title.as_str()),
+            GalleryOwner::Manga(id) => self.manga(id).map(|manga| manga.data.title.as_str()),
+        }
     }
 
     /// Each time an anime was watched to its end, the latest first.
