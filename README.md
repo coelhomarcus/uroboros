@@ -91,7 +91,7 @@ your catalogue and settings.
 | Daily copies of it       | `%LOCALAPPDATA%\Uroboros\backups` (the last 14) |
 | Theme and profile        | `%LOCALAPPDATA%\Uroboros\config.json`           |
 | Covers                   | `%LOCALAPPDATA%\Uroboros\images`                |
-| Keys of the integrations | Windows Credential Manager                     |
+| Keys of the integrations and of Google Drive | Windows Credential Manager |
 
 Everything the app keeps is in that one folder; the app itself is installed beside it, in
 `%LOCALAPPDATA%\Uroboros.App`. Older versions kept the catalogue in `%APPDATA%\Uroboros`: it moves
@@ -101,6 +101,11 @@ over by itself the first time a newer one opens.
   integration is optional: one without its key is simply off.
 - **Configurações > Backup** saves the whole catalogue as JSON and restores it. The app also saves a
   copy by itself once a day, and before and after every restore.
+- The same tab connects your **Google Drive**, optional too. Every hour, when something changed, the app
+  sends the catalogue, the profile, the settings and the images of the gallery to a folder `Uroboros`
+  there, and any copy can be restored from the app. It is a backup, not a sync between computers. You
+  sign in with an OAuth client of your own, free to create on Google Cloud; the tab says how. The app
+  sees only the files it made, and the keys of the integrations never go.
 
 ### Coming from GameLog
 

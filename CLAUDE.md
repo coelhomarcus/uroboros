@@ -35,6 +35,8 @@ Hard constraints:
 - There is no server. The backend is a library the desktop runs in its own process, on a SQLite
   file of this computer. Its Axum routes are answered in memory (`Backend::call`), never on a
   socket: no port, no token. The keys of the providers are typed in the app.
+- The one port opened to a browser is that of the sign-in to Google Drive (`drive/auth.rs`): on
+  `127.0.0.1`, only while the user signs in, and it answers plain text.
 
 ## Layout
 
@@ -59,6 +61,8 @@ crates/
     src/api.rs           The calls to the backend, run on a Tokio runtime, awaited from GPUI tasks.
     src/backup.rs        The copies of the catalogue the app makes by itself, and the profile and
                          settings every backup carries beside it (`complete`, `restored`).
+    src/drive/           The backup on the user's Google Drive: `auth.rs` the sign-in in the browser,
+                         `files.rs` the files there, `mod.rs` what is sent, when, and brought back.
     src/grow.rs          A block that eases to the height of its content when the content changes.
     src/hint.rs          The tooltips of what is not a button of the kit, centred on their element.
     src/images.rs        Cover download, downscale and disk cache. Memory is limited by size, and
@@ -92,7 +96,8 @@ crates/
                          `personalize.rs` its art and `artwork_picker.rs` the images of one kind,
                          `game_box.rs` its box, to turn around, and `box_picker.rs` the editions of it,
                          `settings/` the settings, one file per tab (`catalogue.rs` what games miss
-                         and `duplicates.rs` the copies to merge), `activity.rs` what runs now,
+                         and `duplicates.rs` the copies to merge, `drive.rs` the
+                         backup on Google Drive), `activity.rs` what runs now,
                          `insights/` the profile on three columns, laid out as a console's user
                          page, `gallery_page.rs` the gallery, `gallery.rs` its viewer and
                          `captures.rs` the "Capturas" of the page of a game, an anime or a manga.
@@ -257,6 +262,12 @@ set by each theme, since white lets the text be read only when faint.
   neither writes nor reads; a zip carries the images of the gallery
   and the picture of the profile. Version 6 brought the anime and the manga, and version 7
   their images; an older app refuses such a backup rather than leave them out.
+- **Google Drive** (`drive/`), optional, gets the same JSON as the automatic copies, and the images of
+  the gallery and the pictures of the profiles beside it, in a folder "Uroboros" the user sees. It goes
+  when the app opens and every hour, only when something changed, and never an empty catalogue. It is a
+  backup, not a sync: nothing comes back unless the user restores it. There is one file a day for each
+  computer, which writes and bins only its own (the last 30). An image is sent once, before the copy
+  that names it, and is never deleted there, since an older copy may name it.
 - `price_history` and `playstation_price_history` keep what the stores charged, once a day, for the
   lowest price a wish shows. They are what this app saw: backups leave them out, restores keep them.
 - `tests/api/` drives the routes against a database in memory, one per test: no setup needed.
@@ -281,6 +292,11 @@ set by each theme, since white lets the text be read only when faint.
 | AniList       | Anime and manga: search, covers, banners, episodes, chapters, authors | None                             |
 | MyAnimeList   | A second source of anime and manga, their covers as published, the search when AniList fails, score and rank | `MAL_CLIENT_ID` (optional) |
 | Kitsu         | More covers of anime and manga, and banners, found by their id on MyAnimeList or AniList | None |
+
+Google Drive is not among them: it brings nothing to the catalogue, so the desktop talks to it, not the
+backend, and it is set up in **Configurações > Backup**. Whoever uses the app types an OAuth client of
+their own, made on Google Cloud: none is ever embedded in the build. The only scope is `drive.file`,
+which sees nothing but the files the app made.
 
 Every integration is optional. A missing key disables that provider with a clear error; it never
 stops the app. Saving the keys takes effect at once (`Providers::reconfigure`). The page of each one
@@ -378,7 +394,8 @@ UROBOROS_CONFIG_DIR=/tmp/uroboros-dev cargo run -p uroboros-desktop
 
 - Everything is in `%LOCALAPPDATA%\Uroboros`, beside `images\`: `config.json` (theme, title bar,
   friends window, profiles, whose picture is copied into `profile\`, and the groups of games told
-  apart from duplicates); `uroboros.db`, the catalogue;
+  apart from duplicates); `uroboros.db`, the catalogue; `drive.json`, what was last sent to Google
+  Drive;
   `backups\`, the copies made once a day and around a restore (`backup.rs`, the last 14), never
   of an empty catalogue; and `logs\`, what went wrong, a file a day (`log.rs`, the last 7). The
   files of the launcher it once was (`sessions.json`, `downloads.json`, `icons\`) are left alone and
@@ -386,7 +403,8 @@ UROBOROS_CONFIG_DIR=/tmp/uroboros-dev cargo run -p uroboros-desktop
   `config::adopt_roaming_folder` brings over, once, what older versions kept in `%APPDATA%\Uroboros`.
 - The keys of the providers, `ProviderSettings`, are one JSON in Windows Credential Manager
   (`Uroboros`, `providers`), edited in **Configurações > Integrações**. Provider settings are
-  excluded from backups.
+  excluded from backups. The client and the access to Google Drive are an entry of their own
+  (`Uroboros`, `google-drive`), left out of them too.
 - `UROBOROS_CONFIG_DIR` overrides the directory for tests, in which case the keys are read from
-  `providers.json` there and Credential Manager is left alone.
+  `providers.json` and `google-drive.json` there and Credential Manager is left alone.
 - Never commit `.env`, keys or database files.
