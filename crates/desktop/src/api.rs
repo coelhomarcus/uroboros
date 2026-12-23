@@ -21,8 +21,8 @@ use uroboros_shared::{
     HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga, MangaInput,
     MangaResult, MatchReport, MediaArt, MediaKind, MediaSource, MergeGames, NewsItem, PageArt,
     Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput,
-    RemovedGame, SearchResult, Service, ServiceHealth, Showcase, StorePrice, SyncReport, Tier,
-    Translation, TranslationRequest, WatchEntry, WatchInput,
+    RemovedAnime, RemovedGame, RemovedManga, SearchResult, Service, ServiceHealth, Showcase,
+    StorePrice, SyncReport, Tier, Translation, TranslationRequest, WatchEntry, WatchInput,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -177,6 +177,12 @@ impl Api {
         self.delete(&format!("anime/{id}")).await
     }
 
+    /// Takes back the removal of an anime, with its watches.
+    pub async fn restore_anime(&self, removed: &RemovedAnime) -> ApiResult<()> {
+        let request = self.request(Method::POST, "anime/restore")?.json(removed)?;
+        self.send(request).await.map(drop)
+    }
+
     /// The anime of `source` that may be the one searched for. MyAnimeList answers when AniList
     /// fails, and each result says where it came from.
     pub async fn search_anime(
@@ -229,6 +235,12 @@ impl Api {
 
     pub async fn delete_manga(&self, id: i64) -> ApiResult<()> {
         self.delete(&format!("manga/{id}")).await
+    }
+
+    /// Takes back the removal of a manga, with its reads.
+    pub async fn restore_manga(&self, removed: &RemovedManga) -> ApiResult<()> {
+        let request = self.request(Method::POST, "manga/restore")?.json(removed)?;
+        self.send(request).await.map(drop)
     }
 
     /// The manga of `source` that may be the one searched for.

@@ -631,8 +631,16 @@ mod tests {
         let watched = &library.anime[0].data;
         assert_eq!((watched.status, watched.progress), (None, 0));
         assert_eq!(library.anime[1].data.progress, 7);
+        let before = library.clone();
         apply(&mut library, Edit::AnimeRemoved(1));
         assert_eq!(library.anime.len(), 1);
         assert!(library.watched.is_empty());
+        // The undo puts them back where they were.
+        apply(&mut library, Edit::from(before.anime[0].clone()));
+        for entry in before.watched.iter().rev().cloned() {
+            apply(&mut library, Edit::Watch(entry));
+        }
+        assert_eq!(library.anime, before.anime);
+        assert_eq!(library.watched, before.watched);
     }
 }

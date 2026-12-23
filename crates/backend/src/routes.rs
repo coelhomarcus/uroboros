@@ -23,8 +23,9 @@ use uroboros_shared::{
     GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
     LogoPlace, MalStats, Manga, MangaInput, MangaResult, MatchReport, MediaArt, MediaKind,
     MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer,
-    PricePoint, Provider, ReadEntry, ReadInput, RemovedGame, SearchResult, Service, ServiceHealth,
-    Showcase, StorePrice, SyncReport, Translation, TranslationRequest, WatchEntry, WatchInput,
+    PricePoint, Provider, ReadEntry, ReadInput, RemovedAnime, RemovedGame, RemovedManga,
+    SearchResult, Service, ServiceHealth, Showcase, StorePrice, SyncReport, Translation,
+    TranslationRequest, WatchEntry, WatchInput,
 };
 
 use crate::{
@@ -134,6 +135,7 @@ pub fn router(state: AppState) -> Router {
         .route("/finished/{id}", delete(delete_finished))
         .route("/anime", post(create_anime))
         .route("/anime/{id}", put(update_anime).delete(delete_anime))
+        .route("/anime/restore", post(restore_anime))
         .route("/anime/search", get(search_anime))
         .route("/anime/anilist/{anilist_id}", get(anilist_anime))
         .route("/anime/mal/{mal_id}", get(mal_anime))
@@ -142,6 +144,7 @@ pub fn router(state: AppState) -> Router {
         .route("/watched/{id}", put(update_watch).delete(delete_watch))
         .route("/manga", post(create_manga))
         .route("/manga/{id}", put(update_manga).delete(delete_manga))
+        .route("/manga/restore", post(restore_manga))
         .route("/manga/search", get(search_manga))
         .route("/manga/anilist/{anilist_id}", get(anilist_manga))
         .route("/manga/mal/{mal_id}", get(mal_manga))
@@ -479,6 +482,15 @@ async fn delete_anime(State(state): State<AppState>, Path(id): Path<i64>) -> Res
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Takes back the removal of an anime, with its watches.
+async fn restore_anime(
+    State(state): State<AppState>,
+    Json(removed): Json<RemovedAnime>,
+) -> Result<StatusCode> {
+    state.db.restore_anime(&removed).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Deserialize)]
 struct MediaSearch {
     q: String,
@@ -658,6 +670,15 @@ async fn update_manga(
 
 async fn delete_manga(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
     state.db.delete_manga(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes back the removal of a manga, with its reads.
+async fn restore_manga(
+    State(state): State<AppState>,
+    Json(removed): Json<RemovedManga>,
+) -> Result<StatusCode> {
+    state.db.restore_manga(&removed).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

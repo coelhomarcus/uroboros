@@ -1559,6 +1559,21 @@ pub struct RemovedGame {
     pub gallery: Vec<GalleryImage>,
 }
 
+/// An anime just removed from the catalogue, with its watches, for the user to take the removal back.
+/// Ids are kept, as in [`RemovedGame`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemovedAnime {
+    pub anime: Anime,
+    pub watched: Vec<WatchEntry>,
+}
+
+/// A manga just removed from the catalogue, with its reads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemovedManga {
+    pub manga: Manga,
+    pub read: Vec<ReadEntry>,
+}
+
 /// An account game that stood for a game of the catalogue.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameLink {

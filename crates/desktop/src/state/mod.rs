@@ -9,8 +9,9 @@ mod navigation;
 mod prices;
 
 pub use actions::{
-    add_to_catalogue, change, change_game, remove_game, save_logo_place, save_media, set_hidden,
-    show_all_hidden, submit, sync_account, sync_accounts, undo_game,
+    add_to_catalogue, change, change_game, remove_anime, remove_game, remove_manga,
+    save_logo_place, save_media, set_hidden, show_all_hidden, submit, sync_account, sync_accounts,
+    undo_game,
 };
 
 use std::{

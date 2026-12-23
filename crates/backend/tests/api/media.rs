@@ -824,6 +824,94 @@ async fn when_myanimelist_cannot_answer_for_anilist_its_failure_is_what_shows() 
 }
 
 #[tokio::test]
+async fn a_removed_anime_or_manga_comes_back_with_its_records() {
+    let app = TestApp::new().await;
+    let anime: Anime = app
+        .ok(
+            Method::POST,
+            "/api/anime",
+            json!({ "title": "Mushishi", "episodes": 26, "anilist_id": 457, "mal_id": 457 }),
+        )
+        .await;
+    let manga: Manga = app
+        .ok(
+            Method::POST,
+            "/api/manga",
+            json!({ "title": "Vagabond", "chapters": 327, "anilist_id": 30656 }),
+        )
+        .await;
+    for day in ["2024-05-01", "2026-05-01"] {
+        let _: WatchEntry = app
+            .ok(
+                Method::POST,
+                "/api/watched",
+                json!({ "anime_id": anime.id, "finished_on": day, "rating": 9, "notes": "Bom" }),
+            )
+            .await;
+        let _: ReadEntry = app
+            .ok(
+                Method::POST,
+                "/api/read",
+                json!({ "manga_id": manga.id, "finished_on": day, "rating": 10 }),
+            )
+            .await;
+    }
+    // Begun again, so that where it stands comes back too.
+    let mut again = manga.data.clone();
+    again.status = Some(MangaStatus::Reading);
+    again.progress = 120;
+    let manga_uri = format!("/api/manga/{}", manga.id);
+    let _: Manga = app.ok(Method::PUT, &manga_uri, json!(again)).await;
+
+    let before: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    let removed_anime = RemovedAnime {
+        anime: before.anime[0].clone(),
+        watched: before.watched.clone(),
+    };
+    let removed_manga = RemovedManga {
+        manga: before.manga[0].clone(),
+        read: before.read.clone(),
+    };
+    assert_eq!((before.watched.len(), before.read.len()), (2, 2));
+    let anime_uri = format!("/api/anime/{}", anime.id);
+    for uri in [&anime_uri, &manga_uri] {
+        let (status, _) = app.send(Method::DELETE, uri, Body::empty()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let gone = app.library().await;
+    assert!(gone.anime.is_empty() && gone.watched.is_empty());
+    assert!(gone.manga.is_empty() && gone.read.is_empty());
+
+    let undo = [
+        ("/api/anime/restore", json!(removed_anime)),
+        ("/api/manga/restore", json!(removed_manga)),
+    ];
+    for (uri, body) in &undo {
+        let (status, _) = app.send(Method::POST, uri, body.to_string().into()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{uri}");
+    }
+    let mut after: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    after.created_at = before.created_at;
+    assert_eq!(after, before);
+
+    // Added again by its id on MyAnimeList alone, it is there already too.
+    let (status, _) = app.send(Method::DELETE, &anime_uri, Body::empty()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let _: Anime = app
+        .ok(
+            Method::POST,
+            "/api/anime",
+            json!({ "title": "Mushishi", "mal_id": 457 }),
+        )
+        .await;
+    // There already, it is not put beside itself.
+    for (uri, body) in &undo {
+        let (status, _) = app.send(Method::POST, uri, body.to_string().into()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn a_light_novel_whose_chapters_nobody_counts_is_counted_by_volume() {
     let app = TestApp::new().await;
     let novel: Manga = app

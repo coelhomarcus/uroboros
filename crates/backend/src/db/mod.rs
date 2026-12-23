@@ -21,8 +21,8 @@ use uroboros_shared::{
     FinishedEntry, FinishedInput, GalleryImage, GalleryInput, Game, GameInput, GameStatus,
     HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, LogoPlace, Manga, MangaFormat,
     MangaInput, MangaStatus, MediaKind, Medium, OfferPrice, PageArt, Platform, PlatformGame,
-    PlayStationOffer, PricePoint, ReadEntry, ReadInput, Release, RemovedGame, StorePrice, Tier,
-    TimeToBeat, WatchEntry, WatchInput,
+    PlayStationOffer, PricePoint, ReadEntry, ReadInput, Release, RemovedAnime, RemovedGame,
+    RemovedManga, StorePrice, Tier, TimeToBeat, WatchEntry, WatchInput,
 };
 
 use crate::{

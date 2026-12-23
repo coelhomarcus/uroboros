@@ -31,9 +31,9 @@ use uroboros_shared::{
     GalleryImage, Game, GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition,
     MalStats, Manga, MangaFormat, MangaResult, MangaStatus, MatchReport, MediaArt, MediaArtSource,
     MediaPicture, MediaSource, NewsItem, NewsKind, PageArt, Platform, PlatformGame,
-    PlayStationOffer, PlusTier, Presence, PricePoint, ReadEntry, RemovedGame, SearchResult,
-    Service, ServiceHealth, Showcase, StorePrice, SyncReport, TimeSource, TimeToBeat, Translation,
-    TrophyGrade, WatchEntry,
+    PlayStationOffer, PlusTier, Presence, PricePoint, ReadEntry, RemovedAnime, RemovedGame,
+    RemovedManga, SearchResult, Service, ServiceHealth, Showcase, StorePrice, SyncReport,
+    TimeSource, TimeToBeat, Translation, TrophyGrade, WatchEntry,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,

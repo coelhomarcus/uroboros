@@ -3,7 +3,7 @@
 use gpui_kit::{App, SharedString, Window};
 use uroboros_shared::{
     AddPlatformGame, GameInput, GameLink, HidePlatformGame, LogoPlace, MediaKind, Platform,
-    PlatformGame, RemovedGame,
+    PlatformGame, RemovedAnime, RemovedGame, RemovedManga,
 };
 
 use super::{AppState, flatten, notify_error};
@@ -188,6 +188,88 @@ pub fn remove_game(id: i64, window: &mut Window, cx: &mut App) {
                 );
             };
             toast::success_with_undo("Jogo removido", undo, window, cx);
+        },
+    );
+}
+
+/// Removes an anime from the catalogue, and lets the user take it back while the toast is there, with its
+/// watches.
+pub fn remove_anime(id: i64, window: &mut Window, cx: &mut App) {
+    let state = AppState::get(cx);
+    let Some(anime) = state.anime(id).cloned() else {
+        return;
+    };
+    let watched = state.watches_of(id).cloned().collect();
+    let removed = RemovedAnime { anime, watched };
+    submit(
+        window,
+        cx,
+        move |api| async move { api.delete_anime(id).await },
+        move |result, window, cx| {
+            if result.is_err() {
+                return;
+            }
+            AppState::leave_anime(id, cx);
+            AppState::global(cx).update(cx, |state, cx| {
+                state.apply(vec![Edit::AnimeRemoved(id)], cx)
+            });
+            let undo = move |window: &mut Window, cx: &mut App| {
+                let removed = removed.clone();
+                change(
+                    window,
+                    cx,
+                    "Anime de volta ao catálogo",
+                    move |api| async move {
+                        api.restore_anime(&removed).await?;
+                        let watched = removed.watched.into_iter().map(Edit::Watch);
+                        Ok(std::iter::once(Edit::from(removed.anime))
+                            .chain(watched)
+                            .collect::<Vec<_>>())
+                    },
+                );
+            };
+            toast::success_with_undo("Anime removido", undo, window, cx);
+        },
+    );
+}
+
+/// Removes a manga from the catalogue, and lets the user take it back while the toast is there, with its
+/// reads.
+pub fn remove_manga(id: i64, window: &mut Window, cx: &mut App) {
+    let state = AppState::get(cx);
+    let Some(manga) = state.manga(id).cloned() else {
+        return;
+    };
+    let read = state.reads_of(id).cloned().collect();
+    let removed = RemovedManga { manga, read };
+    submit(
+        window,
+        cx,
+        move |api| async move { api.delete_manga(id).await },
+        move |result, window, cx| {
+            if result.is_err() {
+                return;
+            }
+            AppState::leave_manga(id, cx);
+            AppState::global(cx).update(cx, |state, cx| {
+                state.apply(vec![Edit::MangaRemoved(id)], cx)
+            });
+            let undo = move |window: &mut Window, cx: &mut App| {
+                let removed = removed.clone();
+                change(
+                    window,
+                    cx,
+                    "Mangá de volta ao catálogo",
+                    move |api| async move {
+                        api.restore_manga(&removed).await?;
+                        let read = removed.read.into_iter().map(Edit::Read);
+                        Ok(std::iter::once(Edit::from(removed.manga))
+                            .chain(read)
+                            .collect::<Vec<_>>())
+                    },
+                );
+            };
+            toast::success_with_undo("Mangá removido", undo, window, cx);
         },
     );
 }

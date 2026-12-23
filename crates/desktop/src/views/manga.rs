@@ -18,7 +18,7 @@ use crate::{
     format,
     menu::{Menu, MenuItem},
     nav::{MangaShelf, Route},
-    state::{AppState, Phase, change, save_media, submit},
+    state::{AppState, Phase, change, remove_manga, save_media},
     toast,
     views::{
         add_manga::AddManga,
@@ -499,31 +499,16 @@ pub fn remove(manga: &Manga, window: &mut Window, cx: &mut App) {
     let lost = match reads {
         0 => String::new(),
         n => format!(
-            " e {}",
+            ", junto com {}",
             format::count(n, "registro de leitura", "registros de leitura")
         ),
     };
     confirm_removal(
         format!("Remover {title}?"),
-        format!("O mangá sai do catálogo{lost}. Não dá para desfazer."),
+        format!("O mangá sai do catálogo{lost}. Logo depois ainda dá para desfazer."),
         window,
         cx,
-        move |window, cx| {
-            submit(
-                window,
-                cx,
-                move |api| async move { api.delete_manga(id).await },
-                move |result, window, cx| {
-                    if result.is_ok() {
-                        AppState::leave_manga(id, cx);
-                        toast::success("Mangá removido", window, cx);
-                        AppState::global(cx).update(cx, |state, cx| {
-                            state.apply(vec![Edit::MangaRemoved(id)], cx)
-                        });
-                    }
-                },
-            );
-        },
+        move |window, cx| remove_manga(id, window, cx),
     );
 }
 

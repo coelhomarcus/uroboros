@@ -18,7 +18,7 @@ use crate::{
     format,
     menu::{Menu, MenuItem},
     nav::{AnimeShelf, Route},
-    state::{AppState, Phase, change, save_media, submit},
+    state::{AppState, Phase, change, remove_anime, save_media},
     toast,
     views::{
         add_anime::AddAnime,
@@ -519,31 +519,16 @@ pub fn remove(anime: &Anime, window: &mut Window, cx: &mut App) {
     let lost = match watches {
         0 => String::new(),
         n => format!(
-            " e {}",
+            ", junto com {}",
             format::count(n, "registro de assistido", "registros de assistido")
         ),
     };
     confirm_removal(
         format!("Remover {title}?"),
-        format!("O anime sai do catálogo{lost}. Não dá para desfazer."),
+        format!("O anime sai do catálogo{lost}. Logo depois ainda dá para desfazer."),
         window,
         cx,
-        move |window, cx| {
-            submit(
-                window,
-                cx,
-                move |api| async move { api.delete_anime(id).await },
-                move |result, window, cx| {
-                    if result.is_ok() {
-                        AppState::leave_anime(id, cx);
-                        toast::success("Anime removido", window, cx);
-                        AppState::global(cx).update(cx, |state, cx| {
-                            state.apply(vec![Edit::AnimeRemoved(id)], cx)
-                        });
-                    }
-                },
-            );
-        },
+        move |window, cx| remove_anime(id, window, cx),
     );
 }
 

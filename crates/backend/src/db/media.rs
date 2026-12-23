@@ -98,6 +98,23 @@ impl Db {
         found(result.rows_affected(), "manga")
     }
 
+    /// Puts back a manga the user has just removed, with its reads, as it was: the undo of a removal,
+    /// an explicit action of the user like any other that writes reads. One added again since is not
+    /// put beside itself.
+    pub async fn restore_manga(&self, removed: &RemovedManga) -> Result<()> {
+        let id = removed.manga.id;
+        let mut transaction = self.write().await?;
+        refuse_added_manga(&mut transaction, &removed.manga.data, None).await?;
+        insert_manga(&mut transaction, std::slice::from_ref(&removed.manga)).await?;
+        let read: Vec<ReadEntry> = (removed.read.iter())
+            .filter(|entry| entry.data.manga_id == id)
+            .cloned()
+            .collect();
+        insert_reads(&mut transaction, &read).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
     /// Records that the user read a manga to its end. It leaves where it stood and its count starts
     /// over, because the user has just said they are done with it.
     pub async fn create_read(&self, input: &ReadInput) -> Result<ReadEntry> {
@@ -212,6 +229,22 @@ impl Db {
             .execute(&self.pool)
             .await?;
         found(result.rows_affected(), "anime")
+    }
+
+    /// Puts back an anime the user has just removed, with its watches, as [`Self::restore_manga`]
+    /// does.
+    pub async fn restore_anime(&self, removed: &RemovedAnime) -> Result<()> {
+        let id = removed.anime.id;
+        let mut transaction = self.write().await?;
+        refuse_added_anime(&mut transaction, &removed.anime.data, None).await?;
+        insert_anime(&mut transaction, std::slice::from_ref(&removed.anime)).await?;
+        let watched: Vec<WatchEntry> = (removed.watched.iter())
+            .filter(|entry| entry.data.anime_id == id)
+            .cloned()
+            .collect();
+        insert_watches(&mut transaction, &watched).await?;
+        transaction.commit().await?;
+        Ok(())
     }
 
     /// Records that the user watched an anime to its end. It leaves where it stood and its count
