@@ -50,6 +50,8 @@ crates/
     src/matching.rs      Title normalisation and conservative auto-matching.
     src/showcase.rs      Screenshots and description of a game, read from the stores when opened.
     src/sync.rs          Account syncs: on request, and every 2 hours for each configured account.
+                         One nobody asked for that changed something says so (`Backend::synced`),
+                         and the desktop reads the library again.
     src/integrations/    One module per provider, each with an overridable base URL.
   desktop/   GPUI application.
     src/boxes/           The box of a game in 3D, drawn pixel by pixel on the processor: `case.rs` what
@@ -92,7 +94,8 @@ crates/
                          `settings/` the settings, one file per tab (`catalogue.rs` what games miss
                          and `duplicates.rs` the copies to merge), `activity.rs` what runs now,
                          `insights/` the profile on three columns, laid out as a console's user
-                         page, `gallery_page.rs` the gallery and `gallery.rs` its viewer.
+                         page, `gallery_page.rs` the gallery, `gallery.rs` its viewer and
+                         `captures.rs` the "Capturas" of the page of a game, an anime or a manga.
                          `anime.rs` and `manga.rs` their walls, `anime_page.rs` and `manga_page.rs`
                          their pages, `add_anime.rs` and `add_manga.rs` the dialogs that find them,
                          `watch_form.rs` what records one watched or read, `media_art.rs` their
@@ -125,10 +128,11 @@ the tabs, a "+" that adds to what is in sight (an anime on Animes, a manga on Ma
 de desejos, else the shelf of the diary open, else the backlog), the friends, the accounts and the
 settings.
 
-- **Perfil** (`Tab::Profile`): who the user is and what they play, on three columns
-  (`views/insights/`), as a console lays out its user page: the header, "Jogando agora", "Próximos a
-  jogar", "Mais aguardados" (the wishes that come out next), the screenshots, and "Meu ano", the
-  statistics of one year. It is the only page of statistics.
+- **Perfil** (`Tab::Profile`): who the user is and what they play, watch and read, on three columns
+  (`views/insights/`), as a console lays out its user page: the header, "Jogando agora", "Assistindo
+  agora" and "Lendo agora", "Próximos a jogar", "Mais aguardados" (the wishes that come out next), the
+  screenshots, and "Meu ano", the statistics of one year: what was finished each month, and a tab
+  each for the games, the anime and the manga. It is the only page of statistics.
 - **Biblioteca** (`Section::Diary`): the catalogue, on one page without a sidebar (`views/diary.rs`), as
   Backloggd shows the games of a profile: a tab for each shelf (`Route::Shelf`) beside "Todos", with
   "Registrar zerado" at their right, the filters and a wall of covers, which all scroll together.
@@ -143,9 +147,10 @@ settings.
   game is there once, with the logos of the wishlists it is on, and when it comes out or what it
   costs. One of the catalogue opens its page in this tab (`Route::Wished`); any other, the dialog of
   its account (`views/wish_dialog.rs`). The total value of the wishes is at the right of its tabs.
-- **Galeria** (`Section::Gallery`): every screenshot the user added, on one page without a sidebar
-  (`views/gallery_page.rs`): the latest first, by month, with a game to narrow them down to. One
-  opens in the viewer, and a click on it there shows it alone over the whole window.
+- **Galeria** (`Section::Gallery`): every image the user added to a game, an anime or a manga, on one
+  page without a sidebar (`views/gallery_page.rs`): the latest first, by month, with a kind or a
+  title to narrow them down to. They come from the gear of a page or are dropped on it. One opens
+  in the viewer, and a click on it there shows it alone over the whole window.
 - **Animes** (`Tab::Anime`): the anime, laid out as the diary (`views/anime.rs`): "Todos" and the
   shelves Assistindo, Assistidos, Quero assistir, Pausados and Abandonados. Each season and each
   film is an anime of its own, as AniList counts them. Its page (`anime_page.rs`) counts the
@@ -195,7 +200,10 @@ Images:
 The box of a game (the cube beside the gear of its page) shows only scans of real ones, from LaunchBox,
 VNDB or GameTDB: without any there is no button, and a side nobody scanned is left plain, never made up. A
 front alone is enough for a console, but not for the computer, where it is mostly the cover of a store.
-The one chosen is `GameInput::box_art`; without one it is the first found (`matching::boxes`).
+The one chosen is `GameInput::box_art`; without one it is the first found (`matching::boxes`). A title
+nobody has as it is written is looked for in other spellings (`matching::spellings`). An edition without a
+scan of its spine borrows only that of one sold in the same half of the world: a box of Asia has another
+size and other languages. The viewer turns to the front, the spine and the back, and opens the box.
 
 A theme is a `Scheme` of the config and its `Palette`, chosen in **Configurações > Aparência**, where
 the name of the app in the title bar is also turned off; "Carbon Dark" is the default. Text over
@@ -247,8 +255,8 @@ set by each theme, since white lets the text be read only when faint.
   `uroboros_shared::Backup`. That is also how the catalogue of GameLog, its old server, came over.
   The desktop adds its `desktop` section, the config (profile and settings), which the backend
   neither writes nor reads; a zip carries the images of the gallery
-  and the picture of the profile. Version 6 brought the anime and the manga; an older app refuses
-  such a backup rather than leave them out.
+  and the picture of the profile. Version 6 brought the anime and the manga, and version 7
+  their images; an older app refuses such a backup rather than leave them out.
 - `price_history` and `playstation_price_history` keep what the stores charged, once a day, for the
   lowest price a wish shows. They are what this app saw: backups leave them out, restores keep them.
 - `tests/api/` drives the routes against a database in memory, one per test: no setup needed.
