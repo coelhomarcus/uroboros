@@ -26,7 +26,7 @@ pub use controls::{
     choice, choices, layout_toggle, logo_choice, sort_menu, tab, tab_bar, toggle, toolbar,
 };
 pub use dialogs::{
-    confirm_removal, dialog_body_height, dialog_title, field, form_footer, open_dialog,
+    confirm_removal, dialog_body_height, dialog_title, field, form_footer, leave_app, open_dialog,
     open_form_dialog,
 };
 pub use glass::{

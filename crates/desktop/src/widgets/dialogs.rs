@@ -1,7 +1,10 @@
 //! Dialogs and forms: how they open, their titles, fields and buttons.
 
 use crate::widgets::Button;
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    rc::{Rc, Weak},
+};
 
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
@@ -53,7 +56,10 @@ pub fn open_form_dialog(
 ) {
     // The id only exists once the dialog is open, and the alert needs it to close the form beneath.
     let opened: Rc<Cell<Option<DialogId>>> = Rc::default();
-    let is_dirty = Rc::new(is_dirty);
+    let is_dirty: Rc<IsDirty> = Rc::new(is_dirty);
+    let forms = &mut cx.default_global::<OpenForms>().forms;
+    forms.retain(|form| form.strong_count() > 0);
+    forms.push(Rc::downgrade(&is_dirty));
     let id = opened.clone();
     let form = open_dialog(window, cx, move |dialog, window, cx| {
         let (id, is_dirty) = (id.clone(), is_dirty.clone());
@@ -68,6 +74,62 @@ pub fn open_form_dialog(
             })
     });
     opened.set(Some(form));
+}
+
+type IsDirty = dyn Fn(&App) -> bool;
+
+/// What is asked before the app closes. Each is dropped with its dialog, which says it is no longer
+/// there.
+#[derive(Default)]
+struct OpenForms {
+    forms: Vec<Weak<IsDirty>>,
+    asking: Weak<()>,
+}
+
+impl Global for OpenForms {}
+
+fn has_unsaved_form(cx: &App) -> bool {
+    cx.try_global::<OpenForms>().is_some_and(|open| {
+        let mut forms = open.forms.iter().filter_map(Weak::upgrade);
+        forms.any(|is_dirty| is_dirty(cx))
+    })
+}
+
+/// Closes the app with `leave`, unless a form has something not saved: then it asks first, and the
+/// answer is false.
+pub fn leave_app(window: &mut Window, cx: &mut App, leave: impl Fn(&mut App) + 'static) -> bool {
+    if !has_unsaved_form(cx) {
+        leave(cx);
+        return true;
+    }
+    // Closed from the taskbar, the window may be minimised, with the question out of sight.
+    crate::bring_to_front(window);
+    if cx.default_global::<OpenForms>().asking.strong_count() > 0 {
+        return false;
+    }
+    let asking = Rc::new(());
+    cx.default_global::<OpenForms>().asking = Rc::downgrade(&asking);
+    let leave = Rc::new(leave);
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (leave, asking) = (leave.clone(), asking.clone());
+        frosted(alert)
+            .centered()
+            .title(dialog_title("Fechar sem salvar?", None))
+            .description("O formulário aberto tem mudanças que serão perdidas.")
+            .button_props(
+                DialogButtonProps::default()
+                    .ok_text("Fechar sem salvar")
+                    .ok_variant(ButtonVariant::Danger)
+                    .cancel_text("Continuar editando")
+                    .show_cancel(true),
+            )
+            .on_ok(move |_, _, cx| {
+                let _asked = &asking;
+                leave(cx);
+                true
+            })
+    });
+    false
 }
 
 fn confirm_discard(form: DialogId, window: &mut Window, cx: &mut App) {

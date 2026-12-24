@@ -101,7 +101,7 @@ pub(super) fn updates(cx: &App) -> Section {
         Button::new("restart-updated")
             .accented()
             .label("Reiniciar agora")
-            .on_click(|_, _, cx| update::restart(cx))
+            .on_click(|_, window, cx| update::restart(window, cx))
     } else {
         Button::new("check-updates")
             .glassy()

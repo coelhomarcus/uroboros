@@ -13,7 +13,11 @@ use gpui_kit::{prelude::*, *};
 use tokio::sync::mpsc::unbounded_channel;
 use velopack::{UpdateCheck, UpdateManager, VelopackApp, VelopackAsset, sources::GithubSource};
 
-use crate::{config, state::AppState, widgets::Glassy as _};
+use crate::{
+    config,
+    state::AppState,
+    widgets::{Glassy as _, leave_app},
+};
 
 const REPOSITORY: &str = "https://github.com/coelhomarcus/uroboros";
 pub const RELEASES: &str = "https://github.com/coelhomarcus/uroboros/releases/latest";
@@ -141,10 +145,12 @@ pub fn check_now(cx: &mut App) {
 }
 
 /// Closes the app to install the update, and opens it again.
-pub fn restart(cx: &mut App) {
-    let updates = cx.global::<GlobalUpdates>().0.clone();
-    updates.update(cx, |updates, _| updates.reopens = true);
-    cx.quit();
+pub fn restart(window: &mut Window, cx: &mut App) {
+    leave_app(window, cx, |cx| {
+        let updates = cx.global::<GlobalUpdates>().0.clone();
+        updates.update(cx, |updates, _| updates.reopens = true);
+        cx.quit();
+    });
 }
 
 /// For the top of the window, once there is something to install.
@@ -160,7 +166,7 @@ pub fn ready_button(cx: &App) -> Option<Button> {
             .tooltip(format!(
                 "O Uroboros {version} já foi baixado. Clique para reiniciar nele."
             ))
-            .on_click(|_, _, cx| restart(cx)),
+            .on_click(|_, window, cx| restart(window, cx)),
     )
 }
 

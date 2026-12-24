@@ -95,10 +95,9 @@ fn main() {
             gpui_kit::open_window(options, cx, |window, cx| {
                 window.set_window_title("Uroboros");
                 cx.set_global(MainWindow(window.window_handle()));
-                window.on_window_should_close(cx, |_, cx| {
+                window.on_window_should_close(cx, |window, cx| {
                     // The window of the friends does not keep the app open by itself.
-                    cx.quit();
-                    true
+                    widgets::leave_app(window, cx, |cx| cx.quit())
                 });
                 cx.new(|cx| Shell::new(window, cx))
             })
