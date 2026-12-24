@@ -18,6 +18,7 @@ use crate::{
     images,
     menu::{Dropdown, Menu, MenuItem},
     nav::{Route, Section, Shelf, Tab},
+    place::{self, Place},
     state::{AppState, Phase, notify_error},
     theme::{self, TypeScale as _, color},
     toast, update,
@@ -96,6 +97,8 @@ pub struct Shell {
     _visibility_changed: Subscription,
     _state_changed: Subscription,
     _shortcuts: Subscription,
+    /// Where the window is, kept as it moves and written when the app closes.
+    _place: [Subscription; 2],
 }
 
 fn navigation_blocked(window: &mut Window, cx: &mut App) -> bool {
@@ -153,6 +156,18 @@ impl Shell {
             unseen: None,
             _visibility_changed: visibility_changed,
             _shortcuts: shortcuts,
+            _place: [
+                cx.observe_window_bounds(window, |_, window, cx| {
+                    if let Some(place) = Place::of(window, cx) {
+                        AppState::global(cx)
+                            .update(cx, |state, _| state.config.main_window = Some(place));
+                    }
+                }),
+                cx.on_app_quit(|_, cx| {
+                    place::save(cx);
+                    async {}
+                }),
+            ],
         }
     }
 

@@ -73,6 +73,8 @@ pub struct Config {
     pub motion: crate::motion::Mode,
     /// Only the logo in the title bar, without the name of the app.
     pub hide_app_name: bool,
+    /// Where the main window was left. This and the next are of the screens of this computer.
+    pub main_window: Option<crate::place::Place>,
     /// Where the window of the friends was left: its corner, width and height.
     pub friends_window: Option<[f32; 4]>,
     /// Do not look for new versions of the app.

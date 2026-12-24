@@ -11,6 +11,7 @@ use uroboros_shared::{Friend, FriendOwner, FriendsProblem, Platform, Presence};
 use crate::{
     format,
     hint::Hint as _,
+    place::{self, numbers},
     profile,
     state::{AppState, Friends, Loaded, Phase, SettingsTab, in_main_window},
     theme::{self, TypeScale as _, color},
@@ -67,8 +68,10 @@ fn open(cx: &mut App) {
     {
         return;
     }
+    let (bounds, display_id) = first_place(cx);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(place(cx))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         is_resizable: false,
         is_minimizable: true,
         ..TitleBar::window_options()
@@ -77,7 +80,7 @@ fn open(cx: &mut App) {
         window.set_window_title("Amigos");
         cx.set_global(OpenWindow(window.window_handle()));
         window.on_window_should_close(cx, |_, cx| {
-            save_place(cx);
+            place::save(cx);
             true
         });
         cx.new(|cx| FriendsWindow::new(window, cx))
@@ -85,42 +88,35 @@ fn open(cx: &mut App) {
     .detach_and_log_err(cx);
 }
 
-/// Where the window was left, unless that screen is gone. At first, the top right corner of the
-/// main window, below the button.
-fn place(cx: &mut App) -> Bounds<Pixels> {
+/// Where the window was left, unless that screen is gone, and on which. At first, the top right
+/// corner of the main window, below the button.
+fn first_place(cx: &mut App) -> (Bounds<Pixels>, Option<DisplayId>) {
     // Only where it was left counts: its size is fixed.
     if let Some([x, y, ..]) = AppState::get(cx).config.friends_window {
-        let left = Bounds::new(point(px(x), px(y)), WINDOW_SIZE);
-        // By its top, which is what the user drags it by.
-        let handle = left.origin + point(left.size.width / 2., px(10.));
-        if (cx.displays().iter()).any(|display| display.bounds().contains(&handle)) {
-            return left;
+        let bounds = numbers(Bounds::new(point(px(x), px(y)), WINDOW_SIZE));
+        if let Some((bounds, display)) = place::restored(bounds, None, cx) {
+            return (Bounds::new(bounds.origin, WINDOW_SIZE), Some(display));
         }
     }
     let mut main = None;
-    in_main_window(cx, |window, _| main = Some(window.bounds()));
+    in_main_window(cx, |window, cx| {
+        main = Some((window.bounds(), window.display(cx).map(|on| on.id())))
+    });
     match main {
-        Some(main) => {
+        Some((main, display)) => {
             let origin = point(
                 main.right() - WINDOW_SIZE.width - MARGIN,
                 main.top() + crate::shell::TITLE_BAR_HEIGHT + MARGIN,
             );
-            Bounds::new(origin, WINDOW_SIZE)
+            (Bounds::new(origin, WINDOW_SIZE), display)
         }
-        None => Bounds::centered(None, WINDOW_SIZE, cx),
+        None => (Bounds::centered(None, WINDOW_SIZE, cx), None),
     }
 }
 
 /// What the user asked for is in the main window, which may be minimised or behind a game.
 fn show_main_window(cx: &mut App) {
     in_main_window(cx, |window, _| crate::bring_to_front(window));
-}
-
-/// Only worth a line in the log: at worst the window opens in its first place.
-fn save_place(cx: &App) {
-    if let Err(error) = AppState::get(cx).config.save() {
-        tracing::warn!("cannot save the place of the friends window: {error:#}");
-    }
 }
 
 /// How a friend is listed. In the order of the window.
@@ -170,18 +166,12 @@ impl FriendsWindow {
             let WindowBounds::Windowed(bounds) = window.window_bounds() else {
                 return;
             };
-            let place = [
-                bounds.origin.x,
-                bounds.origin.y,
-                bounds.size.width,
-                bounds.size.height,
-            ];
             AppState::global(cx).update(cx, |state, _| {
-                state.config.friends_window = Some(place.map(f32::from));
+                state.config.friends_window = Some(numbers(bounds));
             });
         });
         let quitting = cx.on_app_quit(|_, cx| {
-            save_place(cx);
+            place::save(cx);
             async {}
         });
         Self {
@@ -312,7 +302,7 @@ fn control(id: &'static str, icon: IconName, closes: bool) -> impl IntoElement {
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             if closes {
-                save_place(cx);
+                place::save(cx);
                 window.remove_window();
             } else {
                 window.minimize_window();

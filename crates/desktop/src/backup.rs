@@ -191,10 +191,11 @@ pub fn pictures(config: &Config) -> Vec<PathBuf> {
 
 /// The config a restored backup brings, or None when it holds the catalogue alone. A picture is
 /// looked for by its name in `pictures`, where a zip leaves it, since the folder it was in may be of
-/// another computer; without it the profile takes that of its accounts. Where the window of the
-/// friends was left is of this screen, and stays.
+/// another computer; without it the profile takes that of its accounts. Where the
+/// windows were left is of this screen, and stays.
 pub fn restored(backup: &Backup, current: &Config, pictures: Option<&Path>) -> Option<Config> {
     let mut config: Config = serde_json::from_value(backup.desktop.clone()?).ok()?;
+    config.main_window = current.main_window.clone();
     config.friends_window = current.friends_window;
     for profile in &mut config.profiles {
         if let Picture::File(path) = &profile.picture {
@@ -267,6 +268,7 @@ mod tests {
         let mut config = Config {
             theme: config::Scheme::Purple,
             hide_app_name: true,
+            main_window: Some(crate::place::Place::default()),
             friends_window: Some([1., 2., 3., 4.]),
             ..Config::default()
         };
@@ -280,6 +282,10 @@ mod tests {
         let backup: Backup = serde_json::from_str(&full).unwrap();
 
         let here = Config {
+            main_window: Some(crate::place::Place {
+                maximized: true,
+                ..Default::default()
+            }),
             friends_window: Some([9., 9., 9., 9.]),
             ..Config::default()
         };
@@ -287,6 +293,7 @@ mod tests {
         let me = crate::profile::current(&back);
         assert_eq!(back.theme, config::Scheme::Purple);
         assert!(back.hide_app_name);
+        assert_eq!(back.main_window, here.main_window);
         assert_eq!(back.friends_window, here.friends_window);
         assert_eq!(
             (me.name.as_str(), me.bio.as_str()),

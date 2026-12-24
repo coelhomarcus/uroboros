@@ -20,6 +20,7 @@ mod logos;
 mod menu;
 mod motion;
 mod nav;
+mod place;
 mod profile;
 mod shell;
 mod state;
@@ -32,7 +33,8 @@ mod widgets;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{
-    AppContext as _, Bounds, TaskExt as _, Window, WindowBounds, WindowOptions, px, size,
+    App, AppContext as _, Bounds, DisplayId, TaskExt as _, Window, WindowBounds, WindowOptions, px,
+    size,
 };
 
 use crate::{
@@ -83,12 +85,10 @@ fn main() {
                 })
                 .detach();
             }
+            let (bounds, display_id) = first_place(cx);
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1320.), px(860.)),
-                    cx,
-                ))),
+                window_bounds: Some(bounds),
+                display_id,
                 window_min_size: Some(size(px(920.), px(600.))),
                 ..TitleBar::window_options()
             };
@@ -105,6 +105,23 @@ fn main() {
             .detach_and_log_err(cx);
             cx.activate(true);
         });
+}
+
+/// Where the main window was left, else the middle of the first screen.
+fn first_place(cx: &App) -> (WindowBounds, Option<DisplayId>) {
+    let left = AppState::get(cx).config.main_window.as_ref();
+    let found = left.and_then(|left| {
+        let (bounds, display) = place::restored(left.bounds, left.screen.as_deref(), cx)?;
+        let bounds = match left.maximized {
+            true => WindowBounds::Maximized(bounds),
+            false => WindowBounds::Windowed(bounds),
+        };
+        Some((bounds, Some(display)))
+    });
+    found.unwrap_or_else(|| {
+        let middle = Bounds::centered(None, size(px(1320.), px(860.)), cx);
+        (WindowBounds::Windowed(middle), None)
+    })
 }
 
 /// Shows the window over the others, out of the taskbar if it was minimised there.

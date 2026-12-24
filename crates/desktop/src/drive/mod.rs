@@ -584,14 +584,15 @@ fn gallery_of(content: &str) -> Result<Vec<GalleryImage>> {
         .map_err(|_| Error::Other("Esse arquivo não é um backup do Uroboros.".into()))
 }
 
-/// Tells a backup from another by what matters in it: not when it was made, nor where the window of
-/// the friends was left.
+/// Tells a backup from another by what matters in it: not when it was made, nor where the
+/// windows were left.
 fn fingerprint(content: &str) -> String {
     let mut backup: Value = serde_json::from_str(content).unwrap_or_default();
     if let Some(fields) = backup.as_object_mut() {
         fields.remove("created_at");
     }
     if let Some(desktop) = backup.get_mut("desktop").and_then(Value::as_object_mut) {
+        desktop.remove("main_window");
         desktop.remove("friends_window");
     }
     (Sha256::digest(backup.to_string()).iter())
