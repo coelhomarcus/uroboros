@@ -13,7 +13,7 @@ uroboros-shared.workspace = true
 chrono.workspace = true
 euclid = "0.22"
 getrandom = "0.4"
-gpui-kit = "0.13"
+gpui-kit = "1.1"
 image = { version = "0.25", default-features = false, features = ["gif", "ico", "jpeg", "png", "webp"] }
 jiff.workspace = true
 keyring = { version = "3", features = ["windows-native"] }
