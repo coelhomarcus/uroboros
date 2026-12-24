@@ -1,6 +1,6 @@
 //! What the user changes in the catalogue and the accounts, with its toasts.
 
-use gpui_kit::{App, SharedString, Window};
+use gpui_kit::{App, Window};
 use uroboros_shared::{
     AddPlatformGame, GalleryOwner, GameInput, GameLink, HidePlatformGame, LogoPlace, MediaKind,
     Platform, PlatformGame, RemovedAnime, RemovedGame, RemovedManga,
@@ -77,7 +77,7 @@ pub fn save_media<T, F>(
 pub fn change<T, F>(
     window: &mut Window,
     cx: &mut App,
-    message: impl Into<SharedString>,
+    message: impl Into<toast::Message>,
     request: impl FnOnce(Api) -> F,
 ) where
     T: IntoEdits + Send + 'static,
@@ -97,7 +97,7 @@ pub fn change<T, F>(
 pub fn change_game(
     id: i64,
     input: GameInput,
-    message: impl Into<SharedString>,
+    message: impl Into<toast::Message>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -159,6 +159,7 @@ pub fn remove_game(id: i64, window: &mut Window, cx: &mut App) {
     let Some(removed) = removed_game(id, AppState::get(cx)) else {
         return;
     };
+    let told = toast::Message::about(removed.game.data.title.clone(), "Jogo removido");
     AppState::leave_game(id, cx);
     submit(
         window,
@@ -184,7 +185,7 @@ pub fn remove_game(id: i64, window: &mut Window, cx: &mut App) {
                     },
                 );
             };
-            toast::success_with_undo("Jogo removido", undo, window, cx);
+            toast::success_with_undo(told, undo, window, cx);
         },
     );
 }
@@ -198,6 +199,7 @@ pub fn remove_anime(id: i64, window: &mut Window, cx: &mut App) {
     };
     let watched = state.watches_of(id).cloned().collect();
     let gallery = state.images_of(GalleryOwner::Anime(id));
+    let told = toast::Message::about(anime.data.title.clone(), "Anime removido");
     let removed = RemovedAnime {
         anime,
         watched,
@@ -232,7 +234,7 @@ pub fn remove_anime(id: i64, window: &mut Window, cx: &mut App) {
                     },
                 );
             };
-            toast::success_with_undo("Anime removido", undo, window, cx);
+            toast::success_with_undo(told, undo, window, cx);
         },
     );
 }
@@ -246,6 +248,7 @@ pub fn remove_manga(id: i64, window: &mut Window, cx: &mut App) {
     };
     let read = state.reads_of(id).cloned().collect();
     let gallery = state.images_of(GalleryOwner::Manga(id));
+    let told = toast::Message::about(manga.data.title.clone(), "Mangá removido");
     let removed = RemovedManga {
         manga,
         read,
@@ -280,7 +283,7 @@ pub fn remove_manga(id: i64, window: &mut Window, cx: &mut App) {
                     },
                 );
             };
-            toast::success_with_undo("Mangá removido", undo, window, cx);
+            toast::success_with_undo(told, undo, window, cx);
         },
     );
 }
@@ -357,11 +360,9 @@ pub fn sync_account(
             });
             done(cx);
             if let Ok(report) = &result {
-                let message = format!(
-                    "{}: {}",
-                    format::platform(platform),
-                    format::count(report.total, "jogo encontrado", "jogos encontrados")
-                );
+                let found = format::count(report.total, "jogo encontrado", "jogos encontrados");
+                let updated = format!("{} atualizada", format::platform(platform));
+                let message = toast::Message::new(updated).detail(found);
                 toast::success(message, window, cx);
                 if let Some(error) = &report.wishlist_error {
                     let message = match platform {
@@ -415,12 +416,10 @@ pub fn set_hidden(game: &PlatformGame, hidden: bool, window: &mut Window, cx: &m
         let Ok(changed) = result else { return };
         AppState::global(cx).update(cx, |state, cx| state.apply(changed.into_edits(), cx));
         if !hidden {
-            return toast::success(format!("{} voltou a aparecer.", game.name), window, cx);
+            let message = toast::Message::about(game.name, "Voltou a aparecer");
+            return toast::success(message, window, cx);
         }
-        let message = format!(
-            "{} foi ocultado da conta. Ele fica em Configurações > Ocultos das contas.",
-            game.name
-        );
+        let message = toast::Message::about(game.name.clone(), "Jogo ocultado da conta");
         // A hidden game leaves the list, so undoing is the quick way to get it back.
         let shown = game.clone();
         let undo = move |window: &mut Window, cx: &mut App| set_hidden(&shown, false, window, cx);
@@ -456,8 +455,8 @@ pub fn show_all_hidden(games: Vec<PlatformGame>, window: &mut Window, cx: &mut A
         });
         match failed {
             Some(error) => notify_error(error, window, cx),
-            None if count == 1 => toast::success("1 jogo voltou a aparecer.", window, cx),
-            None => toast::success(format!("{count} jogos voltaram a aparecer."), window, cx),
+            None if count == 1 => toast::success("1 jogo voltou a aparecer", window, cx),
+            None => toast::success(format!("{count} jogos voltaram a aparecer"), window, cx),
         }
     });
 }

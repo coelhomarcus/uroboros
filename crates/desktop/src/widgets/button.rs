@@ -1,6 +1,6 @@
 //! A kit button with app-wide motion, preserving its hit target and keyboard semantics.
 use super::{Glassy, glass};
-use crate::motion;
+use crate::{motion, theme};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable, Icon, Selectable, Sizable, Size,
@@ -13,6 +13,7 @@ pub struct Button {
     id: ElementId,
     inner: Native,
     glass: bool,
+    leads: bool,
     tint: Option<Hsla>,
     disabled: bool,
     busy: bool,
@@ -26,6 +27,7 @@ impl Button {
             inner: Native::new(id.clone()),
             id,
             glass: false,
+            leads: false,
             tint: None,
             disabled: false,
             busy: false,
@@ -136,6 +138,7 @@ impl Glassy for Button {
     }
     fn accented(mut self) -> Self {
         self.inner = self.inner.accented();
+        self.leads = true;
         self
     }
 }
@@ -164,7 +167,7 @@ impl RenderOnce for Button {
             let mut button = self
                 .inner
                 .relative()
-                .top(motion::distance(cx, press))
+                .top(motion::distance(cx, press * 1.8))
                 .opacity(1. - 0.18 * dim)
                 .on_hover(move |v, w, cx| {
                     over.update(cx, |p, _| {
@@ -181,11 +184,30 @@ impl RenderOnce for Button {
                     pointer.update(cx, |p, _| p.down = false);
                     w.refresh()
                 });
+            // What leads a page or a dialog glows when it is ready to be pressed.
+            if self.leads && light > 0. {
+                let glow = theme::color(theme::ACCENT).opacity(0.3 * light * (1. - press * 0.5));
+                button = button.shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), glow).blur_radius(px(16.)),
+                ]);
+            }
             if let Some(tint) = self.tint {
+                // Its colour is what it says: a change of it goes out from the button as a ring.
+                let (was, ring) = motion::changed("glass-ring", tint, motion::TINT, w, cx);
+                let mut shadows = vec![
+                    BoxShadow::new(px(0.), px(0.), tint.opacity(0.35 * light)).blur_radius(px(16.)),
+                ];
+                if was.is_some() && !cx.reduce_motion() {
+                    shadows.push(
+                        BoxShadow::new(px(0.), px(0.), tint.opacity(0.55 * (1. - ring)))
+                            .spread_radius(px(9.) * ring),
+                    );
+                }
+                button = button.shadow(shadows);
                 let (old, t) = motion::changed("glass-tint", tint, motion::MEDIUM, w, cx);
                 let tint = old.map_or(tint, |from| from.blend(tint.opacity(t)));
                 button = button
-                    .text_color(crate::theme::color(crate::theme::STRONG))
+                    .text_color(theme::color(theme::STRONG))
                     .border_color(tint.opacity(0.62 + light * 0.25))
                     .bg(linear_gradient(
                         180.,
@@ -204,7 +226,8 @@ impl RenderOnce for Button {
                 let rotation = if cx.reduce_motion() {
                     0.
                 } else {
-                    turn * (light - press)
+                    // Pressed before it lit up, it turns the other way, which is no part of a circle.
+                    (turn * (light - press)).rem_euclid(1.)
                 };
                 button = button.child(
                     div()

@@ -32,7 +32,7 @@ pub type ApiResult<T> = Result<T, ApiError>;
 pub enum ApiError {
     #[error("Esse item não existe mais. Atualize a lista.")]
     NotFound,
-    #[error("Integração sem credenciais: {0}. Configure em Configurações > Integrações.")]
+    #[error("{0} sem credenciais. Configure em Configurações > Integrações.")]
     NotConfigured(String),
     #[error("O serviço externo falhou: {0}")]
     Upstream(String),
@@ -665,7 +665,11 @@ impl Api {
             .map_or_else(|_| status.to_string(), |body| body.error);
         Err(match status {
             StatusCode::NOT_FOUND => ApiError::NotFound,
-            StatusCode::CONFLICT => ApiError::NotConfigured(detail),
+            StatusCode::CONFLICT => {
+                // The backend answers in English: only the name of the provider is shown.
+                let name = detail.trim_end_matches(" is not configured");
+                ApiError::NotConfigured(name.to_owned())
+            }
             StatusCode::BAD_GATEWAY => ApiError::Upstream(detail),
             StatusCode::UNPROCESSABLE_ENTITY => ApiError::Rejected(detail),
             _ => ApiError::Other(detail),

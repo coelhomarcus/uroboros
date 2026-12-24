@@ -355,7 +355,7 @@ fn send_now(_: &ClickEvent, window: &mut Window, cx: &mut App) {
                 // Disconnected meanwhile.
                 Ok(Ok(false)) if AppState::get(cx).drive.account.is_none() => {}
                 Ok(Ok(false)) => {
-                    toast::warning("O catálogo está vazio: não há o que enviar.", window, cx);
+                    toast::warning("O catálogo está vazio. Não há o que enviar.", window, cx);
                 }
                 Ok(Err(error)) => notify_error(error.to_string(), window, cx),
                 Err(error) => notify_error(error.to_string(), window, cx),

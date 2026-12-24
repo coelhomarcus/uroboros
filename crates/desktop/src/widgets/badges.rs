@@ -20,21 +20,37 @@ pub fn star_fill(index: u8, rating: u8) -> f32 {
 
 /// A star filled from the left, including intermediate frames of the picker.
 pub fn star(filled: f32, size: Pixels) -> Div {
-    let icon = || Icon::new(IconName::StarFill).size(size).flex_none();
+    live_star(filled, size, 1., color(theme::ACCENT))
+}
+
+/// A [`star`] drawn larger or smaller than its place, which keeps its size, and filled with `tint`.
+pub fn live_star(filled: f32, side: Pixels, scale: f32, tint: Hsla) -> Div {
+    let icon = |tint: Hsla| {
+        Icon::new(IconName::StarFill)
+            .size(side)
+            .flex_none()
+            .text_color(tint)
+            .when(scale != 1., |icon| {
+                icon.transform(Transformation::scale(size(scale, scale)))
+            })
+    };
+    // The fill is cut where the star is drawn, not where its place ends.
+    let spare = side * (scale - 1.).max(0.) * 0.5;
+    let cut = spare + side * (0.5 + (filled - 0.5) * scale);
     div()
         .relative()
         .flex_none()
-        .size(size)
-        .child(icon().text_color(hollow()))
+        .size(side)
+        .child(icon(hollow()))
         .child(
             div()
                 .absolute()
-                .top_0()
-                .left_0()
-                .h_full()
-                .w(size * filled)
+                .top(-spare)
+                .left(-spare)
+                .h(side + spare * 2.)
+                .w(cut.max(px(0.)))
                 .overflow_hidden()
-                .child(icon().text_color(color(theme::ACCENT))),
+                .child(div().absolute().top(spare).left(spare).child(icon(tint))),
         )
 }
 

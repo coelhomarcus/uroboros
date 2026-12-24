@@ -1,5 +1,7 @@
 //! A cover of the wall and a line of the list: the art, and what is said under it.
 
+use std::time::Duration;
+
 use super::*;
 
 /// A cover of a [`wall`]: the name is for the pointer, and under it only what the user made of it.
@@ -73,6 +75,11 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
                 .clone();
             let focused = focus.is_focused(window);
             let unit = motion::distance(cx, 1.);
+            let is_over = pointer.read(cx).over || focused;
+            let (was_over, shine) =
+                motion::changed("shine", is_over, Duration::from_millis(620), window, cx);
+            // Light crosses the cover once when it is reached, and not when it is left.
+            let shine = (was_over == Some(false) && !cx.reduce_motion()).then_some(shine);
             let keyboard = launch.clone();
             let bounds = launch.source.clone();
             menu.on(tile.key.clone(), move |is_open| {
@@ -81,7 +88,7 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
                 let zoom = if unit == px(0.) {
                     0.
                 } else {
-                    0.02 * amount - 0.035 * press
+                    0.045 * amount - 0.05 * press
                 };
                 motion::track(v_flex().id(tile.key), pointer)
                     .track_focus(&focus)
@@ -121,9 +128,16 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
                                                 color(theme::BACKGROUND).opacity(0.65 * amount),
                                             )
                                             .blur_radius(px(14.) * amount),
+                                            BoxShadow::new(
+                                                px(0.),
+                                                px(0.),
+                                                color(theme::ACCENT).opacity(0.26 * amount),
+                                            )
+                                            .blur_radius(px(20.) * amount),
                                         ])
                                     })
                                     .child(image.absolute().inset_0().size_full())
+                                    .children(shine.map(|t| motion::sweep(t, 0.2)))
                                     .child(crate::menu::measure(bounds))
                                     .child(
                                         h_flex()

@@ -641,7 +641,7 @@ pub fn in_main_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
     }
 }
 
-pub fn notify_error(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+pub fn notify_error(message: impl Into<toast::Message>, window: &mut Window, cx: &mut App) {
     toast::error(message, window, cx);
 }
 

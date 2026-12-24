@@ -231,6 +231,7 @@ impl FinishedForm {
             }),
         };
         let entry_id = self.entry_id;
+        let rating = input.rating;
         let source = self.source.clone();
         self.saving = true;
         cx.notify();
@@ -285,12 +286,21 @@ impl FinishedForm {
                 match result {
                     Ok(edits) => {
                         window.close_dialog(cx);
-                        if entry_id.is_none() {
-                            toast::finished("Zerado registrado", window, cx);
-                        } else {
-                            toast::success("Jogos zerados atualizados", window, cx);
-                        }
+                        let finished = edits.iter().find_map(|edit| match edit {
+                            Edit::FinishedCreated(entry) => Some(entry.data.game_id),
+                            _ => None,
+                        });
                         state.update(cx, |state, cx| state.apply(edits, cx));
+                        if entry_id.is_some() {
+                            return toast::success("Jogos zerados atualizados", window, cx);
+                        }
+                        // One of an account was only added with its record.
+                        let game = finished.and_then(|id| AppState::get(cx).game(id));
+                        let message = match game {
+                            Some(game) => toast::Message::zerado(&game.data, rating),
+                            None => "Zerado registrado".into(),
+                        };
+                        toast::finished(message, window, cx);
                     }
                     // A failure may come after the game was created.
                     Err(_) => state.update(cx, |state, cx| state.reload(cx)),

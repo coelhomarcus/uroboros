@@ -78,6 +78,83 @@ pub fn ease(t: f32) -> f32 {
     1. - (1. - t.clamp(0., 1.)).powi(3)
 }
 
+/// Goes a little past its end and comes back, for what lands with some weight.
+pub fn back(t: f32) -> f32 {
+    const PAST: f32 = 1.5;
+    let rest = t.clamp(0., 1.) - 1.;
+    1. + (PAST + 1.) * rest.powi(3) + PAST * rest.powi(2)
+}
+
+/// Out and back in one go, strongest early: how a thing answers a hit. From 0 to 0.
+pub fn kick(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    (t * std::f32::consts::PI).sin() * (1. - t * 0.5)
+}
+
+/// How far a one-off that began at `start` is, from 0 to 1, asking for the frames it needs. `None`
+/// when it is over, or when nothing should move.
+pub fn once(start: Option<Instant>, time: Duration, window: &Window, cx: &App) -> Option<f32> {
+    let time = duration(cx, time);
+    if cx.reduce_motion() || time.is_zero() {
+        return None;
+    }
+    let part = start?.elapsed().as_secs_f32() / time.as_secs_f32();
+    if part >= 1. {
+        return None;
+    }
+    window.request_animation_frame();
+    Some(part)
+}
+
+/// Pixels thrown from the middle of what it is put in, which must have a size: the logo is pixel art,
+/// and so are its sparks. `t` is how far they went, and `reach` how far they go.
+pub fn sparks(t: f32, reach: f32, count: usize, tint: Hsla) -> Div {
+    let out = 1. - (1. - t).powi(3);
+    div()
+        .absolute()
+        .left(relative(0.5))
+        .top(relative(0.5))
+        .children((0..count).map(|index| {
+            // The golden angle spreads any number of them evenly.
+            let angle = index as f32 * 2.4;
+            let radius = reach * (0.55 + 0.15 * (index % 4) as f32) * out;
+            let size = if index % 3 == 0 { 4. } else { 3. };
+            let fall = reach * 0.5 * t * t;
+            div()
+                .absolute()
+                .size(px(size))
+                .left(px(angle.cos() * radius - size / 2.))
+                .top(px(angle.sin() * radius - size / 2. + fall))
+                .bg(tint.opacity(1. - t * t))
+        }))
+}
+
+/// A band of light that crosses what it is put in once, from left to right. It is faint at both ends,
+/// where the corners are round and it is not.
+pub fn sweep(t: f32, strength: f32) -> Div {
+    const BAND: f32 = 0.34;
+    let light = |amount: f32| crate::theme::color(crate::theme::STRONG).opacity(amount);
+    let peak = strength * (t * std::f32::consts::PI).sin().powi(2);
+    let half = |from: f32, to: f32| {
+        div().h_full().flex_1().bg(linear_gradient(
+            90.,
+            linear_color_stop(light(from), 0.),
+            linear_color_stop(light(to), 1.),
+        ))
+    };
+    div().absolute().inset_0().overflow_hidden().child(
+        div()
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(relative(BAND))
+            .left(relative(-BAND + (1. + BAND) * t))
+            .flex()
+            .child(half(0., peak))
+            .child(half(peak, 0.)),
+    )
+}
+
 /// A scalar channel can reverse while the pointer is moving.
 pub fn value(
     id: impl Into<motion::TransitionId>,
@@ -262,6 +339,13 @@ mod tests {
             assert!((last..=1.).contains(&eased));
             last = eased;
         }
+    }
+    #[test]
+    fn what_kicks_ends_where_it_began_and_what_lands_ends_in_place() {
+        assert!(super::kick(0.).abs() < 1e-6 && super::kick(1.).abs() < 1e-6);
+        assert!(super::kick(0.4) > 0.5);
+        assert!(super::back(0.).abs() < 1e-6 && (super::back(1.) - 1.).abs() < 1e-6);
+        assert!((0..100).any(|n| super::back(n as f32 / 100.) > 1.));
     }
     #[test]
     fn reduced_motion_caps_fades_and_off_skips_even_fades() {

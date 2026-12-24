@@ -88,13 +88,14 @@ impl Purpose {
         }
     }
 
-    fn saved(self, title: &str) -> String {
-        match self {
-            Self::Edit => format!("{title} salvo"),
-            Self::Diary => format!("{title} entrou na Biblioteca"),
-            Self::Finished => format!("{title} entrou nos zerados"),
-            Self::Wish => format!("{title} entrou na Lista de desejos"),
-        }
+    fn saved(self, game: &GameInput, rating: Option<u8>) -> toast::Message {
+        let what = match self {
+            Self::Edit => "Alterações salvas",
+            Self::Diary => "Entrou na Biblioteca",
+            Self::Finished => return toast::Message::zerado(game, rating),
+            Self::Wish => "Entrou na Lista de desejos",
+        };
+        toast::Message::about(game.title.clone(), what).covers([toast::Cover::of(game)])
     }
 
     fn notes_hint(self) -> &'static str {
@@ -322,6 +323,7 @@ impl GameForm {
             Err(problem) => return notify_error(problem, window, cx),
         };
         let id = self.id;
+        let rating = (playthrough.as_ref()).and_then(|playthrough| playthrough.rating);
         // What an edit changes, for its undo. A new game has nothing to go back to.
         let before = id.and_then(|id| AppState::get(cx).game(id).map(|game| game.data.clone()));
         // Where the game went, whatever the dialog was first opened for.
@@ -359,7 +361,7 @@ impl GameForm {
                 })
                 .ok();
                 let Ok((game, recorded)) = result else { return };
-                let message = went_to.saved(&game.data.title);
+                let message = went_to.saved(&game.data, rating);
                 let game_id = game.id;
                 let entry_recorded = matches!(recorded, Ok(Some(_)));
                 let mut edits = vec![Edit::from(game)];
