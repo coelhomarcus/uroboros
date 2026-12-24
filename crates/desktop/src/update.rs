@@ -63,7 +63,10 @@ pub fn startup() -> bool {
     // Velopack has the hook only on Windows, the only system the app is installed on.
     #[cfg(windows)]
     {
-        app = app.on_before_uninstall_fast_callback(|_| forget_autostart());
+        app = app.on_before_uninstall_fast_callback(|_| {
+            forget_autostart();
+            forget_notices();
+        });
     }
     app.run();
     drop(app);
@@ -233,6 +236,16 @@ impl Updates {
 fn forget_autostart() {
     #[cfg(windows)]
     forget_autostart_on_windows();
+}
+
+/// Takes out what GPUI wrote for Windows to know whose the notices are.
+#[cfg(windows)]
+fn forget_notices() {
+    let key = format!(
+        r"Software\Classes\AppUserModelId\{}",
+        crate::views::wish_news::APP_ID
+    );
+    windows_registry::CURRENT_USER.remove_tree(key).ok();
 }
 
 #[cfg(windows)]

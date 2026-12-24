@@ -113,7 +113,7 @@ impl Wish<'_> {
 
     /// When it comes out, by the account that says it the most precisely. The catalogue has only a
     /// day, which the user or a provider gave.
-    fn release(&self) -> Option<Release> {
+    pub fn release(&self) -> Option<Release> {
         (self.copies.iter())
             .filter_map(|copy| copy.release)
             .min_by_key(|release| (release.date.is_none(), release.precision))

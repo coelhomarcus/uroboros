@@ -91,6 +91,7 @@ pub mod bar_icons {
     pub const FRIENDS: &[u8] = include_bytes!("../../assets/title_bar/friends.svg");
     pub const ACCOUNTS: &[u8] = include_bytes!("../../assets/title_bar/accounts.svg");
     pub const SETTINGS: &[u8] = include_bytes!("../../assets/title_bar/settings.svg");
+    pub const NEWS: &[u8] = include_bytes!("../../assets/title_bar/news.svg");
     pub const ACTIVITY: &[u8] = include_bytes!("../../assets/title_bar/activity.svg");
 }
 

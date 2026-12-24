@@ -293,6 +293,7 @@ impl Shell {
                     .gap_2()
                     .children(update::ready_button(cx))
                     .children(crate::views::activity::button(cx))
+                    .children(crate::views::wish_news::button(cx))
                     .child(reload)
                     .children(add)
                     .children(friends::open_button(cx))

@@ -53,6 +53,31 @@ impl SettingsView {
     }
 }
 
+/// What the app tells by itself.
+pub(super) fn notices(cx: &App) -> Section {
+    section("Avisos").child(setting_row(
+        "Lista de desejos",
+        "Avisa quando um jogo desejado entra em promoção ou é lançado. Com o app em segundo plano, \
+         o aviso é do Windows.",
+        Switch::new("wish-news")
+            .checked(!AppState::get(cx).config.quiet_wishes)
+            .on_click(|checked, window, cx| {
+                let quiet_wishes = !*checked;
+                let saved = AppState::global(cx).update(cx, |state, cx| {
+                    state.config.quiet_wishes = quiet_wishes;
+                    if quiet_wishes {
+                        state.dismiss_wish_news(None, cx);
+                    }
+                    cx.notify();
+                    state.config.save()
+                });
+                if let Err(error) = saved {
+                    notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+                }
+            }),
+    ))
+}
+
 pub(super) fn boxes_switch(cx: &App) -> Switch {
     Switch::new("show-3d-boxes")
         .checked(AppState::get(cx).config.show_3d_boxes)

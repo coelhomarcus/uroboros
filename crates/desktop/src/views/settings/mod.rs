@@ -1,7 +1,7 @@
 //! Preferences, integrations, hidden games and backups, one tab each.
 use appearance::appearance;
 use backups::written;
-use general::{diagnostics, updates};
+use general::{diagnostics, notices, updates};
 use integrations::Group;
 use integrations::INTEGRATIONS;
 
@@ -203,6 +203,7 @@ impl Render for SettingsView {
             SettingsTab::Profile => vec![self.profile.clone().into_any_element()],
             SettingsTab::General => vec![
                 updates(cx).into_any_element(),
+                notices(cx).into_any_element(),
                 self.covers(cx).into_any_element(),
                 self.image_cache(window, cx).into_any_element(),
                 diagnostics().into_any_element(),

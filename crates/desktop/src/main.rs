@@ -30,6 +30,7 @@ mod toast;
 mod update;
 mod views;
 mod widgets;
+mod wish_news;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{
@@ -75,6 +76,7 @@ fn main() {
             views::game_box::init(cx);
             toast::init(cx);
             images::init(portrait, cx);
+            views::wish_news::init(cx);
             AppState::init(config, accounts, cx);
             update::init(cx);
             if let Some(mut requests) = instance::listen() {

@@ -39,12 +39,17 @@ use crate::{
     index::Index,
     nav::{History, Route},
     theme, toast,
+    wish_news::WishNews,
 };
 
 /// The backend keeps its answer for a little less.
 const FRIENDS_INTERVAL: Duration = Duration::from_secs(60);
 /// What a game announced is asked for again after this, when its page is opened.
 const NEWS_LIFETIME: Duration = Duration::from_secs(60 * 60);
+
+/// The stores are asked again for the prices, for a sale that begins while the app is open. As often
+/// as the accounts sync.
+const PRICES_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// The parts of the settings, one on screen at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +161,8 @@ pub struct AppState {
     pub prices: HashMap<i64, StorePrice>,
     /// The prices were asked for and have not arrived.
     pub prices_pending: bool,
+    /// What is new among the wishes.
+    pub wish_news: WishNews,
     /// What the PlayStation Store asks for the games of the PlayStation wishlist, by product id, as
     /// the prices of Steam are kept, and all it says of them, PlayStation Plus included.
     pub playstation_prices: HashMap<String, StorePrice>,
@@ -234,6 +241,7 @@ impl AppState {
             time_lookups: HashMap::new(),
             prices: HashMap::new(),
             prices_pending: false,
+            wish_news: WishNews::load(),
             price_history: HashMap::new(),
             playstation_prices: HashMap::new(),
             playstation_offers: HashMap::new(),
@@ -266,6 +274,7 @@ impl AppState {
             state.follow_drive(cx);
             state.open_catalogue(cx);
             state.watch_friends(cx);
+            state.watch_prices(cx);
         });
         cx.set_global(GlobalState(state));
     }

@@ -44,4 +44,5 @@ pub mod translation;
 pub mod up_next;
 pub mod watch_form;
 pub mod wish_dialog;
+pub mod wish_news;
 pub mod wishlist;

@@ -3,9 +3,52 @@
 use gpui_kit::Context;
 use uroboros_shared::{AccountList, Game, Platform, PlayStationOffer, PricePoint, StorePrice};
 
-use super::{AppState, flatten};
+use super::{AppState, PRICES_INTERVAL, flatten};
+use crate::views::wish_news;
 
 impl AppState {
+    pub(super) fn watch_prices(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PRICES_INTERVAL).await;
+                if this.update(cx, |this, cx| this.load_prices(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Looks for what is new among the wishes, and tells the user. For when the library or the
+    /// prices came in.
+    fn look_at_wishes(&mut self, cx: &mut Context<Self>) {
+        let mut news = std::mem::take(&mut self.wish_news);
+        let before = news.clone();
+        let fresh = news.look(self, self.config.quiet_wishes);
+        self.wish_news = news;
+        if self.wish_news != before {
+            self.wish_news.save();
+        }
+        if fresh.is_empty() {
+            return;
+        }
+        let mut found = self.wish_news.list(self);
+        found.retain(|news| fresh.contains(&news.key));
+        cx.notify();
+        // The state is being changed, and a notice reads it.
+        cx.defer(move |cx| wish_news::tell(found, cx));
+    }
+
+    /// The user saw what `key` says, or everything.
+    pub fn dismiss_wish_news(&mut self, key: Option<&str>, cx: &mut Context<Self>) {
+        match key {
+            Some(key) => self.wish_news.dismiss(key),
+            None => self.wish_news.dismiss_all(),
+        }
+        self.wish_news.save();
+        cx.notify();
+    }
+
     /// Asks for the Steam prices of the catalogue, then of the Steam wishlist. Prices are a bonus, so
     /// a failure leaves the ones already known and says nothing.
     pub(super) fn load_prices(&mut self, cx: &mut Context<Self>) {
@@ -28,6 +71,8 @@ impl AppState {
             .collect();
         self.prices_pending = !catalogue.is_empty();
         self.load_playstation_offers(cx);
+        // What came out says so without any price.
+        self.look_at_wishes(cx);
         cx.spawn(async move |this, cx| {
             // Apart, so that a long wishlist the store refuses to price does not cost the rest.
             for app_ids in [catalogue, wished] {
@@ -53,6 +98,7 @@ impl AppState {
                     return;
                 }
             }
+            this.update(cx, Self::look_at_wishes).ok();
         })
         .detach();
     }
@@ -98,6 +144,7 @@ impl AppState {
                         .insert(offer.product_id.clone(), offer);
                 }
                 this.revision += 1;
+                this.look_at_wishes(cx);
                 cx.notify();
             })
             .ok();

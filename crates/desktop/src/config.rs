@@ -79,6 +79,8 @@ pub struct Config {
     pub friends_window: Option<[f32; 4]>,
     /// Do not look for new versions of the app.
     pub manual_updates: bool,
+    /// Do not tell when a wish goes on sale or comes out.
+    pub quiet_wishes: bool,
     /// Show covers their source flagged as sexual or violent.
     pub show_explicit_covers: bool,
     /// The page of a game in the colours of the theme only, without those of its art.
