@@ -8,6 +8,18 @@ pub(super) fn spectrum(at: f32) -> [f32; 3] {
     [wave(0.66), wave(0.33), wave(0.)]
 }
 
+/// How much of a pixel this wide is on the far side of a line this far away.
+pub(super) fn past(distance: f32, pixel: f32) -> f32 {
+    (distance / pixel + 0.5).clamp(0., 1.)
+}
+
+/// How much of a pixel a line of this width takes, this far from its middle.
+pub(super) fn line(away: f32, width: f32, pixel: f32) -> f32 {
+    // Thinner than a pixel, it fades and does not break.
+    let shown = width.max(pixel);
+    past(shown / 2. - away.abs(), pixel) * width / shown
+}
+
 /// A film is never quite flat, and what it mirrors wavers.
 pub(super) fn ripple(place: Vec3, facing: Vec3, by: f32) -> Vec3 {
     const SIZE: f32 = 0.012;

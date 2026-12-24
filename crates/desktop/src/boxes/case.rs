@@ -179,7 +179,7 @@ fn bgr(colour: u32) -> [f32; 3] {
 
 /// A case with what is printed on it, one unit tall.
 pub struct Case {
-    pub(super) model: std::sync::OnceLock<Vec<super::parts::Mesh>>,
+    pub(super) model: std::sync::OnceLock<super::parts::Model>,
     /// The mould and tray layout are independent of the format of the cover scan.
     pub system: String,
     pub shape: Shape,
@@ -483,6 +483,34 @@ impl Shape {
         self.slab(-z, z, true, true)
     }
 
+    /// Across, where the fold ends and the flat of the front and of the back starts: the covers of a
+    /// case are cut from its spine there, and turn on it.
+    pub(super) fn cut(&self) -> f32 {
+        self.fold - self.width / 2.
+    }
+
+    /// How long the paper is over the spine, up to the middle of each fold.
+    pub(super) fn wrap(&self) -> f32 {
+        self.depth - 2. * self.fold + 2. * self.half_fold()
+    }
+
+    /// The covers or the spine of a surface of the whole, cut in two along [`Shape::cut`]. Put
+    /// together they are that surface again, with nothing between them.
+    pub(super) fn cut_from(rings: &[Vec<Ring>], is_spine: bool) -> Vec<Vec<Ring>> {
+        (rings.iter())
+            .map(|ring| {
+                // The corners by the spine are the last half of the outline, from the bottom up.
+                let (low, high) = (ring.len() / 2, ring.len() - 1);
+                let facing = Vec3(if is_spine { 1. } else { -1. }, 0., 0.);
+                let (below, above) = ((ring[low].0, facing), (ring[high].0, facing));
+                match is_spine {
+                    true => [&ring[low..], &[above, below]].concat(),
+                    false => [&ring[..=low], &[below, above], &ring[high..]].concat(),
+                }
+            })
+            .collect()
+    }
+
     /// Of the case between two depths, as one of its two halves: a side that is not round is the
     /// inside, where the halves meet, with sharp edges.
     pub fn slab(&self, low: f32, high: f32, round_low: bool, round_high: bool) -> Vec<Vec<Ring>> {
@@ -521,20 +549,49 @@ impl Shape {
     ) -> Vec<Vec<Ring>> {
         let outline = self.outline(steps);
         let radius = |is_round: bool, out_x: f32| {
-            // The fold is rounder all along the corners by the spine, and becomes the other edges
-            // along the top and the bottom. Changing along a corner, the flat of the side set in from
-            // it would not be convex there, and some of its triangles would face the wrong way.
-            let radius = match out_x < -1e-3 {
-                true => self.fold,
-                false => self.edge,
-            };
+            // The fold is rounder, and becomes the other edges along the corners by the spine.
+            let radius = self.edge + (self.fold - self.edge) * (-out_x).max(0.);
             // Where the halves meet, sharp: round by less than a pixel, it would only shimmer.
             if is_round { radius } else { 0. }
         };
-        extrude(&outline, low, high, |side, out_x| match side > 0. {
+        let mut rings = extrude(&outline, low, high, |side, out_x| match side > 0. {
             true => radius(round_high, out_x),
             false => radius(round_low, out_x),
-        })
+        });
+        // Where the radius changes, the flat of a side would not be convex, and some of its triangles
+        // would face the wrong way: it ends straight, where the fold does.
+        let last = rings.len() - 1;
+        for (index, is_round) in [(0, round_high), (last, round_low)] {
+            for (place, _) in rings[index].iter_mut().filter(|_| is_round) {
+                place.0 = place.0.max(self.cut());
+            }
+        }
+        rings
+    }
+
+    /// Of a slab between two depths, with the edges where another piece rests on it turned in a
+    /// little: they look as its sides do. Where the two meet, a pixel of its edge would otherwise show
+    /// the inside, which is there but covered.
+    pub(super) fn joined(&self, low: f32, high: f32, is_base: bool, lip: f32) -> Vec<Vec<Ring>> {
+        let mut rings = self.slab(low, high, is_base, !is_base);
+        let outline = self.outline(6);
+        let ring = |inset: f32| {
+            (outline.iter())
+                .map(|&((x, y), (out_x, out_y))| {
+                    let z = if is_base { high } else { low };
+                    let place = Vec3(x - out_x * inset, y - out_y * inset, z);
+                    (place, Vec3(out_x, out_y, 0.))
+                })
+                .collect()
+        };
+        // Those of a sharp edge are all in one place.
+        let half = rings.len() / 2;
+        if is_base {
+            rings.splice(..half, [ring(lip), ring(0.)]);
+        } else {
+            rings.splice(half.., [ring(0.), ring(lip)]);
+        }
+        rings
     }
 }
 

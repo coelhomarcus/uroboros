@@ -4,7 +4,7 @@
 use std::f32::consts::{PI, TAU};
 
 use super::{
-    case::{Case, Edge, Inside, Kind, Ring, Shape, Spine, extrude},
+    case::{Case, Inside, Kind, Ring, Shape, Spine, extrude},
     solid::Vec3,
 };
 
@@ -19,6 +19,8 @@ const JEWEL_GAP: f32 = 4.2;
 const GAP: f32 = 0.3;
 /// Distance of the pins from the outside edge of a jewel case, in millimetres.
 const PIN: f32 = 2.;
+/// How far the sides of a piece go on over its edge where another rests on it, in millimetres.
+const LIP: f32 = 0.3;
 const TEETH: usize = 12;
 
 /// What a piece is, which says how it is coloured.
@@ -26,6 +28,8 @@ const TEETH: usize = 12;
 pub enum Look {
     /// A printed cardboard sleeve.
     Sleeve,
+    /// A box that is closed, as the one body it is then.
+    Shell,
     /// The half of a case that stays, with its back, and the half that opens, with its front.
     Base,
     Lid,
@@ -101,6 +105,12 @@ pub(super) enum Joint {
     Media,
 }
 
+/// The mouldings of a case, and the surface of all of it when it is closed.
+pub(super) struct Model {
+    pub meshes: Vec<Mesh>,
+    pub shell: Vec<Vec<Ring>>,
+}
+
 pub(super) struct Mesh {
     pub joint: Joint,
     pub look: Look,
@@ -113,6 +123,8 @@ pub struct Part<'a> {
     /// its own middle, its front up.
     pub rings: &'a [Vec<Ring>],
     pub placed: Placed,
+    /// Where the side that was cut from another piece is, across, and which way it faces.
+    pub cut: Option<(f32, f32)>,
 }
 
 /// What came in a box, as large as it is, but never larger than a box of cardboard it comes out of.
@@ -212,10 +224,29 @@ pub fn slid(case: &Case, open: f32) -> Vec3 {
     }
 }
 
+fn model(case: &Case) -> &Model {
+    case.model.get_or_init(|| Model {
+        meshes: build_model(case),
+        shell: case.shape.rings(),
+    })
+}
+
+/// A closed box as one surface: the covers and the spine of a case are cut from it, so it looks the
+/// same as they do, with no joint to draw nor anything hidden behind it. None for one that lets see what
+/// it holds.
+pub fn closed(case: &Case) -> Option<Part<'_>> {
+    (case.shape.kind != Kind::Jewel).then(|| Part {
+        look: Look::Shell,
+        rings: &model(case).shell,
+        placed: Placed::STILL,
+        cut: None,
+    })
+}
+
 /// Only the transforms change. The spine has a fold at either end and the
 /// disc or cartridge follows whichever cover carries its tray.
 pub fn assemble(case: &Case, open: f32) -> Vec<Part<'_>> {
-    let meshes = case.model.get_or_init(|| build_model(case));
+    let meshes = &model(case).meshes;
     let shape = &case.shape;
     let open = open.clamp(0., 1.);
     let (base, lid, spine, media) = if shape.kind == Kind::Cardboard {
@@ -236,18 +267,20 @@ pub fn assemble(case: &Case, open: f32) -> Vec<Part<'_>> {
 
         let x = -shape.width / 2.;
         let half = angle / 2.;
-        // Each fold takes half the turn. The outer corners of the two covers stay
-        // on the ends of the strip, whose length never changes.
+        // Each fold takes half the turn. The covers stay on the edges of the spine they were cut
+        // from, where the paper goes over from one to the other.
+        let hinge = if keep { shape.cut() } else { x };
         let shift = Vec3(
-            -x * (1. - angle.cos()) / 2. + if keep { z * half.sin() } else { 0. },
+            -hinge * (1. - angle.cos()) / 2. + if keep { z * half.sin() } else { 0. },
             0.,
             0.,
         );
         let base = Placed::moved(shift);
-        let spine = Placed::hinge((-z, 0.), PI / 2. + half, shift + Vec3(x + z, 0., -z));
+        let spine = Placed::hinge((hinge, -z), half, shift);
 
         let lid = if keep {
-            Placed::hinge((x, z), angle, spine.point(Vec3(z, 0., 0.)) - Vec3(x, 0., z))
+            let edge = Vec3(hinge, 0., z);
+            Placed::hinge((hinge, z), angle, spine.point(edge) - edge)
         } else {
             Placed::hinge((x + PIN * mm, (lid_inside(shape) + z) / 2.), angle, shift)
         };
@@ -265,6 +298,12 @@ pub fn assemble(case: &Case, open: f32) -> Vec<Part<'_>> {
         .map(|mesh| Part {
             look: mesh.look,
             rings: &mesh.rings,
+            cut: match mesh.look {
+                _ if shape.kind != Kind::Keep => None,
+                Look::Spine => Some((shape.cut(), 1.)),
+                Look::Base | Look::Lid | Look::Rim => Some((shape.cut(), -1.)),
+                _ => None,
+            },
             placed: match mesh.joint {
                 Joint::Base => base,
                 Joint::Lid => lid,
@@ -305,14 +344,19 @@ fn build_model(case: &Case) -> Vec<Mesh> {
         width: shape.width - trim,
         ..*shape
     };
-    let mut cover = lid.slab(inner_lid, z, false, true);
+    let mut cover = lid.joined(inner_lid, z, false, LIP * mm);
     for (point, _) in cover.iter_mut().flatten() {
         point.0 += trim / 2.;
+    }
+    let mut floor = shape.joined(-z, meet, true, LIP * mm);
+    if keep {
+        cover = Shape::cut_from(&cover, false);
+        floor = Shape::cut_from(&floor, false);
     }
     let mut parts = vec![
         Mesh {
             look: Look::Base,
-            rings: shape.slab(-z, meet, true, false),
+            rings: floor,
             joint: Joint::Base,
         },
         Mesh {
@@ -323,11 +367,21 @@ fn build_model(case: &Case) -> Vec<Mesh> {
     ];
     add_media(&mut parts, case);
     // The vertical walls follow the same rounded outline as the two covers.
-    let outline = shape.outline(6);
+    // Each point has the way out of its lip, which is that of its side.
+    let mut outline: Vec<_> = (shape.outline(6).into_iter())
+        .map(|(at, facing)| (at, facing, facing))
+        .collect();
+    if keep {
+        // Up to the spine, which has its own ends. The two points of each corner stay together.
+        let end = |side: f32| ((shape.cut(), side / 2.), (-1., 0.), (0., side));
+        let (low, high) = (outline.len() / 2, outline.len() - 1);
+        outline.splice(low + 1..high, [end(-1.), end(1.)]);
+    }
     let walls = |parts: &mut Vec<Mesh>, joint, low, high| {
         let thickness = if keep { 1.8 * mm } else { 1.5 * mm };
         for (axis, edge) in [((1., 0.), -x), ((0., 1.), 0.5), ((0., -1.), 0.5)] {
-            parts.push(wall(&outline, joint, low, high, axis, edge - thickness));
+            let offset = edge - thickness;
+            parts.push(wall(&outline, joint, (low, high), axis, offset, LIP * mm));
         }
     };
     if !keep {
@@ -335,32 +389,29 @@ fn build_model(case: &Case) -> Vec<Mesh> {
         parts.push(wall(
             &outline,
             Joint::Base,
-            meet,
-            inner_lid,
+            (meet, inner_lid),
             (-1., 0.),
             -x - shape.hinge,
+            LIP * mm,
         ));
     }
     if keep {
-        let wall = 1.6 * mm;
-        parts.push(block(
-            Look::Spine,
-            Joint::Spine,
-            Vec3(0., 0., -wall / 2.),
-            Vec3(shape.depth, 1., wall),
-            0.35 * mm,
-        ));
+        parts.push(Mesh {
+            look: Look::Spine,
+            rings: Shape::cut_from(&shape.rings(), true),
+            joint: Joint::Spine,
+        });
         // The perimeter walls meet when closed, but leave the spine free.
         walls(&mut parts, Joint::Base, meet, 0.);
         walls(&mut parts, Joint::Lid, 0., inner_lid);
         for side in [-1., 1.] {
-            // The moulded ribs straddle the living hinges, under the paper.
+            // The moulded ribs run along the living hinges, inside of the closed case.
             parts.push(block(
                 Look::Rib,
                 Joint::Spine,
-                Vec3(side * (z - 0.65 * mm), 0., -wall),
-                Vec3(2.6 * mm, 1. - 3. * mm, 2.4 * mm),
-                1.1 * mm,
+                Vec3(shape.cut() + 0.4 * mm, 0., side * (inner_lid - 1.5 * mm)),
+                Vec3(1.6 * mm, 1. - 6. * mm, 2.4 * mm),
+                0.7 * mm,
             ));
         }
     }
@@ -370,8 +421,8 @@ fn build_model(case: &Case) -> Vec<Mesh> {
                 Look::Pin,
                 Joint::Base,
                 Vec3(pin, side * (0.5 - 2. * mm), (inner_lid + z) / 2.),
-                Vec3(1.6 * mm, 3. * mm, 1.6 * mm),
-                0.8 * mm,
+                Vec3(1.1 * mm, 2.4 * mm, 1.1 * mm),
+                0.5 * mm,
             ));
         }
         // One end is welded to the lid, the other stands clear of the booklet.
@@ -482,30 +533,34 @@ fn build_model(case: &Case) -> Vec<Mesh> {
     parts
 }
 
+/// A point of the outline of a panel, the way it faces and the way out of its lip.
+type Rim = ((f32, f32), (f32, f32), (f32, f32));
+
 /// Clip a convex panel to a strip at its edge. The two intersections also
 /// have inward normals for the flat inner wall, keeping the corners sharp.
 fn wall(
-    outline: &[Edge],
+    outline: &[Rim],
     joint: Joint,
-    low: f32,
-    high: f32,
+    (low, high): (f32, f32),
     (x, y): (f32, f32),
     offset: f32,
+    lip: f32,
 ) -> Mesh {
     let mut strip = Vec::new();
     let distance = |(a, b): (f32, f32)| a * x + b * y - offset;
-    for (i, &(a, normal)) in outline.iter().enumerate() {
-        let (b, next) = outline[(i + 1) % outline.len()];
+    for (i, &(a, normal, outward)) in outline.iter().enumerate() {
+        let (b, next, _) = outline[(i + 1) % outline.len()];
         let (from, to) = (distance(a), distance(b));
         if from >= 0. {
-            strip.push((a, normal));
+            strip.push((a, normal, outward));
         }
         if (from >= 0.) != (to >= 0.) {
             let t = from / (from - to);
             let mix = |a: (f32, f32), b: (f32, f32)| (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
             let point = mix(a, b);
-            let outer = (point, mix(normal, next));
-            let inner = (point, (-x, -y));
+            let side = mix(normal, next);
+            let outer = (point, side, side);
+            let inner = (point, (-x, -y), side);
             strip.extend(if from >= 0. {
                 [outer, inner]
             } else {
@@ -517,11 +572,14 @@ fn wall(
         joint,
         look: Look::Rim,
         // Only the side faces need triangles. The renderer caps both ends.
-        rings: [high, low]
-            .map(|z| {
+        rings: [(high, lip), (high, 0.), (low, 0.), (low, lip)]
+            .map(|(z, inset)| {
                 strip
                     .iter()
-                    .map(|&((a, b), (nx, ny))| (Vec3(a, b, z), Vec3(nx, ny, 0.)))
+                    .map(|&((a, b), (nx, ny), (ox, oy))| {
+                        let place = Vec3(a - ox * inset, b - oy * inset, z);
+                        (place, Vec3(nx, ny, 0.))
+                    })
                     .collect()
             })
             .into(),
@@ -668,7 +726,7 @@ mod tests {
             margin: 0.017,
             lip: 0.014,
             corner: 0.016,
-            heel: 0.007,
+            heel: 0.012,
             edge: 0.0058,
             fold: 0.012,
             hinge: 0.,
@@ -731,9 +789,30 @@ mod tests {
     }
 
     #[test]
+    fn nothing_sticks_out_of_a_closed_case() {
+        for system in ["PS2", "PS4", "GC", "NS", "DS", "PSP", "XONE", "PS1"] {
+            let (shape, inside) = super::super::case::sample(system);
+            let case = Case {
+                system: system.into(),
+                ..case(shape, inside)
+            };
+            let half = [shape.width / 2., 0.5, shape.depth / 2.];
+            for part in assemble(&case, 0.) {
+                for ((low, high), half) in bounds(&part).into_iter().zip(half) {
+                    assert!(
+                        low > -half - 1e-4 && high < half + 1e-4,
+                        "{system} {:?} {low} {high} {half}",
+                        part.look
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn both_hinges_stay_on_the_ends_of_the_spine() {
         let case = case(keep(), DISC);
-        let x = -case.shape.width / 2.;
+        let x = case.shape.cut();
         let z = case.shape.depth / 2.;
         for step in 0..=100 {
             let parts = assemble(&case, step as f32 / 100.);
@@ -742,7 +821,7 @@ mod tests {
             let base = placed(Look::Base);
             let lid = placed(Look::Lid);
             for (part, end) in [(base, -z), (lid, z)] {
-                let error = part.point(Vec3(x, 0., end)) - strip.point(Vec3(end, 0., 0.));
+                let error = part.point(Vec3(x, 0., end)) - strip.point(Vec3(x, 0., end));
                 assert!(error.dot(error) < 1e-12, "{step} {end}");
             }
         }

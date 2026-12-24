@@ -30,7 +30,7 @@ fn case(kind: Kind) -> Case {
             margin: 0.02,
             lip: 0.02,
             corner: round(0.02),
-            heel: round(0.01),
+            heel: round(0.012),
             edge: round(0.006),
             fold: round(0.012),
             hinge: 0.1,
@@ -276,6 +276,30 @@ fn the_first_motion_keeps_the_closed_case_and_its_art() {
     }
 }
 
+/// What an edge round in less than a few pixels mirrors is thinner than one: it must be as bright all
+/// along it, not a row of dashes where the edge crosses from a row of the picture to the next.
+#[test]
+fn the_light_along_a_thin_edge_is_even() {
+    let view = View {
+        width: 900,
+        height: 900,
+    };
+    let picture = draw(&case(Kind::Keep), at(-40., 0.3), 0., view, Lens::default());
+    // Of each column, all the light of the top and of the edge under it, up to the black of the front.
+    let light = |x: u32| -> f32 {
+        let column = (0..view.height).map(|y| ((y * view.width + x) * 4) as usize);
+        let edge = column.skip_while(|&at| picture[at + 3] < 255).take(18);
+        edge.map(|at| f32::from(picture[at])).sum()
+    };
+    let lights: Vec<_> = (380..480).map(light).collect();
+    let mean = lights.iter().sum::<f32>() / lights.len() as f32;
+    let apart = lights
+        .iter()
+        .map(|light| (light - mean).abs())
+        .fold(0., f32::max);
+    assert!(apart < mean * 0.05, "{apart} {mean} {lights:?}");
+}
+
 #[test]
 fn no_daylight_between_covers_throughout_the_turn() {
     for kind in [Kind::Keep, Kind::Jewel] {
@@ -304,13 +328,14 @@ fn no_daylight_between_covers_throughout_the_turn() {
 fn reads_the_whole_spine_once_from_back_to_front() {
     let mut case = case(Kind::Keep);
     case.spine = Texture::from_pixels(128, 1, (0..128).map(|u| [u * 2, 0, 0, 255]).collect());
-    let z = case.shape.depth / 2.;
+    let shape = case.shape;
+    let (flat, wrap) = (shape.depth / 2. - shape.fold, shape.wrap());
     for open in [0., 0.01, 0.4, 0.7, 1.] {
         let pieces = parts::assemble(&case, open);
         let strip = pieces.iter().find(|p| p.look == Look::Spine).unwrap();
         let pose = Pose {
             yaw: {
-                let axis = strip.placed.way(Vec3(1., 0., 0.));
+                let axis = strip.placed.way(Vec3(0., 0., 1.));
                 axis.2.atan2(axis.0)
             },
             pitch: 0.,
@@ -327,9 +352,17 @@ fn reads_the_whole_spine_once_from_back_to_front() {
         );
         let scene = Scene::new(&case, pose, open, &eye, &eye, &pieces);
         for u in 0..=100 {
-            let place = Vec3(z * (u as f32 / 50. - 1.), 0., 0.);
-            let ink = scene.shade(Look::Spine, place, Vec3(0., 0., 1.)).colour[0];
-            assert!((ink - 2.54 * u as f32).abs() < 2., "{open} {u} {ink}");
+            // As the paper goes: over the flat of the spine, and half of the way around each fold.
+            let along = wrap * (u as f32 / 100. - 0.5) * 0.99;
+            let turned = (along.abs() - flat).max(0.) / shape.fold;
+            let (sin, cos) = turned.sin_cos();
+            let facing = Vec3(-cos, 0., sin * along.signum());
+            let deep = flat.min(along.abs()) + shape.fold * sin;
+            let place = Vec3(shape.cut() - shape.fold * cos, 0., deep * along.signum());
+            let eye = strip.placed.way(Vec3(-1., 0., 0.)) * DISTANCE;
+            let ink = scene.shade(Look::Spine, place, facing, eye).colour[0];
+            // The plastic is over its edges, and there is a part of a pixel of the front.
+            assert!((ink - 2.54 * u as f32).abs() < 3., "{open} {u} {ink}");
         }
     }
 }
@@ -463,7 +496,8 @@ fn only_the_flap_in_the_direction_of_travel_opens() {
             let parts = parts::assemble(&game, open);
             let scene = Scene::new(&game, Pose::default(), open, &eye, &eye, &parts);
             let centre = Vec3(facing.0 * game.shape.width / 2., facing.1 / 2., 0.);
-            scene.shade(Look::Sleeve, centre, facing).colour[0]
+            let eye = facing * DISTANCE;
+            scene.shade(Look::Sleeve, centre, facing, eye).colour[0]
         };
         let opposite = exit * -1.;
         for open in [0.1, 0.5, 1.] {
@@ -809,7 +843,7 @@ fn mirrors_a_rainbow_that_turns_with_the_disc() {
             tracks: tracks.then_some((Vec3(0., 1., 0.), 1.)),
             ..Matter::of([60.; 3], 1., facing)
         };
-        scene.lit(&matter, Vec3(0.1, 0., 0.), &Placed::STILL)
+        scene.lit(&matter, Vec3(0.1, 0., 0.), &scene.sight(&Placed::STILL))
     };
     let plain = colour_at(0.3, false);
     let (one, other) = (colour_at(0.3, true), colour_at(-0.6, true));

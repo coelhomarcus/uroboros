@@ -244,6 +244,46 @@ impl Matter {
     }
 }
 
+/// How much of the case a pixel takes along each of its axes, where a surface is seen from `eye`.
+/// Almost from its edge a pixel takes much more of it, and a line drawn there as thin as from the front
+/// would break into dashes. Worked out only where a line is.
+#[derive(Clone, Copy)]
+struct Footprint {
+    pixel: f32,
+    eye: Vec3,
+    place: Vec3,
+    facing: Vec3,
+}
+
+impl Footprint {
+    fn along(&self, axis: fn(Vec3) -> f32) -> f32 {
+        let to_eye = self.eye - self.place;
+        let leaning = axis(to_eye) / to_eye.dot(self.facing).abs().max(0.05);
+        self.pixel * (1. + leaning * leaning).sqrt()
+    }
+
+    fn across(&self) -> f32 {
+        self.along(|way| way.0)
+    }
+
+    fn up(&self) -> f32 {
+        self.along(|way| way.1)
+    }
+
+    fn deep(&self) -> f32 {
+        self.along(|way| way.2)
+    }
+}
+
+/// Where a piece is looked at and lit from, on the piece as it was modelled: turned once for all of it,
+/// and not for each of its points.
+struct Sight {
+    eye: Vec3,
+    light: Vec3,
+    /// Where each of its axes goes in the room.
+    ways: [Vec3; 3],
+}
+
 /// What every point needs to know to be coloured.
 struct Scene<'a> {
     case: &'a Case,
@@ -298,8 +338,8 @@ impl<'a> Scene<'a> {
         );
         let spine = match shape.spine {
             Spine::Left if shape.kind == Kind::Keep => side(
-                placed(Look::Spine, Vec3(-z, 0., 0.)),
-                placed(Look::Spine, Vec3(z, 0., 0.)),
+                placed(Look::Spine, Vec3(-x, 0., -z)),
+                placed(Look::Spine, Vec3(-x, 0., z)),
             ),
             Spine::Left => side(
                 placed(Look::Base, Vec3(-x, 0., -z)),
@@ -338,45 +378,62 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// What a point of a piece is made of, where it is on the piece.
-    fn shade(&self, look: Look, place: Vec3, facing: Vec3) -> Matter {
+    /// What a point of a piece is made of, where it is on the piece, seen from `eye` there.
+    fn shade(&self, look: Look, place: Vec3, facing: Vec3, eye: Vec3) -> Matter {
+        let footprint = Footprint {
+            pixel: self.pixel,
+            eye,
+            place,
+            facing,
+        };
+        let matter = |kind| match kind {
+            Kind::Keep => self.keep(place, facing, footprint),
+            Kind::Jewel => self.jewel(place, facing, footprint),
+            Kind::Cardboard => self.cardboard(place, facing, footprint),
+        };
+        let plastic = || self.plastic(place, facing, footprint);
         let shape = &self.case.shape;
         let mm = self.mm();
         let meet = parts::tray(shape);
         let lid = parts::lid_inside(shape);
         match look {
-            Look::Sleeve => self.cardboard(place, facing),
+            Look::Sleeve | Look::Shell => matter(shape.kind),
             // Its edge too, which is round, and would take the seam of the sides.
             Look::Base if facing.2 > 0.2 && place.2 > meet - mm => self.inner(place, facing, true),
             Look::Lid if facing.2 < -0.2 && place.2 < lid + mm => self.inner(place, facing, false),
-            Look::Lid if shape.kind == Kind::Jewel => self.clear_lid(place, facing),
-            Look::Spine => self.strip(place, facing),
+            Look::Lid if shape.kind == Kind::Jewel => {
+                self.clear_lid(place, facing, matter(Kind::Jewel))
+            }
+            Look::Spine if facing.0 > 0.7 => self.gutter(place, facing),
+            Look::Spine => matter(Kind::Keep),
             Look::Clip | Look::Tooth | Look::Pin | Look::Rib => {
                 let glow = match look {
-                    Look::Clip | Look::Pin if shape.kind == Kind::Jewel => 0.42,
+                    Look::Clip if shape.kind == Kind::Jewel => 0.42,
                     Look::Rib => 0.06,
                     _ => 0.13,
                 };
                 Matter::of(self.blend(self.case.plastic, CLEAR, glow), 1., facing)
             }
-            Look::Base | Look::Lid if shape.kind == Kind::Keep && facing.0 < -0.7 => {
-                self.plastic(place, facing, mm)
-            }
-            Look::Base | Look::Lid => self.matter(place, facing),
+            // Where it was cut from the spine.
+            Look::Base | Look::Lid if shape.kind == Kind::Keep && facing.0 < -0.7 => plastic(),
+            Look::Base | Look::Lid => matter(shape.kind),
             Look::Rim if shape.kind == Kind::Jewel => {
                 let spine = facing.0.abs() > 0.7 && place.0.abs() > shape.width / 2. - mm;
                 let bridge = facing.2 > 0.7 && place.0 < shape.hinge - shape.width / 2.;
                 if spine || bridge || facing.1.abs() > 0.7 {
-                    self.jewel(place, facing)
+                    matter(Kind::Jewel)
                 } else {
                     Matter::of(self.case.plastic, 0.88, facing)
                 }
             }
-            Look::Rim => self.plastic(place, facing, mm),
+            Look::Rim => plastic(),
             Look::Rail => Matter::of(self.case.inside_plastic, 0.62, facing),
             Look::Board => self.contacts(place, facing),
             Look::Disc => self.disc(place, facing),
-            Look::Card => self.card(place, facing),
+            Look::Card => {
+                let pixel = self.media_pixel;
+                self.card(place, facing, Footprint { pixel, ..footprint })
+            }
         }
     }
 
@@ -391,24 +448,12 @@ impl<'a> Scene<'a> {
         self.spine.at(0.5 + across, 0.5 + along)
     }
 
-    /// The strip is modelled flat, from the back fold to the front fold. Neither
-    /// coordinate of the scan depends on the angle between the covers.
-    fn strip(&self, place: Vec3, facing: Vec3) -> Matter {
-        let shape = &self.case.shape;
-        let edge = shape.depth / 2. - place.0.abs();
+    /// The inside of the spine, between the two covers when the case is open.
+    fn gutter(&self, place: Vec3, facing: Vec3) -> Matter {
         let mm = self.mm();
-        if facing.2 < 0.4 {
-            let shade = 0.8 - 0.3 * self.line(edge - 1.6 * mm, 0.45 * mm);
-            return Matter::of(self.case.plastic.map(|c| c * shade), 0.85, facing);
-        }
-        let tall = 0.5 - shape.margin;
-        let paper = self.spine_at(place.0 / shape.depth, -place.1 / (2. * tall));
-        let covered = self.past(tall - place.1.abs());
-        Matter::of(
-            self.blend(self.case.plastic, paper, covered),
-            1.,
-            ripple(place, facing, covered),
-        )
+        let edge = self.case.shape.depth / 2. - place.2.abs();
+        let shade = 0.8 - 0.3 * self.line(edge - 1.6 * mm, 0.45 * mm);
+        Matter::of(self.case.plastic.map(|c| c * shade), 0.85, facing)
     }
 
     /// The inside of a half of a case: its plastic with a rim around it, and the hub of the disc or
@@ -503,8 +548,7 @@ impl<'a> Scene<'a> {
     }
 
     /// The clear lid of a jewel case, when it opens: the booklet in it, and clear plastic elsewhere.
-    fn clear_lid(&self, place: Vec3, facing: Vec3) -> Matter {
-        let matter = self.jewel(place, facing);
+    fn clear_lid(&self, place: Vec3, facing: Vec3, matter: Matter) -> Matter {
         let shape = &self.case.shape;
         let x = shape.width / 2.;
         let from = place.0 + x - shape.hinge;
@@ -514,9 +558,14 @@ impl<'a> Scene<'a> {
             true => self.past(inside),
             false => 0.,
         };
+        // The ridge the booklet rests on, by the hinge: without it the disc would show there, between
+        // the booklet and the bridge under the lid.
+        let ridge = self.past(from + 2. * self.mm()) * self.past(-from);
+        let solid = part.max(ridge * facing.2.max(0.));
+        let under = self.blend(matter.colour, CLEAR, 0.16 * (1. - part));
         Matter {
-            colour: self.blend(CLEAR, matter.colour, part),
-            solid: part + 0.16 * (1. - part),
+            colour: self.blend(CLEAR, under, solid),
+            solid: solid + 0.16 * (1. - solid),
             ..matter
         }
     }
@@ -538,7 +587,9 @@ impl<'a> Scene<'a> {
         } else {
             [176., 179., 184.]
         };
-        if facing.2.abs() < 0.6 {
+        // Its edge fades when it is thinner than a pixel, or it would break into dots.
+        let edge_shown = (0.35 * mm / self.media_pixel - 0.6).clamp(0., 1.);
+        if facing.2.abs() < 0.6 && edge_shown == 1. {
             return Matter::of(metal, 1., facing);
         }
         let hole = past(away - 7.5 * mm);
@@ -551,7 +602,9 @@ impl<'a> Scene<'a> {
                 let plain = [190., 192., 197.];
                 let [b, g, r, a] = match &self.label {
                     Some(label) => {
-                        let (u, v) = (0.5 + place.0 / wide, 0.5 - place.1 / wide);
+                        // Up to the edge of the disc, where that of the photograph is see-through.
+                        let kept = ((wide / 2. - 0.6 * mm) / away.max(f32::EPSILON)).min(1.) / wide;
+                        let (u, v) = (0.5 + place.0 * kept, 0.5 - place.1 * kept);
                         label.solid_at(u, v)
                     }
                     None => [0.; 4],
@@ -589,6 +642,10 @@ impl<'a> Scene<'a> {
         let edge = line(away - 7.8 * mm, 0.55 * mm);
         matter.colour = self.blend(matter.colour, CLEAR, edge * 0.7);
         matter.solid = (matter.solid + edge * 0.5).min(1.) * hole;
+        if facing.2.abs() < 0.6 {
+            matter.colour = self.blend(matter.colour, metal, edge_shown);
+            matter.tracks = None;
+        }
         matter
     }
 
@@ -673,7 +730,7 @@ impl<'a> Scene<'a> {
 
     /// A cartridge or a card: its photographs on its front and its back, as large as they fit
     /// without being stretched, and its plastic around them.
-    fn card(&self, place: Vec3, facing: Vec3) -> Matter {
+    fn card(&self, place: Vec3, facing: Vec3, pixel: Footprint) -> Matter {
         let (wide, tall, depth) = parts::inside_size(self.case);
         let plastic = self.case.inside_plastic;
         let (x, y) = (0.5 + place.0 / wide, 0.5 - place.1 / tall);
@@ -741,7 +798,7 @@ impl<'a> Scene<'a> {
         };
         let mut colour = colour;
         if facing.2.abs() < 0.7 {
-            let seam = self.line_media(place.2, depth * 0.043);
+            let seam = line(place.2, depth * 0.043, pixel.deep());
             colour = colour.map(|c| c * (1. - 0.53 * seam));
         } else if matches!(self.case.inside, Inside::Card { .. })
             && (if facing.2 > 0. {
@@ -867,95 +924,114 @@ impl<'a> Scene<'a> {
 
     /// How much of a pixel is on the far side of a line this far away.
     fn past(&self, distance: f32) -> f32 {
-        (distance / self.pixel + 0.5).clamp(0., 1.)
+        past(distance, self.pixel)
     }
 
     /// A line of this width, and how much of it is at this distance from its middle.
     fn line(&self, away: f32, width: f32) -> f32 {
-        // Thinner than a pixel, it fades and does not break.
-        let shown = width.max(self.pixel);
-        self.past(shown / 2. - away.abs()) * width / shown
-    }
-
-    fn matter(&self, place: Vec3, facing: Vec3) -> Matter {
-        match self.case.shape.kind {
-            Kind::Keep => self.keep(place, facing),
-            Kind::Jewel => self.jewel(place, facing),
-            Kind::Cardboard => self.cardboard(place, facing),
-        }
+        line(away, width, self.pixel)
     }
 
     /// The plastic where nothing is printed, with what is cut in its sides.
-    fn plastic(&self, place: Vec3, facing: Vec3, mm: f32) -> Matter {
+    fn plastic(&self, place: Vec3, facing: Vec3, pixel: Footprint) -> Matter {
         let shape = &self.case.shape;
+        let mm = self.mm();
         let flat = facing.2.abs();
         // Seen through its edges, plastic that lets light through is brighter.
         let glow = 1. + self.case.clear * (1. - flat) * 0.35;
         let mut shade = glow;
         let side = (1. - flat * 2.).clamp(0., 1.);
-        // Where the two halves meet, all around but by the hinge.
+        if side <= 0. {
+            return Matter::of(self.case.plastic.map(|part| part * shade), 0.75, facing);
+        }
+        // Where the two halves meet, all around but by the hinge, until they come apart.
         let by_hinge = self.past(-place.0 - shape.width / 2. + 7. * mm);
-        let seam = self.line(place.2, 0.5 * mm) * (1. - by_hinge) * side;
-        let lip = self.line(place.2 - 0.6 * mm, 0.5 * mm) * (1. - by_hinge) * side;
+        let side = side * (1. - self.open * 12.).max(0.);
+        let seam = line(place.2, 0.5 * mm, pixel.deep()) * (1. - by_hinge) * side;
+        let lip = line(place.2 - 0.6 * mm, 0.5 * mm, pixel.deep()) * (1. - by_hinge) * side;
         shade *= 1. - 0.6 * seam;
         shade += 0.25 * lip;
         // The notch for the thumb, in the middle of the side that opens.
         let opens = (facing.0 * 2. - 1.).clamp(0., 1.);
         let (across, along) = (place.2 / (2.6 * mm), place.1 / (9. * mm));
         let notch = 1. - (across * across + along.powi(4)).sqrt();
-        shade *= 1. - 0.4 * opens * self.past(notch * 2.6 * mm);
+        shade *= 1. - 0.4 * opens * past(notch * 2.6 * mm, pixel.deep());
         Matter::of(self.case.plastic.map(|part| part * shade), 0.75, facing)
     }
 
-    fn keep(&self, place: Vec3, facing: Vec3) -> Matter {
+    fn keep(&self, place: Vec3, facing: Vec3, pixel: Footprint) -> Matter {
         let shape = &self.case.shape;
         let mm = self.mm();
-        let x = shape.width / 2.;
-        let (bend, flat) = (shape.half_fold(), shape.fold);
-        // Map the paper from the middle of the fold to the free edge.
-        let on_fold = place.0 < -x + flat && facing.0 < -1e-3;
-        let from_fold = match on_fold {
-            // Half of a right angle is the middle.
-            true => {
-                let turned = facing.2.abs().atan2(-facing.0) / std::f32::consts::FRAC_PI_4 - 1.;
-                turned * bend
-            }
-            false => place.0 + x - flat + bend,
+        // One sheet, measured from the middle of the spine: over it, around the fold and along the
+        // front or the back, whichever piece it is on.
+        let flat = shape.depth / 2. - shape.fold;
+        let along = if place.0 > shape.cut() || facing.0 >= -1e-3 {
+            shape.wrap() / 2. + shape.half_fold() + place.0 - shape.cut()
+        } else if place.2.abs() > flat {
+            flat + shape.fold * facing.2.abs().atan2(-facing.0)
+        } else {
+            place.2.abs()
         };
-        let length = shape.width - flat - shape.lip + bend;
+        // Past the middle of the fold it is the front or the back, and before it the spine.
+        let from_fold = along - shape.wrap() / 2.;
+        let length = shape.width - shape.fold - shape.lip + shape.half_fold();
         let tall = 0.5 - shape.margin;
         // How far inside the paper, from its three free sides.
-        let inside = (tall - place.1.abs()).min(length - from_fold);
+        let (over, beside) = (tall - place.1.abs(), length - from_fold);
+        let (inside, pixel_inside) = match over < beside {
+            true => (over, pixel.up()),
+            false => (beside, pixel.across()),
+        };
+        let plastic = self.plastic(place, facing, pixel);
         let is_side = facing.0 > 0.4 || facing.1.abs() > 0.6;
-        let plastic = self.plastic(place, facing, mm);
-        if is_side || inside < -1.2 * mm - self.pixel {
-            return plastic;
+        let bow = self.bow(place) * facing.2.abs();
+        if is_side || inside < -1.2 * mm - pixel_inside {
+            return Matter {
+                facing: plastic.facing + bow,
+                ..plastic
+            };
         }
         let v = 0.5 - place.1 / (2. * tall);
-        let is_front = place.2 > 0.;
-        let u = from_fold.max(0.) / length;
-        let paper = if is_front {
-            self.front.at(u, v)
-        } else {
-            self.back.at(1. - u, v)
+        let cover = || {
+            let u = from_fold.max(0.) / length;
+            match place.2 > 0. {
+                true => self.front.at(u, v),
+                false => self.back.at(1. - u, v),
+            }
         };
-        let part = self.past(inside);
+        let spine = || self.spine_at((along / shape.wrap()).min(0.5).copysign(place.2), v - 0.5);
+        let paper = match self.past(from_fold) {
+            0. => spine(),
+            1. => cover(),
+            over => self.blend(spine(), cover(), over),
+        };
+        let part = past(inside, pixel_inside);
         // The plastic stands a little over the paper, which is in its shade along the edge.
         let shade = 1. - 0.3 * (1. - (inside / (0.9 * mm)).clamp(0., 1.));
         // The weld of the film, around the paper.
-        let weld = self.line(inside + 0.6 * mm, 0.45 * mm);
+        let weld = line(inside + 0.6 * mm, 0.45 * mm, pixel_inside);
         let colour = std::array::from_fn(|channel| {
             let around = plastic.colour[channel] * (1. - 0.25 * weld) + 40. * weld;
             paper[channel] * shade * part + around * (1. - part)
         });
+        // Around the fold a pixel mirrors much of the room at once, and no lamp shows in it as a line.
+        let bent = 2. * facing.0.abs() * facing.2.abs();
         Matter::of(
             colour,
-            plastic.gloss + (1. - plastic.gloss) * part,
-            ripple(place, facing, part),
+            (plastic.gloss + (1. - plastic.gloss) * part) * (1. - 0.7 * bent),
+            ripple(place, facing, part) + bow,
         )
     }
 
-    fn jewel(&self, place: Vec3, facing: Vec3) -> Matter {
+    /// Next to the fold the film is not flat yet: what it mirrors goes out over it little by little, and
+    /// is not cut off in a line along the case.
+    fn bow(&self, place: Vec3) -> Vec3 {
+        const REACH: f32 = 16.;
+        let away = (place.0 - self.case.shape.cut()).max(0.) / (REACH * self.mm());
+        Vec3(-0.22 * (1. - away.min(1.)).powi(2), 0., 0.)
+    }
+
+    fn jewel(&self, place: Vec3, facing: Vec3, pixel: Footprint) -> Matter {
         let shape = &self.case.shape;
         let mm = self.mm();
         let x = shape.width / 2.;
@@ -995,17 +1071,17 @@ impl<'a> Scene<'a> {
             };
             let across = place.2 - middle;
             let inside = (thick / 2. - across.abs()).min(0.5 - 2. * mm - place.1.abs());
-            let part = self.past(inside);
+            let part = past(inside, pixel.deep());
             let paper = self.spine_at(-across / thick * facing.0.signum(), v(2. * mm) - 0.5);
             colour = std::array::from_fn(|i| paper[i] * part + (colour[i] + 24.) * (1. - part));
         } else {
-            let gap = self.line(place.2 - shape.depth * 0.2, 0.4 * mm);
+            let gap = line(place.2 - shape.depth * 0.2, 0.4 * mm, pixel.deep());
             colour = colour.map(|part| (part + 26.) * (1. - 0.6 * gap));
         }
         Matter::of(colour, 1., facing)
     }
 
-    fn cardboard(&self, place: Vec3, facing: Vec3) -> Matter {
+    fn cardboard(&self, place: Vec3, facing: Vec3, pixel: Footprint) -> Matter {
         let shape = &self.case.shape;
         let mm = self.mm();
         let half = Vec3(shape.width / 2., 0.5, shape.depth / 2.);
@@ -1037,8 +1113,8 @@ impl<'a> Scene<'a> {
         };
         if end.abs() > 0.7 {
             let (from_front, from_back) = (half.2 - place.2, half.2 + place.2);
-            let tuck = self.line(from_front - 1.1 * mm, 0.35 * mm);
-            let crease = self.line(from_back - 0.9 * mm, 0.6 * mm);
+            let tuck = line(from_front - 1.1 * mm, 0.35 * mm, pixel.deep());
+            let crease = line(from_back - 0.9 * mm, 0.6 * mm, pixel.deep());
             let seams = self.line(from_end + 1.2 * mm, 0.3 * mm) * self.past(from_front - 1.4 * mm);
             let shade = (1. - 0.5 * tuck) * (1. - 0.22 * seams) * (1. + 0.08 * crease);
             colour = colour.map(|part| part * shade);
@@ -1062,13 +1138,17 @@ impl<'a> Scene<'a> {
         gaps.sort_by(f32::total_cmp);
         let [_, edge, corner] = gaps;
         if edge < 2.5 * mm {
-            let grain = noise(place * (1. / (0.7 * mm)));
-            let reach = (0.15 + 0.7 * grain * grain) * mm + (2.5 * mm - corner).max(0.) * 0.35;
+            // More in some places than in others, over centimetres, and fading into the print: as fine
+            // as the grain of the paper it would be a row of beads.
+            let rubbed =
+                noise(place * (1. / (11. * mm))) * 0.7 + noise(place * (1. / (2.6 * mm))) * 0.3;
+            let reach = (0.25 + 1.1 * rubbed * rubbed) * mm + (2.5 * mm - corner).max(0.) * 0.35;
             // Seen almost from its edge, a side has less than a pixel for what is worn: it fades
             // there, or it would break into dots.
             let seen = self.turn.apply(facing).2.abs();
             let shown = (seen * mm / self.pixel).min(1.);
-            let worn = 0.6 * shown * self.past(reach - edge);
+            let left = (1. - edge / reach).clamp(0., 1.);
+            let worn = 0.55 * shown * left * (0.4 + 0.6 * rubbed);
             colour = std::array::from_fn(|i| colour[i] * (1. - worn) + PULP[i] * worn);
         }
         // Printed paper, with no film over it: a faint sheen.
@@ -1085,23 +1165,53 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// The colour of a point of a piece put where `placed` says, as the light of the room falls on it.
-    fn lit(&self, matter: &Matter, place: Vec3, placed: &Placed) -> [f32; 3] {
-        let facing = self.turn.apply(placed.way(matter.facing));
-        let place = self.turn.apply(placed.point(place));
-        let to_eye = (Vec3(0., 0., DISTANCE) - place).unit();
+    /// How a piece put where `placed` says is looked at and lit.
+    fn sight(&self, placed: &Placed) -> Sight {
+        let around = [Vec3(1., 0., 0.), Vec3(0., 1., 0.), Vec3(0., 0., 1.)];
+        // The turn of the case only turns, so what it does to each way undoes it.
+        let back = |way: Vec3| {
+            let [x, y, z] = around.map(|axis| self.turn.apply(placed.way(axis)).dot(way));
+            Vec3(x, y, z)
+        };
+        let shift = self.turn.apply(placed.shift);
+        Sight {
+            eye: back(Vec3(0., 0., DISTANCE) - shift),
+            light: back(LIGHT),
+            ways: around.map(|axis| self.turn.apply(placed.way(axis))),
+        }
+    }
+
+    /// The light of a pixel over which the surface turns by `bend`. What it mirrors there may be
+    /// thinner than the pixel: read at one point, it would be a row of dashes along the edge.
+    fn lit_over(&self, matter: &Matter, place: Vec3, sight: &Sight, bend: Vec3) -> [f32; 3] {
+        let mut colour = [0.; 3];
+        for part in [-0.375, -0.125, 0.125, 0.375] {
+            let facing = (matter.facing + bend * part).unit();
+            let lit = self.lit(&Matter { facing, ..*matter }, place, sight);
+            for (total, lit) in colour.iter_mut().zip(lit) {
+                *total += lit / 4.;
+            }
+        }
+        colour
+    }
+
+    /// The colour of a point of a piece, as the light of the room falls on it.
+    fn lit(&self, matter: &Matter, place: Vec3, sight: &Sight) -> [f32; 3] {
+        let facing = matter.facing;
+        let to_eye = (sight.eye - place).unit();
         let toward = facing.dot(to_eye).max(0.);
         let bounced = facing * (2. * toward) - to_eye;
         // Any smooth surface is a mirror when seen from its side.
         let mirror = 0.065 + 0.6 * (1. - toward).powi(5);
+        let [x, y, z] = sight.ways;
+        let bounced = x * bounced.0 + y * bounced.1 + z * bounced.2;
         let shine = room(bounced) * mirror * matter.gloss * 255.;
-        let light = AMBIENT + DIRECT * facing.dot(LIGHT).max(0.);
+        let light = AMBIENT + DIRECT * facing.dot(sight.light).max(0.);
         let mut colour = matter.colour.map(|part| part * light + shine);
         if let Some((tracks, strength)) = matter.tracks {
             // Along the tracks, the light is spread by its colours, at an angle that turns with the
             // way from the light to the eye: the rainbow that runs around a disc as it turns.
-            let along = self.turn.apply(placed.way(tracks));
-            let between = (to_eye + LIGHT).unit().dot(along);
+            let between = (to_eye + sight.light).unit().dot(tracks);
             // The strongest diffracted light lies in two narrow sectors. Away
             // from them the reflective metal and the room are still visible.
             let bright = (1. - between.abs()).powi(4) * strength * 155.;

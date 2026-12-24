@@ -1,5 +1,7 @@
 //! A frame: the pieces as they stand at a moment of the motion, drawn row by row on several threads.
 
+use std::sync::{Mutex, PoisonError};
+
 use super::*;
 
 /// A piece ready to be drawn.
@@ -9,8 +11,13 @@ pub(super) struct Drawn<'a> {
     pub(super) outline: Vec<Plane>,
     pub(super) top: f32,
     pub(super) bottom: f32,
+    /// The columns of the picture it can be in.
+    pub(super) columns: std::ops::Range<usize>,
     pub(super) light: f32,
+    pub(super) sight: Sight,
     pub(super) foreground: bool,
+    /// Whether nothing is seen through it, wherever it is.
+    pub(super) is_opaque: bool,
 }
 
 /// The pixel selected belongs to the picture actually displayed, even while the
@@ -130,6 +137,11 @@ pub(super) fn compose(
     let (reach, tall) = parts::extent(&parts);
     let mut eye = Eye::new(reach, tall, pose.pitch, view, lens);
     if out <= 0. {
+        if open <= 0.
+            && let Some(shell) = parts::closed(case)
+        {
+            parts = vec![shell];
+        }
         return Composition {
             parts,
             case_eye: eye,
@@ -244,8 +256,14 @@ pub fn frame(
             let (corners, triangles) = surface(part, &scene.turn, eye);
             Drawn {
                 part,
+                sight: scene.sight(&part.placed),
                 light: if media { 1. } else { light },
                 foreground: media && inspection.out == 1.,
+                is_opaque: match part.look {
+                    Look::Disc => false,
+                    Look::Lid => case.shape.kind != Kind::Jewel,
+                    _ => true,
+                },
                 top: triangles
                     .iter()
                     .map(|t| t.top)
@@ -254,6 +272,14 @@ pub fn frame(
                     .iter()
                     .map(|t| t.bottom)
                     .fold(f32::NEG_INFINITY, f32::max),
+                columns: {
+                    let across = || corners.iter().map(|corner| corner.at.0);
+                    let start = across().fold(f32::INFINITY, f32::min) - 1.;
+                    let end = across().fold(f32::NEG_INFINITY, f32::max) + 1.;
+                    let wide = view.width as usize;
+                    let start = (start.max(0.) as usize).min(wide);
+                    start..(end.max(0.).ceil() as usize).clamp(start, wide)
+                },
                 triangles,
                 outline: outline(&corners),
             }
@@ -268,23 +294,25 @@ pub fn frame(
     let mut picture = vec![0; stride * view.height as usize];
     let threads = thread::available_parallelism().map_or(1, |count| count.get().min(MAX_THREADS));
     let (scene, drawn) = (&scene, &drawn);
-    // Each thread takes rows from all over the picture, since those at its top and bottom are empty.
     let mut hits = Hits {
         width: view.width,
         pieces: vec![None; picture.len() / 4],
     };
-    let mut shares: Vec<Vec<_>> = (0..threads).map(|_| Vec::new()).collect();
+    // Each thread takes the next row when it is done with its last: some rows are empty, others cross
+    // everything there is in a case, and not every core is as fast.
     let rows = picture
         .chunks_exact_mut(stride)
-        .zip(hits.pieces.chunks_exact_mut(view.width as usize));
-    for (y, row) in rows.enumerate() {
-        shares[y % threads].push((y as u32, row));
-    }
+        .zip(hits.pieces.chunks_exact_mut(view.width as usize))
+        .enumerate();
+    let rows = Mutex::new(rows);
+    let next = || (rows.lock().unwrap_or_else(PoisonError::into_inner)).next();
     thread::scope(|scope| {
-        for share in shares {
-            scope.spawn(move || {
-                let mut found = vec![vec![(0., 0); view.width as usize]; drawn.len()];
-                for (y, (row, hits)) in share {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let mut found: Vec<_> = (drawn.iter())
+                    .map(|piece| vec![Found::NOTHING; piece.columns.len()])
+                    .collect();
+                while let Some((y, (row, hits))) = next() {
                     draw_row(scene, drawn, y as f32 + 0.5, &mut found, row, hits);
                 }
             });
@@ -296,21 +324,60 @@ pub fn frame(
     }
 }
 
+/// Points spread evenly over a pixel, from its middle. Two pieces side by side share those of a pixel
+/// that both cross, and leave none between them; were each only as opaque as it covers the pixel,
+/// what is behind would show through every joint of a case.
+const SAMPLES: [(f32, f32); 32] = {
+    let mut points = [(0., 0.); 32];
+    let mut at = 0;
+    while at < points.len() {
+        // The bits of the row in reverse order, so that no two are near in both directions.
+        let across = (at as u32).reverse_bits() >> 27;
+        points[at] = (
+            (across as f32 + 0.5) / 32. - 0.5,
+            (at as f32 + 0.5) / 32. - 0.5,
+        );
+        at += 1;
+    }
+    points
+};
+
+/// How much of a pixel is inside an outline, and which of its points are.
+fn coverage(outline: &[Plane], x: f32, y: f32) -> (f32, u32) {
+    let mut nearest = 1_f32;
+    let mut mask = u32::MAX;
+    for line in outline {
+        let inside = on(line, x, y);
+        nearest = nearest.min(inside);
+        // From the middle of a pixel to its corner.
+        if inside < 0.71 {
+            for (at, (dx, dy)) in SAMPLES.iter().enumerate() {
+                let is_out = inside + line[0] * dx + line[1] * dy < 0.;
+                mask &= !(u32::from(is_out) << at);
+            }
+        }
+    }
+    ((nearest + 0.5).clamp(0., 1.), mask)
+}
+
 /// What of a piece a pixel shows, before it is put over or under the others.
 #[derive(Clone, Copy)]
-pub(super) struct Layer {
+pub(super) struct Layer<'a> {
     pub(super) near: f32,
     pub(super) covered: f32,
+    /// Which of the points of [`SAMPLES`] it covers, when it does not cover the whole pixel.
+    pub(super) mask: u32,
     pub(super) part: usize,
-    pub(super) place: Vec3,
-    pub(super) facing: Vec3,
+    pub(super) triangle: &'a Triangle,
+    /// What is on the other side of an edge that crosses the pixel, and how much of it is of this one.
+    pub(super) beyond: Option<(&'a Triangle, f32)>,
 }
 
 pub(super) fn draw_row(
     scene: &Scene,
     drawn: &[Drawn],
     y: f32,
-    found: &mut [Vec<(f32, u16)>],
+    found: &mut [Vec<Found>],
     row: &mut [u8],
     hits: &mut [Option<Look>],
 ) {
@@ -320,12 +387,6 @@ pub(super) fn draw_row(
     for (index, (piece, found)) in drawn.iter().zip(found.iter_mut()).enumerate() {
         if !(piece.top..=piece.bottom).contains(&y) {
             continue;
-        }
-        found.fill((-REACH, u16::MAX));
-        for (index, triangle) in piece.triangles.iter().enumerate() {
-            if (triangle.top..=triangle.bottom).contains(&y) {
-                triangle.claim(index as u16, y, found);
-            }
         }
         // Intersect the half-planes once per row. Only the softened boundary
         // needs the exact distance to every edge.
@@ -344,12 +405,18 @@ pub(super) fn draw_row(
             }
         }
         if end >= start {
-            active.push((
-                index,
-                piece,
-                left..=right,
-                start as usize..end.ceil() as usize,
-            ));
+            // Only the columns it takes: most pieces are far narrower than the picture.
+            let own = &piece.columns;
+            let start = (start as usize).clamp(own.start, own.end);
+            let columns = start..(end.ceil() as usize).clamp(start, own.end);
+            let found = &mut found[start - own.start..columns.end - own.start];
+            found.fill(Found::NOTHING);
+            for (index, triangle) in piece.triangles.iter().enumerate() {
+                if (triangle.top..=triangle.bottom).contains(&y) {
+                    triangle.claim(index as u16, y, columns.clone(), found);
+                }
+            }
+            active.push((index, piece, left..=right, columns));
         }
     }
     if active.is_empty() {
@@ -367,11 +434,17 @@ pub(super) fn draw_row(
             nearby.clear();
             for (index, piece, full, span) in &active {
                 if span.start < x + RUN && span.end > x {
-                    nearby.push((*index, *piece, full));
+                    nearby.push((*index, *piece, full, span));
                 }
             }
         }
-        for &(index, piece, full) in &nearby {
+        // How near what hides all that is behind it is.
+        let mut hidden = f32::NEG_INFINITY;
+        for &(index, piece, full, span) in &nearby {
+            if !span.contains(&x) {
+                continue;
+            }
+            let found = &found[index][x - piece.columns.start];
             if !piece.foreground
                 && layers.first().is_some_and(|layer| {
                     let front = &drawn[layer.part];
@@ -380,65 +453,137 @@ pub(super) fn draw_row(
             {
                 break;
             }
-            let Some(triangle) = piece.triangles.get(usize::from(found[index][x].1)) else {
+            let Some(triangle) = piece.triangles.get(usize::from(found.first.1)) else {
                 continue;
             };
-            let covered = if full.contains(&x_at) {
-                1.
+            let (covered, mask) = if full.contains(&x_at) {
+                (1., u32::MAX)
             } else {
-                let inside = piece
-                    .outline
-                    .iter()
-                    .map(|line| on(line, x_at, y))
-                    .fold(1., f32::min);
-                (inside + 0.5).clamp(0., 1.)
+                coverage(&piece.outline, x_at, y)
             };
             if covered <= 0. {
                 continue;
             }
-            let (place, facing) = triangle.look(x_at, y);
-            let near = if piece.foreground {
-                // Skip both sorting and sampling the hidden pieces on the
-                // opaque part of a label, which can fill most of the frame.
-                if covered == 1. && piece.part.look == Look::Disc {
-                    let matter = scene.shade(piece.part.look, place, facing);
-                    if matter.solid == 1. {
-                        let lit = scene.lit(&matter, place, &piece.part.placed);
-                        let [b, g, r] = lit.map(|value| value.round() as u8);
-                        *pixel = [b, g, r, 255];
-                        hits[x] = Some(piece.part.look);
-                        continue 'pixel;
-                    }
-                }
-                // Media always covers the recessed case, but the rails must
-                // still occlude contacts when the card turns edge-on.
-                2. * DISTANCE + scene.turn.apply(piece.part.placed.point(place)).2
-            } else {
-                scene.turn.apply(piece.part.placed.point(place)).2
+            // Two sides that meet in an edge share its pixels, and one thinner than a pixel is there as
+            // much as it shows: read at one point only, it would come and go along the edge.
+            let beyond = (piece.triangles.get(usize::from(found.second.1)))
+                .map(|other| (other, found.split()))
+                .filter(|(_, split)| *split < 1.);
+            // The side a piece was cut at only shows once the joint is open: its colour in the pixels
+            // of the edge would draw a joint that is still closed.
+            let (triangle, inside, beyond) = match beyond {
+                Some((other, _)) if triangle.is_cut => (other, found.second.0, None),
+                Some((other, _)) if other.is_cut => (triangle, found.first.0, None),
+                beyond => (triangle, found.first.0, beyond),
             };
+            if piece.foreground
+                && covered == 1.
+                && piece.part.look == Look::Disc
+                && beyond.is_none()
+            {
+                // Skip both sorting and sampling the hidden pieces on the opaque part of a label, which
+                // can fill most of the frame.
+                let (place, facing) = triangle.look(x_at, y);
+                let matter = scene.shade(piece.part.look, place, facing, piece.sight.eye);
+                if matter.solid == 1. {
+                    let lit = scene.lit(&matter, place, &piece.sight);
+                    let [b, g, r] = lit.map(|value| value.round() as u8);
+                    *pixel = [b, g, r, 255];
+                    hits[x] = Some(piece.part.look);
+                    continue 'pixel;
+                }
+            }
+            // Media always covers the recessed case, but the rails must still occlude contacts when the
+            // card turns edge-on.
+            let front = if piece.foreground { 1. } else { 0. };
+            let mut near = triangle.near(x_at, y, inside);
+            // Pieces that touch are as near where they do. The edge of the one that rests on the other
+            // is in front, and the side it was cut at behind.
+            if triangle.is_cut {
+                near -= scene.pixel * near * near;
+            } else if covered < 1. {
+                near += 0.5 * scene.pixel * near * near;
+            }
+            let near = front + near;
+            if near < hidden {
+                continue;
+            }
+            if covered == 1. && piece.is_opaque {
+                hidden = near;
+            }
             let layer = Layer {
                 near,
                 covered,
+                mask,
                 part: index,
-                place,
-                facing,
+                triangle,
+                beyond,
             };
             // Nearest first.
             let at = layers.partition_point(|before| before.near >= near);
             layers.insert(at, layer);
         }
         let (mut colour, mut taken) = ([0.; 3], 0.);
+        // Alone, the edge of a piece is as soft as its distance says. With others, what each leaves
+        // free of the pixel is told point by point.
+        let is_shared = layers.len() > 1 && layers.iter().any(|layer| layer.covered < 1.);
+        let mut free = [1_f32; SAMPLES.len()];
         for layer in &layers {
-            let part = drawn[layer.part].part;
-            let matter = scene.shade(part.look, layer.place, layer.facing);
-            let lit = scene.lit(&matter, layer.place, &part.placed);
+            let Drawn { part, sight, .. } = &drawn[layer.part];
+            let look = |(place, facing), triangle: &Triangle| {
+                let matter = scene.shade(part.look, place, facing, sight.eye);
+                let lit = match triangle.bend {
+                    None => scene.lit(&matter, place, sight),
+                    Some(bend) => scene.lit_over(&matter, place, sight, bend),
+                };
+                (lit, matter.solid)
+            };
+            let at = layer.triangle.look(x_at, y);
+            let (mut lit, mut solid) = look(at, layer.triangle);
+            let mut beyond = None;
+            if let Some((triangle, split)) = layer.beyond
+                // Not one of its back, which its edge would let through.
+                && triangle.near(x_at, y, -1.) > layer.near - 4. * scene.pixel * layer.near.powi(2)
+                && let other = triangle.look(x_at, y)
+                && other.1.dot(at.1) < 0.9
+            {
+                let (other, other_solid) = look(other, triangle);
+                if is_shared {
+                    beyond = Some((triangle, other, other_solid));
+                } else {
+                    lit = scene.blend(other, lit, split);
+                    solid = other_solid + (solid - other_solid) * split;
+                }
+            }
             let light = drawn[layer.part].light;
-            let share = (1. - taken) * matter.solid * layer.covered;
+            // Of the pixel, what the piece takes with the side it is read at, and with the one beyond.
+            let mut shares = [0.; 2];
+            if is_shared {
+                for (at, free) in free.iter_mut().enumerate() {
+                    if layer.mask >> at & 1 == 0 || *free <= 0. {
+                        continue;
+                    }
+                    let (dx, dy) = SAMPLES[at];
+                    let inside = |triangle: &Triangle| triangle.inside(x_at + dx, y + dy);
+                    let is_beyond =
+                        beyond.is_some_and(|(other, _, _)| inside(other) > inside(layer.triangle));
+                    let solid = beyond.filter(|_| is_beyond).map_or(solid, |other| other.2);
+                    let stopped = *free * solid;
+                    *free -= stopped;
+                    shares[usize::from(is_beyond)] += stopped / SAMPLES.len() as f32;
+                }
+            } else {
+                shares[0] = (1. - taken) * solid * layer.covered;
+            }
+            let share = shares[0] + shares[1];
             if hits[x].is_none() && share > 0.1 {
                 hits[x] = Some(part.look);
             }
-            for (total, part) in colour.iter_mut().zip(lit) {
-                *total += part.clamp(0., 255.) * light * share;
+            let sides = [Some(lit), beyond.map(|other| other.1)];
+            for (lit, share) in sides.into_iter().flatten().zip(shares) {
+                for (total, part) in colour.iter_mut().zip(lit) {
+                    *total += part.clamp(0., 255.) * light * share;
+                }
             }
             taken += share;
             if taken > 0.998 {
