@@ -5,7 +5,7 @@
 <h1 align="center">Uroboros</h1>
 
 <p align="center">
-  A personal game catalogue for Windows, written in Rust.<br>
+  A personal catalogue of games, anime and manga for Windows, written in Rust.<br>
   Everything runs and stays on your computer.
 </p>
 
@@ -16,28 +16,38 @@
 
 ---
 
-Uroboros keeps every game you own, play, want and finished in one place.
-It is a native app built with [GPUI](https://www.gpui.rs), with its catalogue in a SQLite file on
-this computer: no account, no server, no cloud.
+Uroboros keeps the games you own, play, want and finished, the anime you watch and the manga you
+read in one place. It is a native app built with [GPUI](https://www.gpui.rs), with its catalogue in a
+SQLite file on this computer: no account to make and no server. The only thing that ever leaves it is
+a backup, if you connect your own Google Drive.
 
 ## What it does
 
 Each tab at the top is a part of the app:
 
-- **Backlog**: your catalogue, on one wall of covers: every game by shelf (playing, backlog, paused,
-  dropped), and every finished game by year with dates, platform, rating and notes. Finished games
-  are only ever edited by hand; no sync writes to them.
-- **Wishlist**: your wishlists of Steam, PlayStation and VNDB on one page, with what is on sale and
-  what comes out soon.
-- **Contas**, from the icon beside the gear: the games of your Steam, PlayStation and VNDB accounts, ready to add.
+- **Perfil**: who you are and what you are on: what you are playing, watching and reading now, what
+  comes next, the wishes that come out soon, your screenshots, and the statistics of each year.
+- **Jogos**
+  - **Biblioteca**: your catalogue on one wall of covers, by shelf (playing, in rotation, backlog,
+    paused, dropped), with every finished game by year, its dates, platform, rating and notes.
+    Finished games are only ever edited by hand; no sync writes to them. Collections keep the order
+    you give them, or become tier lists.
+  - **Lista de desejos**: your wishlists of Steam, PlayStation and VNDB on one page, with prices, what
+    is on sale and what comes out soon. While it is open, the app tells you when a wish goes on sale
+    or comes out.
+  - **Galeria**: the images you added to your games.
+- **Animes** and **Mangás**: the same for what you watch and read, light novels included. You add each
+  by hand, found on AniList or MyAnimeList, count the episodes, chapters or volumes on its page, and
+  record each time you got to the end. Each tab has a gallery of its own.
 
 The page of a game is laid out as in the library of Steam: its banner and logo, which you can change
 and place, its shelf in your diary and the button to record it finished where Steam has "Jogar",
-your achievements, its news and the play time your accounts report.
+your achievements, its news and the play time your accounts report. Uroboros is not a launcher: it
+does not start, install or download games.
 
-The title bar adds a game to the Wishlist or to the Backlog, and opens **Amigos**, a small window with
-who is online on Steam and PlayStation and what they are playing.
-
+The title bar has, beside the tabs, a button that adds to the tab in sight, **Amigos**, a small window
+with who is online on Steam and PlayStation and what they are playing, **Contas**, with the games of
+your accounts ready to add, and the settings.
 
 ## What it supports
 
@@ -60,8 +70,13 @@ should, not before. Every integration is optional and is set up in **Configuraç
 | SteamGridDB   | Other covers, banners and logos                      | A free key |
 | RAWG          | Other banners: page art and screenshots              | A free key |
 | HowLongToBeat | Time to beat when IGDB has none                      | Nothing    |
+| AniList       | Anime and manga: search, details, covers and banners | Nothing    |
+| MyAnimeList   | The same, with its covers as published, scores and ranks | A free Client ID (optional) |
+| Kitsu         | More covers and banners of anime and manga           | Nothing    |
 | DeepL         | Descriptions in Portuguese, on request               | A key (the free plan is enough) |
 | Steam, VNDB   | Screenshots, descriptions and covers of their games; from Steam, banners, logos and news too | Nothing |
+
+No account of AniList, MyAnimeList or Kitsu is ever read: they only describe what you add.
 
 ### Optional 3D boxes
 
@@ -89,8 +104,9 @@ your catalogue and settings.
 | ------------------------ | ---------------------------------------------- |
 | The catalogue            | `%LOCALAPPDATA%\Uroboros\uroboros.db` (SQLite) |
 | Daily copies of it       | `%LOCALAPPDATA%\Uroboros\backups` (the last 14) |
-| Theme and profile        | `%LOCALAPPDATA%\Uroboros\config.json`           |
+| Theme, profile and place of the windows | `%LOCALAPPDATA%\Uroboros\config.json` |
 | Covers                   | `%LOCALAPPDATA%\Uroboros\images`                |
+| The images you add       | `%LOCALAPPDATA%\Uroboros\gallery`               |
 | Keys of the integrations and of Google Drive | Windows Credential Manager |
 
 Everything the app keeps is in that one folder; the app itself is installed beside it, in
