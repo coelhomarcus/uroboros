@@ -2,13 +2,15 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{AddPlatformGame, GameStatus, Platform, PlatformGame};
+use uroboros_shared::{
+    AddPlatformGame, Anime, GameStatus, Manga, MediaKind, Platform, PlatformGame,
+};
 
 use crate::{
     format,
     menu::{Menu, MenuItem, context_menu},
     state::{AppState, add_to_catalogue, change, change_game, set_hidden},
-    views::{collections, game_page::status_icon, manage},
+    views::{collections, game_page::status_icon, manage, media},
 };
 
 /// What a tile stands for, by id. The menu reads the rest from the state when it opens, so that
@@ -25,10 +27,8 @@ pub struct TileMenu {
     others: Vec<(Platform, String)>,
     /// The collection the tile is shown in, whose order and tiers the menu changes.
     collection: Option<i64>,
-    /// The anime the tile shows, and the watch of it when the tile is of one.
-    anime: Option<(i64, Option<i64>)>,
-    /// The same for a manga and a read of it.
-    manga: Option<(i64, Option<i64>)>,
+    /// The anime or the manga the tile shows, and the time it was seen when the tile is of one.
+    media: Option<(MediaKind, i64, Option<i64>)>,
 }
 
 impl TileMenu {
@@ -39,16 +39,9 @@ impl TileMenu {
         }
     }
 
-    pub fn anime(anime: i64, watch: Option<i64>) -> Self {
+    pub fn media(kind: MediaKind, id: i64, entry: Option<i64>) -> Self {
         Self {
-            anime: Some((anime, watch)),
-            ..Self::default()
-        }
-    }
-
-    pub fn manga(manga: i64, read: Option<i64>) -> Self {
-        Self {
-            manga: Some((manga, read)),
+            media: Some((kind, id, entry)),
             ..Self::default()
         }
     }
@@ -80,10 +73,7 @@ impl TileMenu {
     }
 
     fn is_empty(&self) -> bool {
-        self.game.is_none()
-            && self.account.is_none()
-            && self.anime.is_none()
-            && self.manga.is_none()
+        self.game.is_none() && self.account.is_none() && self.media.is_none()
     }
 
     /// Gives the menu to an element, if there is anything to offer. `build` is told whether the menu
@@ -101,11 +91,10 @@ impl TileMenu {
     }
 
     pub fn build(&self, cx: &App) -> Menu {
-        if let Some((anime, watch)) = self.anime {
-            return crate::views::anime::tile_menu(anime, watch, cx);
-        }
-        if let Some((manga, read)) = self.manga {
-            return crate::views::manga::tile_menu(manga, read, cx);
+        match self.media {
+            Some((MediaKind::Anime, id, entry)) => return media::tile_menu::<Anime>(id, entry, cx),
+            Some((MediaKind::Manga, id, entry)) => return media::tile_menu::<Manga>(id, entry, cx),
+            None => {}
         }
         let state = AppState::get(cx);
         let game = self.game.and_then(|id| state.game(id)).cloned();

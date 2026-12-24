@@ -2,28 +2,32 @@
 //! time, and the same from the menu of a cover. Reaching the end only asks how it went: the record of
 //! it is the user's to save.
 
+use std::time::Duration;
+
 use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, WindowExt as _, h_flex,
-    input::{Escape, Input, InputEvent, InputState},
+    input::{Escape, Input as InputField, InputEvent, InputState},
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{AnimeInput, AnimeStatus, MangaInput, MangaStatus, MediaKind};
+use uroboros_shared::{Anime, Manga, MediaKind};
 
+use super::media::{Input as _, Media};
 use crate::{
-    edit::Edit,
     format,
     hint::Hint as _,
     menu::{Menu, MenuItem},
+    motion,
+    nav::MediaShelf,
     state::{AppState, notify_error, save_media},
     theme::{self, TypeScale as _, color},
     toast,
     views::watch_form::WatchForm,
     widgets::{
-        Button, Glassy as _, dialog_title, field, form_footer, glass, icon_only, open_form_dialog,
-        sheen,
+        Button, Glassy as _, dialog_title, field, form_footer, glass, icon_only, meter,
+        open_form_dialog, sheen,
     },
 };
 
@@ -31,12 +35,14 @@ use crate::{
 const STEP_BUTTON: f32 = 28.;
 /// Of the number, as wide as four digits of it and the same whether it is being typed or not.
 const NUMBER_WIDTH: Pixels = px(64.);
+/// How long what was just counted takes to rise and fade.
+const GAIN: Duration = Duration::from_millis(850);
 /// No work has more: what is longer is a slip of the keys.
 const MAX_DIGITS: usize = 5;
 
 /// What an anime or a manga is counted in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Unit {
+pub enum Unit {
     Episodes,
     Chapters,
     /// Of a light novel whose chapters nobody counts.
@@ -44,6 +50,15 @@ enum Unit {
 }
 
 impl Unit {
+    /// What the user counts of it.
+    pub fn of<M: Media>(data: &M::Input) -> Self {
+        match M::KIND {
+            MediaKind::Anime => Self::Episodes,
+            MediaKind::Manga if M::counts_volumes(data) => Self::Volumes,
+            MediaKind::Manga => Self::Chapters,
+        }
+    }
+
     fn title(self) -> &'static str {
         match self {
             Self::Episodes => "Episódios",
@@ -75,7 +90,7 @@ impl Unit {
         }
     }
 
-    fn count(self, n: usize) -> String {
+    pub fn count(self, n: usize) -> String {
         match self {
             Self::Episodes => format::count(n, "episódio", "episódios"),
             Self::Chapters => format::count(n, "capítulo", "capítulos"),
@@ -135,32 +150,24 @@ struct Change {
 
 impl Count {
     fn of(kind: MediaKind, id: i64, cx: &App) -> Option<Self> {
-        let state = AppState::get(cx);
         match kind {
-            MediaKind::Anime => state.anime(id).map(|anime| Self {
-                unit: Unit::Episodes,
-                progress: anime.data.progress,
-                total: anime.data.episodes,
-                stand: match anime.data.status {
-                    Some(AnimeStatus::Watching) => Stand::Current,
-                    Some(AnimeStatus::Paused | AnimeStatus::Dropped) => Stand::Stopped,
-                    Some(AnimeStatus::Planning) | None => Stand::Waiting,
-                },
-            }),
-            MediaKind::Manga => state.manga(id).map(|manga| Self {
-                unit: match manga.data.counts_volumes() {
-                    true => Unit::Volumes,
-                    false => Unit::Chapters,
-                },
-                progress: manga.data.progress,
-                total: manga.data.total(),
-                stand: match manga.data.status {
-                    Some(MangaStatus::Reading) => Stand::Current,
-                    Some(MangaStatus::Paused | MangaStatus::Dropped) => Stand::Stopped,
-                    Some(MangaStatus::Planning) | None => Stand::Waiting,
-                },
-            }),
+            MediaKind::Anime => Self::of_media::<Anime>(id, cx),
+            MediaKind::Manga => Self::of_media::<Manga>(id, cx),
         }
+    }
+
+    fn of_media<M: Media>(id: i64, cx: &App) -> Option<Self> {
+        let data = M::find(AppState::get(cx), id)?.data();
+        Some(Self {
+            unit: Unit::of::<M>(data),
+            progress: data.fields().progress,
+            total: M::total(data),
+            stand: match data.shelf() {
+                MediaShelf::Current => Stand::Current,
+                MediaShelf::Paused | MediaShelf::Dropped => Stand::Stopped,
+                MediaShelf::Planning | MediaShelf::Done | MediaShelf::NoStatus => Stand::Waiting,
+            },
+        })
     }
 
     /// A film or a one-shot is seen or not: there is nothing to count.
@@ -209,11 +216,6 @@ impl Count {
     }
 }
 
-enum Request {
-    Anime(Box<AnimeInput>),
-    Manga(Box<MangaInput>),
-}
-
 /// Counts `to`, when it is not the count already, saying so when `is_told`: away from the page
 /// nothing else may show it.
 fn count(
@@ -224,56 +226,51 @@ fn count(
     window: &mut Window,
     cx: &mut App,
 ) {
+    match kind {
+        MediaKind::Anime => count_in::<Anime>(id, to, how, is_told, window, cx),
+        MediaKind::Manga => count_in::<Manga>(id, to, how, is_told, window, cx),
+    }
+}
+
+fn count_in<M: Media>(
+    id: i64,
+    to: u32,
+    how: How,
+    is_told: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     // What it is now, not what was on screen: a count may have come in since.
-    let Some(now) = Count::of(kind, id, cx) else {
+    let Some(now) = Count::of_media::<M>(id, cx) else {
         return;
     };
     let Some(change) = now.change(to, how) else {
         return;
     };
-    let today = change.began_today.then(|| Local::now().date_naive());
-    let state = AppState::get(cx);
-    let request = match kind {
-        MediaKind::Anime => state.anime(id).map(|anime| {
-            let mut input = anime.data.clone();
-            input.progress = to;
-            input.started_on = input.started_on.or(today);
-            if change.starts {
-                input.status = Some(AnimeStatus::Watching);
-            }
-            Request::Anime(Box::new(input))
-        }),
-        MediaKind::Manga => state.manga(id).map(|manga| {
-            let mut input = manga.data.clone();
-            input.progress = to;
-            input.started_on = input.started_on.or(today);
-            if change.starts {
-                input.status = Some(MangaStatus::Reading);
-            }
-            Request::Manga(Box::new(input))
-        }),
-    };
-    let Some(request) = request else {
+    let Some(mut input) = M::find(AppState::get(cx), id).map(|work| work.data().clone()) else {
         return;
     };
+    *input.fields_mut().progress = to;
+    if change.began_today {
+        input.begin(Local::now().date_naive());
+    }
+    if change.starts {
+        input.put_on(MediaShelf::Current);
+    }
     save_media(
-        kind,
+        M::KIND,
         id,
         window,
         cx,
-        move |api| async move {
-            match request {
-                Request::Anime(input) => api.update_anime(id, *input).await.map(Edit::from),
-                Request::Manga(input) => api.update_manga(id, *input).await.map(Edit::from),
-            }
-        },
+        move |api| M::update(api, id, input),
         move |result, window, cx| {
-            let Ok(edit) = result else {
+            let Ok(saved) = result else {
                 return;
             };
-            AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
+            AppState::global(cx)
+                .update(cx, |state, cx| state.apply(vec![saved.clone().into()], cx));
             if change.is_last {
-                ask_how_it_went(kind, id, window, cx);
+                WatchForm::open_new(&saved, window, cx);
             } else if is_told {
                 toast::success(now.unit.progress(to, now.total), window, cx);
             }
@@ -288,21 +285,6 @@ fn step(work: (MediaKind, i64), by: i32, is_told: bool, window: &mut Window, cx:
     let to = now.progress.saturating_add_signed(by);
     let to = now.total.map_or(to, |total| to.min(total));
     count(work, to, How::Step, is_told, window, cx);
-}
-
-fn ask_how_it_went(kind: MediaKind, id: i64, window: &mut Window, cx: &mut App) {
-    match kind {
-        MediaKind::Anime => {
-            if let Some(anime) = AppState::get(cx).anime(id).cloned() {
-                WatchForm::open_new(&anime, window, cx);
-            }
-        }
-        MediaKind::Manga => {
-            if let Some(manga) = AppState::get(cx).manga(id).cloned() {
-                WatchForm::open_new_read(&manga, window, cx);
-            }
-        }
-    }
 }
 
 /// An input that takes only digits.
@@ -407,7 +389,7 @@ impl Render for CountField {
             Some(typing) => div()
                 .on_action(cx.listener(|this, _: &Escape, _, cx| this.stop(cx)))
                 .child(
-                    Input::new(&typing.input)
+                    InputField::new(&typing.input)
                         .w(NUMBER_WIDTH)
                         .h(theme::CONTROL_HEIGHT)
                         .px_2(),
@@ -430,7 +412,7 @@ impl Render for CountField {
                         this.begin(now.progress, window, cx);
                     }))
                 })
-                .child(now.progress.to_string())
+                .child(motion::counter(now.progress.to_string()))
                 .into_any_element(),
         };
         let work = self.work;
@@ -465,7 +447,7 @@ impl Render for CountField {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(number)
+                    .child(div().relative().child(number).child(gain(now.progress)))
                     .child(
                         div()
                             .flex_1()
@@ -477,7 +459,36 @@ impl Render for CountField {
                     )
                     .child(h_flex().flex_none().gap_1().child(less).child(more)),
             )
+            .children((now.total.filter(|total| *total > 0)).map(|total| {
+                let share = now.progress as f32 / total as f32;
+                let tint = theme::media_shelf_color(MediaShelf::Current);
+                div().pt_2().child(meter(share, tint))
+            }))
     }
+}
+
+/// What was just counted, rising from the number as points do in a game.
+fn gain(progress: u32) -> impl IntoElement {
+    motion::draw(move |w, cx| {
+        let (was, t) = motion::changed("gain", progress, GAIN, w, cx);
+        let gained = (was.filter(|_| !cx.reduce_motion()))
+            .and_then(|was| progress.checked_sub(was))
+            .filter(|gained| *gained > 0);
+        div()
+            .absolute()
+            .top_0()
+            .right_2()
+            .children(gained.map(|gained| {
+                div()
+                    .relative()
+                    .top(px(10.) - px(13.) * t)
+                    .opacity(1. - t * t)
+                    .text_step(theme::BODY)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme::media_shelf_color(MediaShelf::Current))
+                    .child(format!("+{gained}"))
+            }))
+    })
 }
 
 /// What the menu of a cover offers to count it, away from its page: nothing for what has one part
@@ -555,7 +566,7 @@ fn open_dialog(kind: MediaKind, id: i64, window: &mut Window, cx: &mut App) {
             .footer(form_footer(None, "Salvar", false, move |window, cx| {
                 on_save(window, cx)
             }))
-            .child(v_flex().child(field(label.clone(), Input::new(&input))))
+            .child(v_flex().child(field(label.clone(), InputField::new(&input))))
     });
 }
 

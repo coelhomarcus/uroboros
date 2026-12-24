@@ -8,20 +8,22 @@ use gpui_kit::component::{
     Icon, VirtualListScrollHandle, h_flex, scroll::ScrollableElement as _, v_flex, v_virtual_list,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{
-    Anime, FinishedEntry, Game, GameStatus, Manga, Platform, PlatformGame, ReadEntry, WatchEntry,
-};
+use uroboros_shared::{FinishedEntry, Game, GameStatus, MediaKind, Platform, PlatformGame};
 
 use crate::{
     config::Layout,
     format,
     hint::Hint as _,
     motion,
+    nav::{MediaShelf, Route},
     shell::page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
     views::{
-        anime as anime_view, manga as manga_view, tile_menu::TileMenu, wish_dialog, wishlist::Wish,
+        media::{self, Input as _, Media},
+        tile_menu::TileMenu,
+        wish_dialog,
+        wishlist::Wish,
     },
     widgets::{
         Shape, accent_outline, artwork, discount_badge, group_heading, placeholder, platform_icon,
@@ -75,8 +77,7 @@ pub enum Opens {
     Game(i64),
     /// A wished game of an account that is not in the catalogue, so it has no page.
     Wish(Box<PlatformGame>),
-    Anime(i64),
-    Manga(i64),
+    Media(MediaKind, i64),
 }
 
 impl Opens {
@@ -91,8 +92,8 @@ impl Opens {
         match self {
             Self::Game(id) => AppState::open_game(*id, cx),
             Self::Wish(game) => wish_dialog::open((**game).clone(), window, cx),
-            Self::Anime(id) => AppState::navigate(crate::nav::Route::AnimePage(*id), cx),
-            Self::Manga(id) => AppState::navigate(crate::nav::Route::MangaPage(*id), cx),
+            Self::Media(MediaKind::Anime, id) => AppState::navigate(Route::AnimePage(*id), cx),
+            Self::Media(MediaKind::Manga, id) => AppState::navigate(Route::MangaPage(*id), cx),
         }
     }
 }
@@ -184,6 +185,15 @@ enum Details {
 pub enum Medium {
     Anime,
     Manga,
+}
+
+impl From<MediaKind> for Medium {
+    fn from(kind: MediaKind) -> Self {
+        match kind {
+            MediaKind::Anime => Self::Anime,
+            MediaKind::Manga => Self::Manga,
+        }
+    }
 }
 
 impl Medium {
@@ -334,112 +344,58 @@ impl Tile {
 }
 
 impl Tile {
-    /// An anime of the catalogue, with the last time it was watched. `is_named`: its cover says where
-    /// the user stands with it.
-    pub fn anime(anime: &Anime, watch: Option<&WatchEntry>, is_named: bool) -> Self {
-        let data = &anime.data;
+    /// An anime or a manga of the catalogue, with the last time it was seen to its end. `is_named`:
+    /// its cover says where the user stands with it.
+    pub fn media<M: Media>(work: &M, latest: Option<&M::Entry>, is_named: bool) -> Self {
+        let data = work.data();
+        let shelf = data.shelf();
+        let latest = latest.map(|entry| M::seen(entry));
         Self {
-            key: ("anime", anime.id as u64).into(),
-            opens: Opens::Anime(anime.id),
             details: Details::Media {
-                medium: Medium::Anime,
-                shelf: data.status.map(anime_view::shelf),
-                progress: data.progress,
-                total: data.episodes,
-                by_volume: false,
-                done: watch.map(|entry| (entry.data.finished_on, entry.data.rating)),
+                medium: M::KIND.into(),
+                shelf: (shelf != MediaShelf::NoStatus).then(|| media::stand::<M>(shelf)),
+                progress: data.fields().progress,
+                total: M::total(data),
+                by_volume: M::counts_volumes(data),
+                done: latest.map(|entry| (entry.finished_on, entry.rating)),
                 is_named,
             },
-            menu: TileMenu::anime(anime.id, None),
-            ..Self::of_anime(anime)
+            ..Self::of_media(work, None)
         }
     }
 
-    /// One time an anime was watched to its end.
-    pub fn watched(entry: &WatchEntry, anime: &Anime, time: usize) -> Self {
-        let data = &entry.data;
+    /// One time an anime or a manga was seen to its end.
+    pub fn seen<M: Media>(work: &M, entry: &M::Entry, time: usize) -> Self {
+        let entry = M::seen(entry);
         Self {
-            key: ("watch", entry.id as u64).into(),
+            key: (M::TEXT.entry_key, entry.id as u64).into(),
             details: done(
-                Medium::Anime,
-                data.started_on,
-                data.finished_on,
-                data.rating,
+                M::KIND.into(),
+                entry.started_on,
+                entry.finished_on,
+                entry.rating,
                 time,
             ),
-            menu: TileMenu::anime(anime.id, Some(entry.id)),
-            ..Self::of_anime(anime)
+            ..Self::of_media(work, Some(entry.id))
         }
     }
 
-    fn of_anime(anime: &Anime) -> Self {
-        let data = &anime.data;
+    fn of_media<M: Media>(work: &M, entry: Option<i64>) -> Self {
+        let (id, input) = (work.id(), work.data());
+        let data = input.fields();
         Self {
-            key: ("anime", anime.id as u64).into(),
-            opens: Opens::Anime(anime.id),
-            shape: Shape::Portrait,
+            key: (M::KIND.as_str(), id as u64).into(),
+            opens: Opens::Media(M::KIND, id),
+            shape: Shape::Poster,
             title: data.title.clone(),
-            developer: data.studio.clone(),
-            cover_url: data.cover_url.clone(),
+            developer: M::by(input).cloned(),
+            cover_url: data.cover_url.cloned(),
             cover_explicit: data.cover_explicit,
             // What it is takes the place of the system of a game.
-            system: data.format.map(|f| format::anime_format(f).to_owned()),
+            system: M::format(input).map(str::to_owned),
             discount: None,
-            details: done(Medium::Anime, None, None, None, 1),
-            menu: TileMenu::default(),
-        }
-    }
-
-    /// A manga of the catalogue, with the last time it was read.
-    pub fn manga(manga: &Manga, read: Option<&ReadEntry>, is_named: bool) -> Self {
-        let data = &manga.data;
-        Self {
-            details: Details::Media {
-                medium: Medium::Manga,
-                shelf: data.status.map(manga_view::shelf),
-                progress: data.progress,
-                total: data.total(),
-                by_volume: data.counts_volumes(),
-                done: read.map(|entry| (entry.data.finished_on, entry.data.rating)),
-                is_named,
-            },
-            menu: TileMenu::manga(manga.id, None),
-            ..Self::of_manga(manga)
-        }
-    }
-
-    /// One time a manga was read to its end.
-    pub fn read(entry: &ReadEntry, manga: &Manga, time: usize) -> Self {
-        let data = &entry.data;
-        Self {
-            key: ("read", entry.id as u64).into(),
-            details: done(
-                Medium::Manga,
-                data.started_on,
-                data.finished_on,
-                data.rating,
-                time,
-            ),
-            menu: TileMenu::manga(manga.id, Some(entry.id)),
-            ..Self::of_manga(manga)
-        }
-    }
-
-    fn of_manga(manga: &Manga) -> Self {
-        let data = &manga.data;
-        Self {
-            key: ("manga", manga.id as u64).into(),
-            opens: Opens::Manga(manga.id),
-            shape: Shape::Portrait,
-            title: data.title.clone(),
-            developer: data.authors.clone(),
-            cover_url: data.cover_url.clone(),
-            cover_explicit: data.cover_explicit,
-            system: (data.format)
-                .map(|f| format::manga_format(f, data.country.as_deref()).to_owned()),
-            discount: None,
-            details: done(Medium::Manga, None, None, None, 1),
-            menu: TileMenu::default(),
+            details: done(M::KIND.into(), None, None, None, 1),
+            menu: TileMenu::media(M::KIND, id, entry),
         }
     }
 }

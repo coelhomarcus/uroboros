@@ -3,9 +3,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, Global, ScrollHandle};
-use uroboros_shared::{
-    Anime, AnimeStatus, GalleryOwner, Game, GameStatus, Manga, MangaStatus, Platform,
-};
+use uroboros_shared::{GalleryOwner, Game, GameStatus, MediaKind, Platform};
 
 use crate::format;
 
@@ -49,12 +47,12 @@ pub enum Route {
     /// Every anime of the catalogue.
     Anime,
     /// The same page on one of its tabs.
-    AnimeShelf(AnimeShelf),
+    AnimeShelf(MediaShelf),
     /// The page of an anime of the catalogue.
     AnimePage(i64),
     // Manga: what the user reads, wants to read and read, light novels with them.
     Manga,
-    MangaShelf(MangaShelf),
+    MangaShelf(MediaShelf),
     MangaPage(i64),
     // Accounts.
     Platform(Platform),
@@ -142,109 +140,52 @@ impl Shelf {
     }
 }
 
-/// Where an anime stands. In the order of the tabs.
+/// Where an anime or a manga stands. In the order of the tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnimeShelf {
-    Watching,
-    Watched,
+pub enum MediaShelf {
+    /// Being watched or read.
+    Current,
+    /// Seen to its end, which its records say and not its status.
+    Done,
     Planning,
     Paused,
     Dropped,
     NoStatus,
 }
 
-impl AnimeShelf {
+impl MediaShelf {
     pub const ALL: [Self; 6] = [
-        Self::Watching,
-        Self::Watched,
+        Self::Current,
+        Self::Done,
         Self::Planning,
         Self::Paused,
         Self::Dropped,
         Self::NoStatus,
     ];
+    /// Those that are a status, which the user puts one on. One enters that of those seen to their
+    /// end by being recorded there.
+    pub const CHOSEN: [Self; 4] = [Self::Current, Self::Planning, Self::Paused, Self::Dropped];
 
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Watching => "Assistindo",
-            Self::Watched => "Assistidos",
-            Self::Planning => "Quero assistir",
-            Self::Paused => "Pausados",
-            Self::Dropped => "Abandonados",
-            Self::NoStatus => "Sem situação",
+    pub fn title(self, kind: MediaKind) -> &'static str {
+        match (self, kind) {
+            (Self::Current, MediaKind::Anime) => "Assistindo",
+            (Self::Current, MediaKind::Manga) => "Lendo",
+            (Self::Done, MediaKind::Anime) => "Assistidos",
+            (Self::Done, MediaKind::Manga) => "Lidos",
+            (Self::Planning, MediaKind::Anime) => "Quero assistir",
+            (Self::Planning, MediaKind::Manga) => "Quero ler",
+            (Self::Paused, _) => "Pausados",
+            (Self::Dropped, _) => "Abandonados",
+            (Self::NoStatus, _) => "Sem situação",
         }
     }
 
-    /// What an anime added to this shelf starts as. One enters "Assistidos" by recording a watch,
-    /// and nobody adds one to have no status.
-    pub fn status(self) -> Option<AnimeStatus> {
+    /// Whether one that `stands` there is here. One being seen again is on two shelves.
+    pub fn holds(self, stands: Self, is_done: bool) -> bool {
         match self {
-            Self::Watching => Some(AnimeStatus::Watching),
-            Self::Planning => Some(AnimeStatus::Planning),
-            Self::Paused => Some(AnimeStatus::Paused),
-            Self::Dropped => Some(AnimeStatus::Dropped),
-            Self::Watched | Self::NoStatus => None,
-        }
-    }
-
-    /// Whether an anime is here. One being watched again is on two shelves.
-    pub fn holds(self, anime: &Anime, is_watched: bool) -> bool {
-        match self {
-            Self::Watched => is_watched,
-            Self::NoStatus => anime.data.status.is_none() && !is_watched,
-            _ => anime.data.status == self.status(),
-        }
-    }
-}
-
-/// Where a manga stands. In the order of the tabs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MangaShelf {
-    Reading,
-    Read,
-    Planning,
-    Paused,
-    Dropped,
-    NoStatus,
-}
-
-impl MangaShelf {
-    pub const ALL: [Self; 6] = [
-        Self::Reading,
-        Self::Read,
-        Self::Planning,
-        Self::Paused,
-        Self::Dropped,
-        Self::NoStatus,
-    ];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Reading => "Lendo",
-            Self::Read => "Lidos",
-            Self::Planning => "Quero ler",
-            Self::Paused => "Pausados",
-            Self::Dropped => "Abandonados",
-            Self::NoStatus => "Sem situação",
-        }
-    }
-
-    /// What a manga added to this shelf starts as. One enters "Lidos" by recording a read.
-    pub fn status(self) -> Option<MangaStatus> {
-        match self {
-            Self::Reading => Some(MangaStatus::Reading),
-            Self::Planning => Some(MangaStatus::Planning),
-            Self::Paused => Some(MangaStatus::Paused),
-            Self::Dropped => Some(MangaStatus::Dropped),
-            Self::Read | Self::NoStatus => None,
-        }
-    }
-
-    /// Whether a manga is here. One being read again is on two shelves.
-    pub fn holds(self, manga: &Manga, is_read: bool) -> bool {
-        match self {
-            Self::Read => is_read,
-            Self::NoStatus => manga.data.status.is_none() && !is_read,
-            _ => manga.data.status == self.status(),
+            Self::Done => is_done,
+            Self::NoStatus => stands == Self::NoStatus && !is_done,
+            _ => stands == self,
         }
     }
 }

@@ -12,9 +12,9 @@ use std::{
 use gpui_kit::base::{ScrollbarStyles, Theme as BaseTheme};
 use gpui_kit::component::{Theme, ThemeMode, ThemeToken};
 use gpui_kit::{App, BoxShadow, Hsla, Pixels, Point, Styled, hsla, px, rgb};
-use uroboros_shared::{AnimeStatus, GameStatus, MangaStatus};
+use uroboros_shared::GameStatus;
 
-use crate::{config::Scheme, widgets::tinted};
+use crate::{config::Scheme, nav::MediaShelf, widgets::tinted};
 
 /// The colours a theme decides. The others mean the same in all of them.
 #[derive(Clone, Copy)]
@@ -699,23 +699,15 @@ pub fn status_color(status: GameStatus) -> Hsla {
     })
 }
 
-/// The colours of the shelves of the anime, those of the games that mean the same.
-pub fn anime_status_color(status: AnimeStatus) -> Hsla {
-    match status {
-        AnimeStatus::Watching => status_color(GameStatus::Playing),
-        AnimeStatus::Planning => status_color(GameStatus::Backlog),
-        AnimeStatus::Paused => status_color(GameStatus::Paused),
-        AnimeStatus::Dropped => status_color(GameStatus::Dropped),
-    }
-}
-
-/// The colours of the shelves of the manga, those of the anime that mean the same.
-pub fn manga_status_color(status: MangaStatus) -> Hsla {
-    match status {
-        MangaStatus::Reading => anime_status_color(AnimeStatus::Watching),
-        MangaStatus::Planning => anime_status_color(AnimeStatus::Planning),
-        MangaStatus::Paused => anime_status_color(AnimeStatus::Paused),
-        MangaStatus::Dropped => anime_status_color(AnimeStatus::Dropped),
+/// The colours of the shelves of the anime and the manga, those of the games that mean the same.
+pub fn media_shelf_color(shelf: MediaShelf) -> Hsla {
+    match shelf {
+        MediaShelf::Current => status_color(GameStatus::Playing),
+        MediaShelf::Planning => status_color(GameStatus::Backlog),
+        MediaShelf::Paused => status_color(GameStatus::Paused),
+        MediaShelf::Dropped => status_color(GameStatus::Dropped),
+        MediaShelf::Done => color(SUCCESS),
+        MediaShelf::NoStatus => color(MUTED),
     }
 }
 

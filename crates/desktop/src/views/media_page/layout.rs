@@ -16,7 +16,7 @@ use crate::{
     shell::game_page_width,
     theme::{self, TypeScale as _, color},
     views::{captures, tiles::PAGE_PADDING},
-    widgets::{Button, Glassy as _, Shape, artwork, aspect_ratio, no_art, panel, placeholder},
+    widgets::{Button, Glassy as _, aspect_ratio, no_art, panel, placeholder, whole_poster},
 };
 
 /// Past this the lines of text are too long to follow. Only the banner goes on to the edges.
@@ -71,12 +71,12 @@ pub fn layout(parts: Parts, window: &mut Window, cx: &mut App) -> AnyElement {
     let scroll = scroll.read(cx).clone();
     let banner_height = banner_height(window);
     let banner = banner(&parts, page, banner_height, cx);
-    let cover = artwork(
+    let cover = whole_poster(
         &parts.title,
         parts.cover_url.as_deref(),
         parts.cover_explicit,
-        Shape::Portrait,
         COVER,
+        window,
         cx,
     )
     .flex_none()

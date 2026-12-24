@@ -7,13 +7,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{
-    Anime, AnimeInput, Manga, MangaInput, ReadEntry, ReadInput, WatchEntry, WatchInput,
-};
 
+use super::media::{self, Input as _, Media, Record};
 use crate::{
-    edit::Edit,
-    nav::Route,
     state::{AppState, notify_error, submit},
     theme::{self, TypeScale as _, color},
     toast,
@@ -22,7 +18,7 @@ use crate::{
         game_form::{COVER_WIDTH, date_input},
         playthrough_fields::{RatingPicker, playthrough_dates},
     },
-    widgets::{cover_image, dialog_title, field, form_footer, open_form_dialog},
+    widgets::{dialog_title, field, form_footer, open_form_dialog, poster},
 };
 
 /// Everything the user can change in the form.
@@ -31,58 +27,13 @@ type Fields = ([SharedString; 3], Option<u8>);
 /// What was seen to its end: one of the catalogue, or one added with this record, which saving the
 /// form creates first. Until then nothing is in the catalogue, so giving up leaves nothing behind.
 #[derive(Clone)]
-enum Work {
-    Anime(i64),
-    Manga(i64),
-    NewAnime(Box<AnimeInput>),
-    NewManga(Box<MangaInput>),
+enum Work<I> {
+    Known(i64),
+    New(Box<I>),
 }
 
-impl Work {
-    fn is_manga(&self) -> bool {
-        matches!(self, Self::Manga(_) | Self::NewManga(_))
-    }
-
-    /// Its title, cover and who made it, as the catalogue has them now.
-    fn shown(&self, cx: &App) -> Option<(String, Option<String>, bool, Option<String>)> {
-        let state = AppState::get(cx);
-        match self {
-            Self::NewAnime(data) => Some((
-                data.title.clone(),
-                data.cover_url.clone(),
-                data.cover_explicit,
-                data.studio.clone(),
-            )),
-            Self::NewManga(data) => Some((
-                data.title.clone(),
-                data.cover_url.clone(),
-                data.cover_explicit,
-                data.authors.clone(),
-            )),
-            Self::Anime(id) => state.anime(*id).map(|anime| {
-                let data = &anime.data;
-                (
-                    data.title.clone(),
-                    data.cover_url.clone(),
-                    data.cover_explicit,
-                    data.studio.clone(),
-                )
-            }),
-            Self::Manga(id) => state.manga(*id).map(|manga| {
-                let data = &manga.data;
-                (
-                    data.title.clone(),
-                    data.cover_url.clone(),
-                    data.cover_explicit,
-                    data.authors.clone(),
-                )
-            }),
-        }
-    }
-}
-
-pub struct WatchForm {
-    work: Work,
+pub struct WatchForm<M: Media> {
+    work: Work<M::Input>,
     entry_id: Option<i64>,
     started_on: Entity<DateField>,
     finished_on: Entity<DateField>,
@@ -93,133 +44,45 @@ pub struct WatchForm {
     opened: Option<Fields>,
 }
 
-/// When it was seen and how it went, as both kinds of record have it.
-struct Record {
-    started_on: Option<chrono::NaiveDate>,
-    finished_on: Option<chrono::NaiveDate>,
-    notes: String,
-    rating: Option<u8>,
-}
-
-impl WatchForm {
-    /// Records that the user watched `anime` to its end. When is theirs to say: nothing is filled in
-    /// but the start they gave it.
-    pub fn open_new(anime: &Anime, window: &mut Window, cx: &mut App) {
+impl<M: Media> WatchForm<M> {
+    /// Records that the user saw `work` to its end. When is theirs to say: nothing is filled in but
+    /// the start they gave it.
+    pub fn open_new(work: &M, window: &mut Window, cx: &mut App) {
+        let data = work.data().fields();
         let record = Record {
-            started_on: anime.data.started_on,
-            finished_on: None,
-            notes: String::new(),
-            rating: None,
+            started_on: data.started_on,
+            ..Record::default()
         };
-        let title = anime.data.title.clone();
-        Self::open(
-            "Registrar assistido",
-            Work::Anime(anime.id),
-            title,
-            None,
-            record,
-            window,
-            cx,
-        );
+        let title = data.title.clone();
+        Self::open(Work::Known(work.id()), title, None, record, window, cx);
     }
 
-    /// Adds an anime the user has watched already, with the record of it, in one go.
-    pub fn open_new_anime(anime: AnimeInput, window: &mut Window, cx: &mut App) {
-        let title = anime.title.clone();
-        let work = Work::NewAnime(Box::new(anime));
-        let record = Self::blank();
-        Self::open("Registrar assistido", work, title, None, record, window, cx);
+    /// Adds one the user has seen already, with the record of it, in one go.
+    pub fn open_to_add(input: M::Input, window: &mut Window, cx: &mut App) {
+        let title = input.fields().title.clone();
+        let work = Work::New(Box::new(input));
+        Self::open(work, title, None, Record::default(), window, cx);
     }
 
-    /// Adds a manga the user has read already, with the record of it, in one go.
-    pub fn open_new_manga(manga: MangaInput, window: &mut Window, cx: &mut App) {
-        let title = manga.title.clone();
-        let work = Work::NewManga(Box::new(manga));
-        let record = Self::blank();
-        Self::open("Registrar lido", work, title, None, record, window, cx);
+    /// Changes `record`, the time `entry` that `work` was seen.
+    pub fn open_edit(entry: i64, work: i64, record: Record, window: &mut Window, cx: &mut App) {
+        let Some(found) = M::find(AppState::get(cx), work) else {
+            return;
+        };
+        let title = found.data().fields().title.clone();
+        Self::open(Work::Known(work), title, Some(entry), record, window, cx);
     }
 
-    /// A record with nothing filled in.
-    fn blank() -> Record {
-        Record {
-            started_on: None,
-            finished_on: None,
-            notes: String::new(),
-            rating: None,
+    /// What was seen, as the catalogue has it now.
+    fn shown<'a>(&'a self, cx: &'a App) -> Option<&'a M::Input> {
+        match &self.work {
+            Work::New(input) => Some(input),
+            Work::Known(id) => M::find(AppState::get(cx), *id).map(M::data),
         }
     }
 
-    pub fn open_edit(entry: &WatchEntry, window: &mut Window, cx: &mut App) {
-        let Some(anime) = AppState::get(cx).anime(entry.data.anime_id) else {
-            return;
-        };
-        let title = anime.data.title.clone();
-        let data = entry.data.clone();
-        let record = Record {
-            started_on: data.started_on,
-            finished_on: data.finished_on,
-            notes: data.notes,
-            rating: data.rating,
-        };
-        let work = Work::Anime(data.anime_id);
-        Self::open(
-            "Editar registro",
-            work,
-            title,
-            Some(entry.id),
-            record,
-            window,
-            cx,
-        );
-    }
-
-    /// Records that the user read `manga` to its end. When is theirs to say, as for an anime.
-    pub fn open_new_read(manga: &Manga, window: &mut Window, cx: &mut App) {
-        let record = Record {
-            started_on: manga.data.started_on,
-            finished_on: None,
-            notes: String::new(),
-            rating: None,
-        };
-        let title = manga.data.title.clone();
-        Self::open(
-            "Registrar lido",
-            Work::Manga(manga.id),
-            title,
-            None,
-            record,
-            window,
-            cx,
-        );
-    }
-
-    pub fn open_edit_read(entry: &ReadEntry, window: &mut Window, cx: &mut App) {
-        let Some(manga) = AppState::get(cx).manga(entry.data.manga_id) else {
-            return;
-        };
-        let title = manga.data.title.clone();
-        let data = entry.data.clone();
-        let record = Record {
-            started_on: data.started_on,
-            finished_on: data.finished_on,
-            notes: data.notes,
-            rating: data.rating,
-        };
-        let work = Work::Manga(data.manga_id);
-        Self::open(
-            "Editar registro",
-            work,
-            title,
-            Some(entry.id),
-            record,
-            window,
-            cx,
-        );
-    }
-
     fn open(
-        action: &'static str,
-        work: Work,
+        work: Work<M::Input>,
         title: String,
         entry_id: Option<i64>,
         record: Record,
@@ -227,13 +90,17 @@ impl WatchForm {
         cx: &mut App,
     ) {
         let name: SharedString = title.into();
+        let action: SharedString = match entry_id {
+            Some(_) => "Editar registro".into(),
+            None => format!("Registrar {}", M::GROUP.done().0).into(),
+        };
         let form = cx.new(|cx| Self::new(work, entry_id, record, window, cx));
         let edited = form.clone();
         let is_dirty = move |cx: &App| edited.read(cx).is_dirty(cx);
         open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
             let on_enter = form.clone();
             dialog
-                .title(dialog_title(action, Some(name.clone())))
+                .title(dialog_title(action.clone(), Some(name.clone())))
                 .w(theme::DIALOG_MD)
                 .centered()
                 .footer(Self::footer(&form, cx))
@@ -246,16 +113,12 @@ impl WatchForm {
     }
 
     fn new(
-        work: Work,
+        work: Work<M::Input>,
         entry_id: Option<i64>,
         record: Record,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = match work.is_manga() {
-            false => "O que achou? O final, os personagens, com quem assistiu...",
-            true => "O que achou? O final, os personagens, a arte...",
-        };
         let mut form = Self {
             work,
             entry_id,
@@ -264,7 +127,7 @@ impl WatchForm {
             notes: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(5)
-                    .placeholder(placeholder)
+                    .placeholder(M::TEXT.thoughts)
                     .default_value(record.notes)
             }),
             rating: cx.new(|_| RatingPicker::new(record.rating)),
@@ -306,10 +169,14 @@ impl WatchForm {
         {
             return notify_error("O término está antes do início.", window, cx);
         }
-        let notes = self.notes.read(cx).value().trim().to_owned();
-        let rating = self.rating.read(cx).rating;
+        let record = Record {
+            started_on,
+            finished_on,
+            notes: self.notes.read(cx).value().trim().to_owned(),
+            rating: self.rating.read(cx).rating,
+        };
+        let rating = record.rating;
         let (entry_id, work) = (self.entry_id, self.work.clone());
-        let is_manga = work.is_manga();
         self.saving = true;
         cx.notify();
         let form = cx.entity().downgrade();
@@ -321,47 +188,16 @@ impl WatchForm {
                 let mut edits = Vec::new();
                 let mut opened = None;
                 let id = match work {
-                    Work::Anime(id) | Work::Manga(id) => id,
-                    Work::NewAnime(input) => {
-                        let anime = api.create_anime(*input).await?;
-                        opened = Some(Route::AnimePage(anime.id));
-                        let id = anime.id;
-                        edits.push(Edit::from(anime));
-                        id
-                    }
-                    Work::NewManga(input) => {
-                        let manga = api.create_manga(*input).await?;
-                        opened = Some(Route::MangaPage(manga.id));
-                        let id = manga.id;
-                        edits.push(Edit::from(manga));
+                    Work::Known(id) => id,
+                    Work::New(input) => {
+                        let added = M::create(api.clone(), *input).await?;
+                        let id = added.id();
+                        opened = Some(M::page(id));
+                        edits.push(added.into());
                         id
                     }
                 };
-                let recorded = if is_manga {
-                    let input = ReadInput {
-                        manga_id: id,
-                        started_on,
-                        finished_on,
-                        notes,
-                        rating,
-                    };
-                    match entry_id {
-                        Some(id) => api.update_read(id, input).await.map(Edit::Read),
-                        None => api.create_read(input).await.map(Edit::ReadCreated),
-                    }
-                } else {
-                    let input = WatchInput {
-                        anime_id: id,
-                        started_on,
-                        finished_on,
-                        notes,
-                        rating,
-                    };
-                    match entry_id {
-                        Some(id) => api.update_watch(id, input).await.map(Edit::Watch),
-                        None => api.create_watch(input).await.map(Edit::WatchCreated),
-                    }
-                };
+                let recorded = M::record(api, entry_id, id, record).await;
                 // Added but not recorded: what was added is kept, and the form stays open on it
                 // with the error, to be saved again.
                 let failed = match recorded {
@@ -370,15 +206,9 @@ impl WatchForm {
                         None
                     }
                     Err(error) if edits.is_empty() => return Err(error),
-                    Err(error) => {
-                        let added = match is_manga {
-                            true => Work::Manga(id),
-                            false => Work::Anime(id),
-                        };
-                        Some((error, added))
-                    }
+                    Err(error) => Some((error, id)),
                 };
-                Ok((edits, opened, failed))
+                Ok((edits, id, opened, failed))
             },
             move |result, window, cx| {
                 form.update(cx, |form, cx| {
@@ -386,24 +216,32 @@ impl WatchForm {
                     cx.notify();
                 })
                 .ok();
-                let Ok((edits, opened, failed)) = result else {
+                let Ok((edits, id, opened, failed)) = result else {
                     return;
                 };
                 AppState::global(cx).update(cx, |state, cx| state.apply(edits, cx));
+                let work = M::find(AppState::get(cx), id);
+                let shown = work.map(|work| {
+                    let fields = work.data().fields();
+                    toast::Message::new(fields.title.clone()).covers([media::toast_cover(&fields)])
+                });
                 if let Some((error, added)) = failed {
                     notify_error(error.to_string(), window, cx);
                     form.update(cx, |form, cx| {
-                        form.work = added;
+                        form.work = Work::Known(added);
                         cx.notify();
                     })
                     .ok();
                     return;
                 }
                 window.close_dialog(cx);
-                match (entry_id, is_manga) {
-                    (None, false) => toast::finished("Assistido registrado", window, cx),
-                    (None, true) => toast::finished("Lido registrado", window, cx),
-                    (Some(_), _) => toast::success("Registro atualizado", window, cx),
+                match entry_id {
+                    None => {
+                        let message = shown.unwrap_or_else(|| M::TEXT.name.into());
+                        let message = message.label(M::TEXT.done).rating(rating);
+                        toast::finished(message, window, cx);
+                    }
+                    Some(_) => toast::success("Registro atualizado", window, cx),
                 }
                 if let Some(route) = opened {
                     AppState::navigate(route, cx);
@@ -414,10 +252,9 @@ impl WatchForm {
 
     fn footer(form: &Entity<Self>, cx: &App) -> Div {
         let this = form.read(cx);
-        let label = match (this.entry_id, this.work.is_manga()) {
-            (Some(_), _) => "Salvar",
-            (None, false) => "Registrar assistido",
-            (None, true) => "Registrar lido",
+        let label = match this.entry_id {
+            Some(_) => "Salvar".to_owned(),
+            None => format!("Registrar {}", M::GROUP.done().0),
         };
         let saving = this.saving;
         let form = form.clone();
@@ -427,17 +264,19 @@ impl WatchForm {
     }
 }
 
-impl Render for WatchForm {
+impl<M: Media> Render for WatchForm<M> {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.work.shown(cx);
+        let shown = self.shown(cx).cloned();
         let subject = v_flex()
             .flex_none()
             .w(COVER_WIDTH)
             .gap_3()
-            .children(shown.clone().map(|(title, cover, explicit, _)| {
-                cover_image(&title, cover.as_deref(), explicit, COVER_WIDTH, cx)
+            .children(shown.as_ref().map(|input| {
+                let data = input.fields();
+                let cover = data.cover_url.map(String::as_str);
+                poster(data.title, cover, data.cover_explicit, COVER_WIDTH, cx)
             }))
-            .children(shown.and_then(|(_, _, _, by)| by).map(|by| {
+            .children(shown.as_ref().and_then(M::by).cloned().map(|by| {
                 div()
                     .text_step(theme::CAPTION)
                     .text_color(color(theme::MUTED))

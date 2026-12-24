@@ -10,7 +10,7 @@ pub(super) fn shape_of(tiles: &[Tile]) -> Shape {
 /// Width of the picture in a row of a list.
 pub(super) fn row_picture(shape: Shape) -> Pixels {
     match shape {
-        Shape::Portrait => LIST_COVER,
+        Shape::Portrait | Shape::Poster => LIST_COVER,
         other => other.row_width(),
     }
 }

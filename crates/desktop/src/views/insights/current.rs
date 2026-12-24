@@ -4,11 +4,11 @@ use super::{Stats, detail};
 use crate::{
     format,
     hint::Hint as _,
-    nav::{AnimeShelf, Group, MangaShelf, Route},
+    nav::{Group, MediaShelf, Route},
     state::AppState,
     theme::{self, TypeScale as _, color},
-    views::up_next::{COVER, GAP, ROW},
-    widgets::{self, Button, Glassy as _, frosted, section_title},
+    views::up_next::{COVER, GAP},
+    widgets::{self, Button, Glassy as _, Shape, frosted, section_title},
 };
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
@@ -53,7 +53,7 @@ pub(super) fn watching(stats: &Stats, cx: &mut App) -> Div {
         Group::Anime,
         "Assistindo agora",
         "Um anime entra aqui ao ir para “Assistindo”.",
-        Route::AnimeShelf(AnimeShelf::Watching),
+        Route::AnimeShelf(MediaShelf::Current),
         shown,
         cx,
     )
@@ -82,7 +82,7 @@ pub(super) fn reading(stats: &Stats, cx: &mut App) -> Div {
         Group::Manga,
         "Lendo agora",
         "Um mangá entra aqui ao ir para “Lendo”.",
-        Route::MangaShelf(MangaShelf::Reading),
+        Route::MangaShelf(MediaShelf::Current),
         shown,
         cx,
     )
@@ -98,6 +98,7 @@ fn section(
 ) -> Div {
     let tint = color(theme::SUCCESS);
     let icon = |size: Pixels| Icon::new(group.icon()).size(size).text_color(tint);
+    let height = Shape::Poster.height(COVER);
     let count = shown.len();
     let heading = h_flex()
         .h(theme::CONTROL_HEIGHT)
@@ -116,7 +117,7 @@ fn section(
         });
     let body = if shown.is_empty() {
         v_flex()
-            .h(ROW)
+            .h(height)
             .justify_center()
             .items_center()
             .gap_2()
@@ -131,7 +132,7 @@ fn section(
         div()
             .id(title)
             .overflow_x_scroll()
-            .child(h_flex().h(ROW).gap(GAP).children(covers))
+            .child(h_flex().h(height).gap(GAP).children(covers))
             .into_any_element()
     };
     widgets::panel()
@@ -168,9 +169,14 @@ fn cover(group: Group, shown: Shown, cx: &mut App) -> impl IntoElement + use<> {
         .w(COVER)
         .rounded(theme::RADIUS)
         .cursor_pointer()
-        .hover(|el| el.opacity(0.88))
+        .hover(|el| {
+            el.shadow(vec![
+                BoxShadow::new(px(0.), px(0.), color(theme::ACCENT).opacity(0.35))
+                    .blur_radius(px(14.)),
+            ])
+        })
         .hint(format!("{} · {}", shown.title, shown.said))
-        .child(widgets::cover_image(
+        .child(widgets::poster(
             &shown.title,
             shown.cover_url.as_deref(),
             shown.explicit,

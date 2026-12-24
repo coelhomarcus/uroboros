@@ -12,7 +12,7 @@ use gpui_kit::component::{
     WindowExt as _, button::ButtonVariants as _, h_flex, v_flex, window_corner_radii,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{GameStatus, Platform};
+use uroboros_shared::{Anime, GameStatus, Manga, Platform};
 
 use crate::{
     images,
@@ -23,13 +23,11 @@ use crate::{
     theme::{self, TypeScale as _, color},
     toast, update,
     views::{
-        add_anime::AddAnime,
         add_game::AddGame,
-        add_manga::AddManga,
-        anime::AnimeView,
+        add_media::AddMedia,
         diary::DiaryView,
-        friends, game_box, game_page,
-        manga::MangaView,
+        friends, game_box, game_page, media_page,
+        media_wall::{MediaWall, shelf_in_sight},
         page_head,
         platforms::PlatformView,
         settings::SettingsView,
@@ -84,8 +82,8 @@ pub struct Shell {
     sidebar: Entity<Sidebar>,
     diary: Entity<DiaryView>,
     wishlist: Entity<WishlistView>,
-    anime: Entity<AnimeView>,
-    manga: Entity<MangaView>,
+    anime: Entity<MediaWall<Anime>>,
+    manga: Entity<MediaWall<Manga>>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
     vndb: Entity<PlatformView>,
@@ -142,8 +140,8 @@ impl Shell {
             sidebar: cx.new(|_| Sidebar::default()),
             diary: cx.new(|cx| DiaryView::new(window, cx)),
             wishlist: cx.new(|cx| WishlistView::new(window, cx)),
-            anime: cx.new(|cx| AnimeView::new(window, cx)),
-            manga: cx.new(|cx| MangaView::new(window, cx)),
+            anime: cx.new(|cx| MediaWall::new(window, cx)),
+            manga: cx.new(|cx| MediaWall::new(window, cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
             playstation: cx.new(|cx| PlatformView::new(Platform::Playstation, window, cx)),
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
@@ -254,8 +252,8 @@ impl Shell {
                     _ => "Adicionar à Biblioteca",
                 })
                 .on_click(move |_, window, cx| match tab {
-                    Some(Tab::Anime) => add_anime(window, cx),
-                    Some(Tab::Manga) => add_manga(window, cx),
+                    Some(Tab::Anime) => AddMedia::<Anime>::open(shelf_in_sight(cx), window, cx),
+                    Some(Tab::Manga) => AddMedia::<Manga>::open(shelf_in_sight(cx), window, cx),
                     _ => add_game(wishes, window, cx),
                 })
         });
@@ -346,8 +344,11 @@ impl Shell {
                 (Some(Tab::Profile), _) if route == Route::Profile => {
                     crate::views::insights::loading(window, cx).into_any_element()
                 }
-                (_, Some(Section::Diary | Section::Anime | Section::Manga)) => {
+                (_, Some(Section::Diary)) => {
                     page_head::skeleton(Shape::Portrait, window).into_any_element()
+                }
+                (_, Some(Section::Anime | Section::Manga)) => {
+                    page_head::skeleton(Shape::Poster, window).into_any_element()
                 }
                 (_, Some(Section::Wishes)) => {
                     page_head::skeleton(Shape::Tall, window).into_any_element()
@@ -372,9 +373,9 @@ impl Shell {
                     crate::views::gallery_page::render(Some(group), window, cx)
                 }
                 Route::Anime | Route::AnimeShelf(_) => self.anime.clone().into_any_element(),
-                Route::AnimePage(id) => crate::views::anime_page::render(id, window, cx),
+                Route::AnimePage(id) => media_page::render::<Anime>(id, window, cx),
                 Route::Manga | Route::MangaShelf(_) => self.manga.clone().into_any_element(),
-                Route::MangaPage(id) => crate::views::manga_page::render(id, window, cx),
+                Route::MangaPage(id) => media_page::render::<Manga>(id, window, cx),
                 Route::Catalogue | Route::Shelf(_) => self.diary.clone().into_any_element(),
                 Route::Wishlist(_) => self.wishlist.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
@@ -406,25 +407,6 @@ fn add_game(wishes: bool, window: &mut Window, cx: &mut App) {
         shelf.unwrap_or(GameStatus::Backlog)
     };
     AddGame::open(status, window, cx);
-}
-
-/// Adds an anime to the shelf in sight, or as watched on "Assistidos", else to those meant to be
-/// watched.
-fn add_anime(window: &mut Window, cx: &mut App) {
-    let shelf = match AppState::get(cx).route {
-        Route::AnimeShelf(shelf) => Some(shelf),
-        _ => None,
-    };
-    AddAnime::open(shelf, window, cx);
-}
-
-/// Adds a manga to the shelf in sight, or as read on "Lidos", else to those meant to be read.
-fn add_manga(window: &mut Window, cx: &mut App) {
-    let shelf = match AppState::get(cx).route {
-        Route::MangaShelf(shelf) => Some(shelf),
-        _ => None,
-    };
-    AddManga::open(shelf, window, cx);
 }
 
 /// Side of the arrows, the easiest of the small buttons to miss.

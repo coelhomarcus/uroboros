@@ -143,9 +143,16 @@ impl Render for MediaArtRows {
             Rc::new(move |window, cx| MediaArtPicker::open(kind, id, part, window, cx))
         };
         let cover = match &now.cover {
-            Some(url) => artwork(&now.title, Some(url), now.explicit, Shape::Tall, COVER, cx)
-                .into_any_element(),
-            None => personalize::empty("Sem capa.", COVER, Shape::Tall.height(COVER)),
+            Some(url) => artwork(
+                &now.title,
+                Some(url),
+                now.explicit,
+                Shape::Poster,
+                COVER,
+                cx,
+            )
+            .into_any_element(),
+            None => personalize::empty("Sem capa.", COVER, Shape::Poster.height(COVER)),
         };
         let is_linked = now.anilist_id.is_some() || now.mal_id.is_some();
         let (anilist_id, mal_id) = (now.anilist_id, now.mal_id);
@@ -166,7 +173,7 @@ impl Render for MediaArtRows {
                 0,
                 "Capa",
                 "Aparece nas estantes, nas listas e na página. As do MyAnimeList são as capas como \
-                 foram publicadas. Tamanho ideal: 600 × 900 px.",
+                 foram publicadas. Tamanho ideal: 424 × 600 px.",
                 cover,
                 change(Part::Cover),
                 reset_cover,
@@ -347,7 +354,7 @@ impl MediaArtPicker {
     /// the dialog, so a row fills it.
     fn tile_size(&self) -> (f32, Pixels, Pixels, Cache) {
         let (columns, ratio, cache) = match self.part {
-            Part::Cover => (5., 1.5, Cache::Covers),
+            Part::Cover => (5., std::f32::consts::SQRT_2, Cache::Covers),
             Part::Banner => (2., 120. / 370., Cache::Banners),
         };
         let room = theme::DIALOG_LG - theme::DIALOG_FRAME - theme::SCROLL_GUTTER;
@@ -411,6 +418,7 @@ impl MediaArtPicker {
             true => ImageSize::Blur,
             false => ImageSize::Cover,
         };
+        let is_cover = self.part == Part::Cover;
         let tiles: Vec<_> = (urls.into_iter().enumerate())
             .map(|(index, url)| {
                 let image = cache.load(&url, size, cx);
@@ -430,7 +438,11 @@ impl MediaArtPicker {
                             .inset_0()
                             .size_full()
                             .rounded(theme::RADIUS)
-                            .object_fit(ObjectFit::Cover)
+                            // Covers come in every proportion, and are chosen by the whole of them.
+                            .object_fit(match is_cover {
+                                true => ObjectFit::Contain,
+                                false => ObjectFit::Cover,
+                            })
                     }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose(url.clone(), window, cx);

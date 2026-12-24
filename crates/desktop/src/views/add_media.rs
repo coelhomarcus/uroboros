@@ -1,35 +1,32 @@
-//! Dialog to add an anime: found on AniList or MyAnimeList, which fill everything in, or by its name
-//! alone. The shelf it goes to is chosen above the results, so one click on a result adds it. The
-//! same search links an anime of the catalogue to one of them.
+//! Dialog to add an anime or a manga: found on AniList or MyAnimeList, which fill everything in, or
+//! by its name alone. The shelf it goes to is chosen above the results, so one click on a result adds
+//! it. The same search links one of the catalogue to one of them.
 
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, WindowExt as _, h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{Input as InputField, InputEvent, InputState},
     scroll::ScrollableElement as _,
     spinner::Spinner,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{AnimeInput, AnimeResult, AnimeStatus, MediaKind, MediaSource};
+use uroboros_shared::MediaSource;
 
-use crate::nav::AnimeShelf;
-
+use super::media::{self, Input as _, Media, stand};
 use crate::{
     api::ApiError,
-    edit::Edit,
-    format,
     logos::Logo,
-    nav::Route,
+    nav::MediaShelf,
     state::{AppState, flatten, save_media, submit},
     theme::{self, TypeScale as _, color},
     toast,
-    views::{add_game::type_it_footer, anime, game_form::text_input, watch_form::WatchForm},
+    views::{add_game::type_it_footer, game_form::text_input, watch_form::WatchForm},
     widgets::{
-        Button, Glassy as _, Shape, choice, choices, cover_image, dialog_body_height, dialog_title,
-        empty_state, logo_choice, open_dialog, placeholder, tag,
+        Button, Glassy as _, Shape, choice, choices, dialog_body_height, dialog_title, empty_state,
+        logo_choice, open_dialog, placeholder, poster, tag,
     },
 };
 
@@ -39,97 +36,64 @@ const COVER: Pixels = px(76.);
 /// Results shown while a search runs.
 const WAITING_ROWS: usize = 4;
 
-pub struct AddAnime {
+pub struct AddMedia<M: Media> {
     input: Entity<InputState>,
     /// Where what is added goes.
-    goal: Goal,
+    goal: MediaShelf,
     /// Where the search looks.
     source: MediaSource,
-    results: Results,
+    results: Results<M::Input>,
     /// The search running, which a new one replaces.
     search: Option<Task<()>>,
     /// The result being added, by its place in the list, whose button waits.
     adding: Option<usize>,
     /// Something is being added: another click would add it twice.
     busy: bool,
-    /// The anime of the catalogue a result is linked to, in place of adding one.
+    /// The one of the catalogue a result is linked to, in place of adding one.
     link: Option<i64>,
     _input_changed: Subscription,
 }
 
-/// Where an added anime goes: one of the shelves, or straight among those watched, with the record
-/// of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Goal {
-    Shelf(AnimeStatus),
-    Watched,
-}
+/// Where one can be added to, in the order of the shelves: one of them, or straight among those seen
+/// to their end, with the record of it.
+const GOALS: [MediaShelf; 5] = [
+    MediaShelf::Current,
+    MediaShelf::Done,
+    MediaShelf::Planning,
+    MediaShelf::Paused,
+    MediaShelf::Dropped,
+];
 
-impl Goal {
-    /// In the order of the shelves.
-    const ALL: [Self; 5] = [
-        Self::Shelf(AnimeStatus::Watching),
-        Self::Watched,
-        Self::Shelf(AnimeStatus::Planning),
-        Self::Shelf(AnimeStatus::Paused),
-        Self::Shelf(AnimeStatus::Dropped),
-    ];
-
-    /// That of the shelf in sight, else the one of those meant to be watched.
-    fn of(shelf: Option<AnimeShelf>) -> Self {
-        match shelf {
-            Some(AnimeShelf::Watched) => Self::Watched,
-            Some(shelf) => shelf
-                .status()
-                .map_or(Self::Shelf(AnimeStatus::Planning), Self::Shelf),
-            None => Self::Shelf(AnimeStatus::Planning),
-        }
-    }
-
-    fn id(self) -> &'static str {
-        match self {
-            Self::Shelf(status) => status.as_str(),
-            Self::Watched => "watched",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Shelf(status) => format::anime_status(status),
-            Self::Watched => "Assistido",
-        }
-    }
-}
-
-enum Results {
+enum Results<I> {
     Idle,
     /// MyAnimeList refuses a search of fewer than three letters.
     TooShort,
     Loading,
     /// With the source asked, which is not that of the results when AniList failed.
-    Ready(MediaSource, Vec<AnimeResult>),
+    Ready(MediaSource, Vec<(MediaSource, I)>),
     Failed(ApiError),
 }
 
-impl AddAnime {
-    /// To the shelf in sight, else to those meant to be watched.
-    pub fn open(shelf: Option<AnimeShelf>, window: &mut Window, cx: &mut App) {
-        Self::show(Goal::of(shelf), None, window, cx);
+impl<M: Media> AddMedia<M> {
+    /// To the shelf in sight, else to those meant for later.
+    pub fn open(shelf: Option<MediaShelf>, window: &mut Window, cx: &mut App) {
+        let goal = shelf.filter(|shelf| GOALS.contains(shelf));
+        Self::show(goal.unwrap_or(MediaShelf::Planning), None, window, cx);
     }
 
-    /// Finds the anime `id` of the catalogue on AniList or MyAnimeList, to take what describes it from
+    /// Finds the one `id` of the catalogue on AniList or MyAnimeList, to take what describes it from
     /// there: one added by its name alone, or linked to the wrong one.
     pub fn open_link(id: i64, window: &mut Window, cx: &mut App) {
-        Self::show(Goal::of(None), Some(id), window, cx);
+        Self::show(MediaShelf::Planning, Some(id), window, cx);
     }
 
-    fn show(goal: Goal, link: Option<i64>, window: &mut Window, cx: &mut App) {
+    fn show(goal: MediaShelf, link: Option<i64>, window: &mut Window, cx: &mut App) {
         let linked = link
-            .and_then(|id| AppState::get(cx).anime(id))
-            .map(|m| m.data.title.clone());
+            .and_then(|id| M::find(AppState::get(cx), id))
+            .map(|work| work.data().fields().title.clone());
         let input = text_input(
             linked.as_deref().unwrap_or_default(),
-            "Nome do anime",
+            M::TEXT.name_it,
             window,
             cx,
         );
@@ -169,10 +133,17 @@ impl AddAnime {
                     Some(title.clone().into()),
                 )),
                 None => dialog
-                    .title(dialog_title("Adicionar anime", None))
-                    .footer(type_it_footer("Adicionar só o nome", move |window, cx| {
-                        typed.update(cx, |this, cx| this.add_typed(window, cx));
-                    })),
+                    .title(dialog_title(
+                        format!("Adicionar {}", M::GROUP.names().0),
+                        None,
+                    ))
+                    .footer(type_it_footer(
+                        M::GROUP.names().0,
+                        "Adicionar só o nome",
+                        move |window, cx| {
+                            typed.update(cx, |this, cx| this.add_typed(window, cx));
+                        },
+                    )),
             };
             dialog.w(theme::DIALOG_MD).child(view.clone())
         });
@@ -211,7 +182,7 @@ impl AddAnime {
         let Some(api) = AppState::get(cx).api() else {
             return;
         };
-        let request = api.spawn(move |api| api.search_anime(source, query));
+        let request = api.spawn(move |api| M::search(api, source, query));
         if !matches!(&self.results, Results::Ready(_, found) if !found.is_empty()) {
             self.results = Results::Loading;
         }
@@ -233,57 +204,50 @@ impl AddAnime {
     fn add_found(
         &mut self,
         index: usize,
-        found: &AnimeResult,
+        found: M::Input,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.busy {
             return;
         }
-        let mut input = found.input();
         self.adding = Some(index);
         cx.notify();
-        self.add(&mut input, window, cx);
+        self.add(found, window, cx);
     }
 
-    /// Takes what describes `found` for the anime being linked. Where the user stands with it, and
+    /// Takes what describes `found` for the one being linked. Where the user stands with it, and
     /// what they wrote, stays.
     fn link_found(
         &mut self,
         index: usize,
-        found: &AnimeResult,
+        source: MediaSource,
+        mut found: M::Input,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(id) = self.link.filter(|_| !self.busy) else {
             return;
         };
-        let Some(current) = AppState::get(cx).anime(id).cloned() else {
+        let Some(mine) = M::find(AppState::get(cx), id).map(|work| work.data().clone()) else {
             return;
         };
         self.adding = Some(index);
         self.busy = true;
         cx.notify();
-        let mut input = found.input();
-        let mine = current.data;
-        input.status = mine.status;
-        input.started_on = mine.started_on;
-        input.notes = mine.notes;
-        input.progress = match input.episodes {
-            Some(total) => mine.progress.min(total),
-            None => mine.progress,
-        };
-        let message = match found.source {
+        let total = M::total(&found);
+        found.keep(&mine, total);
+        let message = match source {
             MediaSource::Anilist => "Vinculado ao AniList",
             MediaSource::Mal => "Vinculado ao MyAnimeList",
         };
         let this = cx.entity().downgrade();
         save_media(
-            MediaKind::Anime,
+            M::KIND,
             id,
             window,
             cx,
-            move |api| async move { api.update_anime(id, input).await },
+            move |api| M::update(api, id, found),
             move |result, window, cx| {
                 this.update(cx, |this, cx| {
                     this.adding = None;
@@ -294,8 +258,8 @@ impl AddAnime {
                 if let Ok(linked) = result {
                     window.close_dialog(cx);
                     toast::success(message, window, cx);
-                    let edit = Edit::from(linked);
-                    AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
+                    AppState::global(cx)
+                        .update(cx, |state, cx| state.apply(vec![linked.into()], cx));
                 }
             },
         );
@@ -304,39 +268,37 @@ impl AddAnime {
     fn add_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.input.read(cx).value().trim().to_owned();
         if title.is_empty() {
-            return toast::warning("Escreva o nome do anime primeiro.", window, cx);
+            return toast::warning(
+                format!("Escreva o nome do {} primeiro.", M::GROUP.names().0),
+                window,
+                cx,
+            );
         }
-        let mut input = AnimeInput {
-            title,
-            ..AnimeInput::default()
-        };
-        self.add(&mut input, window, cx);
+        let mut input = M::Input::default();
+        *input.fields_mut().title = title;
+        self.add(input, window, cx);
     }
 
-    fn add(&mut self, input: &mut AnimeInput, window: &mut Window, cx: &mut Context<Self>) {
+    fn add(&mut self, mut input: M::Input, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.busy, true) {
             return;
         }
-        let status = match self.goal {
-            Goal::Shelf(status) => status,
-            // Added with the record of it, which its own form asks for: nothing is added until then.
-            Goal::Watched => {
-                self.adding = None;
-                self.busy = false;
-                window.close_dialog(cx);
-                return WatchForm::open_new_anime(input.clone(), window, cx);
-            }
-        };
-        input.status = Some(status);
-        if status == AnimeStatus::Watching {
-            input.started_on = Some(chrono::Local::now().date_naive());
+        // Added with the record of it, which its own form asks for: nothing is added until then.
+        if self.goal == MediaShelf::Done {
+            self.adding = None;
+            self.busy = false;
+            window.close_dialog(cx);
+            return WatchForm::<M>::open_to_add(input, window, cx);
         }
-        let input = input.clone();
+        input.put_on(self.goal);
+        if self.goal == MediaShelf::Current {
+            input.begin(chrono::Local::now().date_naive());
+        }
         let this = cx.entity().downgrade();
         submit(
             window,
             cx,
-            move |api| async move { api.create_anime(input).await },
+            move |api| M::create(api, input),
             move |result, window, cx| {
                 this.update(cx, |this, cx| {
                     this.adding = None;
@@ -348,11 +310,14 @@ impl AddAnime {
                     return;
                 };
                 window.close_dialog(cx);
-                toast::success(format!("{} adicionado", added.data.title), window, cx);
-                let id = added.id;
-                AppState::global(cx)
-                    .update(cx, |state, cx| state.apply(vec![Edit::from(added)], cx));
-                AppState::navigate(Route::AnimePage(id), cx);
+                let fields = added.data().fields();
+                let added_to = format!("{} adicionado", M::TEXT.name);
+                let message = toast::Message::about(fields.title.clone(), added_to)
+                    .covers([media::toast_cover(&fields)]);
+                toast::success(message, window, cx);
+                let id = added.id();
+                AppState::global(cx).update(cx, |state, cx| state.apply(vec![added.into()], cx));
+                AppState::navigate(M::page(id), cx);
             },
         );
     }
@@ -361,11 +326,8 @@ impl AddAnime {
         match &self.results {
             Results::Idle => empty_state(
                 IconName::Search,
-                "Que anime entra no catálogo?",
-                match self.source {
-                    MediaSource::Anilist => "A busca é no AniList. Cada temporada e cada filme é um anime à parte.",
-                    MediaSource::Mal => "A busca é no MyAnimeList. Cada temporada e cada filme é um anime à parte.",
-                },
+                format!("Que {} entra no catálogo?", M::GROUP.names().0),
+                format!("A busca é no {}. {}", source_name(self.source).1, M::TEXT.finds),
             )
             .into_any_element(),
             Results::TooShort => empty_state(
@@ -402,7 +364,7 @@ impl AddAnime {
             .into_any_element(),
             Results::Ready(asked, found) => {
                 // AniList did not answer, so MyAnimeList did: the user should know.
-                let answered = found.first().map(|result| result.source);
+                let answered = found.first().map(|(source, _)| *source);
                 let fallback = (answered != Some(*asked)).then(|| {
                     div()
                         .flex_none()
@@ -412,7 +374,7 @@ impl AddAnime {
                         .child("O AniList não respondeu agora. Estes resultados são do MyAnimeList.")
                 });
                 let rows: Vec<AnyElement> = (found.clone().into_iter().enumerate())
-                    .map(|(index, result)| self.row(index, result, cx))
+                    .map(|(index, (source, result))| self.row(index, source, result, cx))
                     .collect();
                 v_flex()
                     .flex_1()
@@ -431,27 +393,21 @@ impl AddAnime {
         }
     }
 
-    fn row(&self, index: usize, result: AnimeResult, cx: &mut Context<Self>) -> AnyElement {
-        let known = (AppState::get(cx).library.anime.iter())
-            .find(|anime| {
-                let data = &anime.data;
-                (result.anilist_id.is_some() && data.anilist_id == result.anilist_id)
-                    || (result.mal_id.is_some() && data.mal_id == result.mal_id)
+    fn row(
+        &self,
+        index: usize,
+        source: MediaSource,
+        result: M::Input,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let data = result.fields();
+        let known = (M::all(&AppState::get(cx).library).iter())
+            .find(|work| {
+                let other = work.data().fields();
+                (data.anilist_id.is_some() && other.anilist_id == data.anilist_id)
+                    || (data.mal_id.is_some() && other.mal_id == data.mal_id)
             })
-            .map(|anime| anime.id);
-        let details: Vec<String> = [
-            result.format.map(|f| format::anime_format(f).to_owned()),
-            result
-                .season
-                .map(|season| format::anime_season(season, result.season_year)),
-            result
-                .episodes
-                .map(|n| format::count(n as usize, "episódio", "episódios")),
-            result.studio.clone(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+            .map(Media::id);
         let action = match (known, self.link) {
             (Some(id), Some(link)) if id == link => Button::new(("linked", index))
                 .glassy()
@@ -465,28 +421,27 @@ impl AddAnime {
                     .loading(self.adding == Some(index))
                     .disabled(self.adding.is_some())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.link_found(index, &found, window, cx);
+                        this.link_found(index, source, found.clone(), window, cx);
                     }))
             }
-            (Some(id), _) => Button::new(("known-anime", index))
+            (Some(id), _) => Button::new(("known", index))
                 .glassy()
                 .label("Já está no catálogo")
-                .on_click(move |_, window, cx| anime::open_known(id, window, cx)),
+                .on_click(move |_, window, cx| media::open_known::<M>(id, window, cx)),
             (None, None) => {
                 let found = result.clone();
-                Button::new(("add-anime", index))
+                Button::new(("add", index))
                     .glassy()
                     .label("Adicionar")
                     .loading(self.adding == Some(index))
                     .disabled(self.adding.is_some())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.add_found(index, &found, window, cx);
+                        this.add_found(index, found.clone(), window, cx);
                     }))
             }
         };
-        let other_title = result.title_romaji.clone().or(result.title_native.clone());
         h_flex()
-            .id(("anime-result", index))
+            .id(("result", index))
             .flex_none()
             .items_start()
             .gap_4()
@@ -494,10 +449,10 @@ impl AddAnime {
             .pr_3()
             .border_b_1()
             .border_color(color(theme::BORDER))
-            .child(cover_image(
-                &result.title,
-                result.cover_url.as_deref(),
-                result.cover_explicit,
+            .child(poster(
+                data.title,
+                data.cover_url.map(String::as_str),
+                data.cover_explicit,
                 COVER,
                 cx,
             ))
@@ -512,11 +467,11 @@ impl AddAnime {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(theme::STRONG))
                             .child(crate::widgets::highlight(
-                                result.title,
+                                data.title.clone(),
                                 &self.input.read(cx).value(),
                             )),
                     )
-                    .children(other_title.map(|title| {
+                    .children(data.other_title().cloned().map(|title| {
                         div()
                             .text_step(theme::CAPTION)
                             .text_color(color(theme::MUTED))
@@ -527,9 +482,9 @@ impl AddAnime {
                         div()
                             .text_step(theme::CAPTION)
                             .text_color(color(theme::MUTED))
-                            .child(details.join(" · ")),
+                            .child(M::details(&result).join(" · ")),
                     )
-                    .children(result.summary.map(|summary| {
+                    .children(data.summary.map(|summary| {
                         div()
                             .text_step(theme::CAPTION)
                             .text_color(color(theme::MUTED))
@@ -541,11 +496,18 @@ impl AddAnime {
                         h_flex()
                             .flex_wrap()
                             .gap_1()
-                            .children(result.genres.into_iter().take(6).map(tag)),
+                            .children(data.genres.iter().take(6).cloned().map(tag)),
                     ),
             )
             .child(h_flex().flex_none().child(action))
             .into_any_element()
+    }
+}
+
+fn source_name(source: MediaSource) -> (Logo, &'static str) {
+    match source {
+        MediaSource::Anilist => (Logo::AniList, "AniList"),
+        MediaSource::Mal => (Logo::MyAnimeList, "MyAnimeList"),
     }
 }
 
@@ -571,7 +533,7 @@ fn waiting_row(index: usize) -> Div {
             placeholder()
                 .flex_none()
                 .w(COVER)
-                .h(Shape::Portrait.height(COVER)),
+                .h(Shape::Poster.height(COVER)),
         )
         .child(
             v_flex()
@@ -590,12 +552,11 @@ fn waiting_row(index: usize) -> Div {
         )
 }
 
-impl Render for AddAnime {
+impl<M: Media> Render for AddMedia<M> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.search.is_some();
         let sources = MediaSource::ALL;
         let current = self.goal;
-        let shelves = Goal::ALL;
         v_flex()
             .h(dialog_body_height(px(540.), true, window))
             .pt_2()
@@ -608,7 +569,7 @@ impl Render for AddAnime {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.input).prefix(if busy {
+                            .child(InputField::new(&self.input).prefix(if busy {
                                 Spinner::new().into_any_element()
                             } else {
                                 Icon::new(IconName::Search).size_4().into_any_element()
@@ -619,10 +580,7 @@ impl Render for AddAnime {
                         choices(
                             sources.iter().position(|source| *source == self.source),
                             sources.into_iter().map(|source| {
-                                let (logo, name) = match source {
-                                    MediaSource::Anilist => (Logo::AniList, "AniList"),
-                                    MediaSource::Mal => (Logo::MyAnimeList, "MyAnimeList"),
-                                };
+                                let (logo, name) = source_name(source);
                                 logo_choice(source.as_str(), logo, name, source == self.source)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if this.source != source {
@@ -650,14 +608,15 @@ impl Render for AddAnime {
                         .child(apart(
                             "shelves",
                             choices(
-                                shelves.iter().position(|goal| *goal == current),
-                                shelves.into_iter().map(|goal| {
-                                    choice(goal.id(), goal.label(), goal == current).on_click(
-                                        cx.listener(move |this, _, _, cx| {
+                                GOALS.iter().position(|goal| *goal == current),
+                                GOALS.into_iter().map(|goal| {
+                                    let label = stand::<M>(goal).label;
+                                    choice(label, label, goal == current).on_click(cx.listener(
+                                        move |this, _, _, cx| {
                                             this.goal = goal;
                                             cx.notify();
-                                        }),
-                                    )
+                                        },
+                                    ))
                                 }),
                             ),
                         )),

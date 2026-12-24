@@ -126,7 +126,7 @@ impl AddGame {
             return GameForm::footer(form, cx).into_any_element();
         }
         let view = view.clone();
-        type_it_footer("Preencher à mão", move |window, cx| {
+        type_it_footer("jogo", "Preencher à mão", move |window, cx| {
             view.update(cx, |this, cx| {
                 let game = typed_game(&this.query.read(cx).value(), this.status);
                 this.fill_in(game, window, cx);
@@ -151,8 +151,9 @@ impl AddGame {
     }
 }
 
-/// Under a search: the way on for a game nobody has heard of.
+/// Under a search: the way on for a game, or another `thing`, nobody has heard of.
 pub fn type_it_footer(
+    thing: &str,
     label: &'static str,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
@@ -163,7 +164,7 @@ pub fn type_it_footer(
             div()
                 .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
-                .child("Não achou o jogo?"),
+                .child(format!("Não achou o {thing}?")),
         )
         .child(
             Button::new("type-it")

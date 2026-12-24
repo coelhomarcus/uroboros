@@ -21,6 +21,9 @@ use crate::{
 pub enum Shape {
     /// Box art, used by the catalogue and by VNDB. 3:4, like the covers of IGDB.
     Portrait,
+    /// The posters of anime and the volumes of manga, as MyAnimeList and AniList publish them: most
+    /// are 424×600, the proportion of a sheet of paper.
+    Poster,
     /// The box art of Steam, 600×900.
     Tall,
     /// PlayStation.
@@ -51,6 +54,7 @@ impl Shape {
     pub fn height(self, width: Pixels) -> Pixels {
         match self {
             Self::Portrait => width * (4. / 3.),
+            Self::Poster => width * std::f32::consts::SQRT_2,
             Self::Tall => width * 1.5,
             Self::Square => width,
             Self::Wide => width * (215. / 460.),
@@ -60,7 +64,7 @@ impl Shape {
     /// Width of a thumbnail in a list. The shapes get about the same height.
     pub fn row_width(self) -> Pixels {
         match self {
-            Self::Portrait | Self::Tall => px(32.),
+            Self::Portrait | Self::Poster | Self::Tall => px(32.),
             Self::Square => px(46.),
             Self::Wide => px(98.),
         }
@@ -69,7 +73,7 @@ impl Shape {
     /// Narrowest a card of this shape gets in a grid.
     pub fn min_card_width(self) -> Pixels {
         match self {
-            Self::Portrait | Self::Tall => px(152.),
+            Self::Portrait | Self::Poster | Self::Tall => px(152.),
             Self::Square => px(184.),
             Self::Wide => px(220.),
         }
@@ -96,6 +100,43 @@ pub fn cover_image(
     artwork(title, url, explicit, Shape::Portrait, width, cx)
 }
 
+/// The cover of an anime or a manga.
+pub fn poster(title: &str, url: Option<&str>, explicit: bool, width: Pixels, cx: &mut App) -> Div {
+    artwork(title, url, explicit, Shape::Poster, width, cx)
+}
+
+/// A [`poster`] as tall as the image itself asks for, for where it stands alone: no edge is cut and no
+/// room is left. Seen on a wall before, it has its height from the start; else it eases to it.
+pub fn whole_poster(
+    title: &str,
+    url: Option<&str>,
+    explicit: bool,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let usual = Shape::Poster.height(width);
+    let known = url.and_then(|url| {
+        [ImageSize::Cover, ImageSize::Large, ImageSize::Thumb]
+            .into_iter()
+            .find_map(|size| images::cached_scan(url, size, cx))
+    });
+    let height = known.map_or(usual, |image| {
+        // Past these it is a banner or a strip, not a cover.
+        (width / aspect_ratio(&image)).clamp(usual * 0.85, usual * 1.2)
+    });
+    let id = SharedString::from(format!("poster-{}", url.unwrap_or_default()));
+    let height = crate::motion::value(id, height.into(), crate::motion::MEDIUM, window, cx);
+    framed(
+        title,
+        url,
+        explicit,
+        Shape::Poster,
+        size(width, px(height)),
+        cx,
+    )
+}
+
 /// An image in a frame of the given shape. Pulses while it loads, and falls back to the title when
 /// there is no image. One that is explicit while the user keeps those hidden shows only blurred,
 /// under the title.
@@ -107,12 +148,23 @@ pub fn artwork(
     width: Pixels,
     cx: &mut App,
 ) -> Div {
+    let frame = size(width, shape.height(width));
+    framed(title, url, explicit, shape, frame, cx)
+}
+
+fn framed(
+    title: &str,
+    url: Option<&str>,
+    explicit: bool,
+    shape: Shape,
+    Size { width, height }: Size<Pixels>,
+    cx: &mut App,
+) -> Div {
     let hidden = explicit && !AppState::get(cx).config.show_explicit_covers;
     let veiled = url
         .filter(|_| hidden)
         .map(|url| Cache::Covers.picture(url, ImageSize::Blur, cx));
     let url = url.filter(|_| !hidden);
-    let height = shape.height(width);
     let is_small = width <= px(60.) || height <= px(60.);
     let size = if is_small && shape != Shape::Wide {
         ImageSize::Thumb
@@ -130,6 +182,12 @@ pub fn artwork(
         if size == ImageSize::Thumb
             && let Some(ready) = images::cached_scan(url, ImageSize::Cover, cx)
         {
+            // Drawn this small, the larger one breaks into dots: it only stands in for the thumbnail.
+            if width < px(48.)
+                && let Picture::Ready(thumb) = Cache::Covers.picture(url, size, cx)
+            {
+                return Picture::Ready(thumb);
+            }
             return Picture::Ready(ready);
         }
         match Cache::Covers.picture(url, size, cx) {
@@ -162,7 +220,11 @@ pub fn artwork(
         _ => None,
     };
     if let Some(Picture::Ready(image)) = picture {
-        let fits = is_small || fits(&image, width / height);
+        let fits = match shape {
+            // The volumes of manga are of every size, and what a poster says goes to its very edges.
+            Shape::Poster => (0.96..=1.04).contains(&(aspect_ratio(&image) * height / width)),
+            _ => is_small || fits(&image, width / height),
+        };
         // Cropping art of another shape would cut its title off, so show it whole over a
         // blurred copy of itself.
         let backdrop = url
