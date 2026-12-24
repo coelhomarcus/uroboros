@@ -205,6 +205,16 @@ pub fn scheme(scheme: Scheme) -> &'static str {
     match scheme {
         Scheme::Carbon => "Carbon Dark",
         Scheme::Purple => "Roxo",
+        Scheme::Midnight => "Meia-noite",
+        Scheme::Ocean => "Abissal",
+        Scheme::Emerald => "Esmeralda",
+        Scheme::Crimson => "Carmesim",
+        Scheme::Amber => "Âmbar",
+        Scheme::Sakura => "Sakura",
+        Scheme::Neon => "Neon",
+        Scheme::Handheld => "Portátil 8-bit",
+        Scheme::Arctic => "Ártico",
+        Scheme::Oled => "Preto absoluto",
     }
 }
 

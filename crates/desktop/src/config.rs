@@ -35,10 +35,34 @@ pub enum Scheme {
     #[default]
     Carbon,
     Purple,
+    Midnight,
+    Ocean,
+    Emerald,
+    Crimson,
+    Amber,
+    Sakura,
+    Neon,
+    Handheld,
+    Arctic,
+    Oled,
 }
 
 impl Scheme {
-    pub const ALL: [Self; 2] = [Self::Carbon, Self::Purple];
+    /// The grays first, then round the wheel of colours.
+    pub const ALL: [Self; 12] = [
+        Self::Carbon,
+        Self::Oled,
+        Self::Arctic,
+        Self::Midnight,
+        Self::Ocean,
+        Self::Emerald,
+        Self::Handheld,
+        Self::Amber,
+        Self::Crimson,
+        Self::Sakura,
+        Self::Purple,
+        Self::Neon,
+    ];
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

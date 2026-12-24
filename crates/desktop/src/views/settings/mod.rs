@@ -1,7 +1,5 @@
 //! Preferences, integrations, hidden games and backups, one tab each.
-use appearance::ThemeSelect;
 use appearance::appearance;
-use appearance::theme_select;
 use backups::written;
 use general::{diagnostics, updates};
 use integrations::Group;
@@ -25,7 +23,6 @@ use gpui_kit::component::{
     Icon, h_flex,
     input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
-    select::SelectEvent,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -73,15 +70,12 @@ pub struct SettingsView {
     /// Finds account games to hide.
     hide_search: Entity<InputState>,
     _hide_search_changed: Subscription,
-    themes: Entity<ThemeSelect>,
-    _theme_chosen: Subscription,
     profile: Entity<ProfileSettings>,
 }
 
 impl SettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hide_search = text_input("", "Buscar um jogo das contas", window, cx);
-        let themes = theme_select(window, cx);
         let providers: Vec<(&'static str, Entity<InputState>)> = INTEGRATIONS
             .iter()
             .flat_map(|integration| integration.fields)
@@ -168,18 +162,6 @@ impl SettingsView {
                 }
             }),
             hide_search,
-            _theme_chosen: cx.subscribe_in(&themes, window, |_, _, event, window, cx| {
-                let SelectEvent::Confirm(Some(scheme)) = event else {
-                    return;
-                };
-                let scheme = *scheme;
-                configure(window, cx, |config| config.theme = scheme);
-                // The theme is chosen with a click on its line of the list, or with the keys while
-                // the pointer is still near it.
-                let origin = window.mouse_position();
-                theme::transition(scheme, origin, window, cx);
-            }),
-            themes,
             profile: cx.new(|cx| ProfileSettings::new(window, cx)),
         }
     }
@@ -230,9 +212,7 @@ impl Render for SettingsView {
                 duplicates::duplicates(cx).into_any_element(),
                 catalogue::media_covers(window, cx).into_any_element(),
             ],
-            SettingsTab::Appearance => appearance(&self.themes, cx)
-                .map(IntoElement::into_any_element)
-                .into(),
+            SettingsTab::Appearance => appearance(cx).map(IntoElement::into_any_element).into(),
             SettingsTab::Integrations => {
                 [Group::Accounts, Group::Metadata, Group::Media, Group::Boxes]
                     .map(|group| self.integration_group(group, window, cx).into_any_element())

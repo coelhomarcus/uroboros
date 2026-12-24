@@ -84,10 +84,220 @@ const PURPLE: Palette = Palette {
     overlay: 0x030103,
 };
 
+/// Deep navy under a clear blue.
+const MIDNIGHT: Palette = Palette {
+    background: 0x0a0e18,
+    sidebar: 0x0d1220,
+    surface: 0x121828,
+    raised: 0x1c2438,
+    border: 0x2a3450,
+    text: 0xd3d9e6,
+    strong: 0xf4f7ff,
+    muted: 0x8d98b0,
+    primary: 0x3b6fe0,
+    glow: 0.7,
+    edge: 0.5,
+    accent: 0x7aa5ff,
+    no_art: 0x24365f,
+    danger: 0xe5565b,
+    success: 0x3fbf86,
+    overlay: 0x05070d,
+};
+
+/// The bottom of the sea, lit in teal.
+const OCEAN: Palette = Palette {
+    background: 0x061013,
+    sidebar: 0x08151a,
+    surface: 0x0c1c22,
+    raised: 0x142a32,
+    border: 0x1f3d47,
+    text: 0xcfdde0,
+    strong: 0xeefbfd,
+    muted: 0x84a0a7,
+    primary: 0x17889a,
+    glow: 0.7,
+    edge: 0.5,
+    accent: 0x5fd6e4,
+    no_art: 0x14434e,
+    danger: 0xe5605f,
+    success: 0x45c98f,
+    overlay: 0x030809,
+};
+
+/// The green of a console light on almost black.
+const EMERALD: Palette = Palette {
+    background: 0x08100c,
+    sidebar: 0x0b1510,
+    surface: 0x101c16,
+    raised: 0x182a21,
+    border: 0x243d30,
+    text: 0xd0ddd5,
+    strong: 0xf0fbf5,
+    muted: 0x87a094,
+    primary: 0x1b8f57,
+    glow: 0.7,
+    edge: 0.5,
+    accent: 0x58d99a,
+    no_art: 0x1a4530,
+    danger: 0xe5605a,
+    success: 0x4fd08e,
+    overlay: 0x040806,
+};
+
+/// Embers: red over black that leans to it.
+const CRIMSON: Palette = Palette {
+    background: 0x0f0809,
+    sidebar: 0x140b0c,
+    surface: 0x1b0f11,
+    raised: 0x29171a,
+    border: 0x3d2226,
+    text: 0xdfd2d3,
+    strong: 0xfff3f3,
+    muted: 0xa58d8f,
+    primary: 0xc8323f,
+    glow: 0.7,
+    edge: 0.5,
+    accent: 0xff7a80,
+    no_art: 0x4a1b21,
+    danger: 0xe0683a,
+    success: 0x4fc48a,
+    overlay: 0x070304,
+};
+
+/// An old terminal: amber on warm black.
+const AMBER: Palette = Palette {
+    background: 0x100c07,
+    sidebar: 0x15100a,
+    surface: 0x1c160e,
+    raised: 0x2a2116,
+    border: 0x3f3120,
+    text: 0xe0d7c8,
+    strong: 0xfff8ec,
+    muted: 0xa39680,
+    primary: 0xc26f16,
+    glow: 0.55,
+    edge: 0.5,
+    accent: 0xffb454,
+    no_art: 0x4a3314,
+    danger: 0xe5574f,
+    success: 0x63c284,
+    overlay: 0x070503,
+};
+
+/// Cherry blossom at night.
+const SAKURA: Palette = Palette {
+    background: 0x110a0e,
+    sidebar: 0x160e13,
+    surface: 0x1e131a,
+    raised: 0x2c1d27,
+    border: 0x422b3a,
+    text: 0xe2d5dc,
+    strong: 0xfff4f9,
+    muted: 0xa9919d,
+    primary: 0xc64a80,
+    glow: 0.65,
+    edge: 0.5,
+    accent: 0xff9cc2,
+    no_art: 0x4f2439,
+    danger: 0xe8605a,
+    success: 0x5fc997,
+    overlay: 0x080406,
+};
+
+/// An arcade at night: magenta glass with edges of cyan.
+const NEON: Palette = Palette {
+    background: 0x0b0714,
+    sidebar: 0x0f0a1b,
+    surface: 0x150e24,
+    raised: 0x211739,
+    border: 0x34245a,
+    text: 0xd9d3ea,
+    strong: 0xf8f4ff,
+    muted: 0x988db5,
+    primary: 0xc22aa8,
+    glow: 0.65,
+    edge: 0.6,
+    accent: 0x3fe0ec,
+    no_art: 0x3b1f66,
+    danger: 0xff5470,
+    success: 0x3fdc97,
+    overlay: 0x050309,
+};
+
+/// The four greens of a handheld of 1989.
+const HANDHELD: Palette = Palette {
+    background: 0x0e120a,
+    sidebar: 0x12170d,
+    surface: 0x181e11,
+    raised: 0x242c19,
+    border: 0x364225,
+    text: 0xd3dcb4,
+    strong: 0xf0f7d2,
+    muted: 0x95a274,
+    primary: 0x74902a,
+    glow: 0.6,
+    edge: 0.5,
+    accent: 0xb6d353,
+    no_art: 0x3a4a1c,
+    danger: 0xdc6a4a,
+    success: 0x8fc64a,
+    overlay: 0x070905,
+};
+
+/// Slate and ice, the lightest of the dark ones.
+const ARCTIC: Palette = Palette {
+    background: 0x1b202a,
+    sidebar: 0x1f2530,
+    surface: 0x242b37,
+    raised: 0x2f3846,
+    border: 0x3f4a5c,
+    text: 0xd8dee9,
+    strong: 0xf5f8fc,
+    muted: 0xa3afc2,
+    primary: 0x4a80ad,
+    glow: 0.6,
+    edge: 0.5,
+    accent: 0x8fcbdc,
+    no_art: 0x3d4c60,
+    danger: 0xd9616b,
+    success: 0x86c08b,
+    overlay: 0x0e1117,
+};
+
+/// Black that an OLED screen turns off, with white as the only accent.
+const OLED: Palette = Palette {
+    background: 0x000000,
+    sidebar: 0x050505,
+    surface: 0x0a0a0a,
+    raised: 0x171717,
+    border: 0x262626,
+    text: 0xd6d6d6,
+    strong: 0xffffff,
+    muted: 0x929292,
+    primary: 0xffffff,
+    glow: 0.26,
+    edge: 0.18,
+    accent: 0xffffff,
+    no_art: 0x2a2a2a,
+    danger: 0xe5484d,
+    success: 0x2fb36d,
+    overlay: 0x000000,
+};
+
 fn palette_of(scheme: Scheme) -> &'static Palette {
     match scheme {
         Scheme::Carbon => &CARBON,
         Scheme::Purple => &PURPLE,
+        Scheme::Midnight => &MIDNIGHT,
+        Scheme::Ocean => &OCEAN,
+        Scheme::Emerald => &EMERALD,
+        Scheme::Crimson => &CRIMSON,
+        Scheme::Amber => &AMBER,
+        Scheme::Sakura => &SAKURA,
+        Scheme::Neon => &NEON,
+        Scheme::Handheld => &HANDHELD,
+        Scheme::Arctic => &ARCTIC,
+        Scheme::Oled => &OLED,
     }
 }
 
@@ -441,10 +651,33 @@ const DANGER_GLOW: f32 = 0.55;
 const LIT: f32 = 1.25;
 const DIMMED: f32 = 0.75;
 
-/// What a theme looks like, to choose it by: its page, its panels and its accent.
-pub fn swatch(scheme: Scheme) -> [Hsla; 3] {
+/// What a theme looks like, to choose it by, whichever is in use.
+pub struct Swatch {
+    pub page: Hsla,
+    pub sidebar: Hsla,
+    pub panel: Hsla,
+    pub line: Hsla,
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub art: Hsla,
+    pub primary: Hsla,
+    pub accent: Hsla,
+}
+
+pub fn swatch(scheme: Scheme) -> Swatch {
     let palette = palette_of(scheme);
-    [palette.background, palette.raised, palette.primary].map(|hex| rgb(hex).into())
+    let hex = |value: u32| rgb(value).into();
+    Swatch {
+        page: hex(palette.background),
+        sidebar: hex(palette.sidebar),
+        panel: hex(palette.raised),
+        line: hex(palette.border),
+        text: hex(palette.strong),
+        muted: hex(palette.muted),
+        art: hex(palette.no_art),
+        primary: hex(palette.primary),
+        accent: hex(palette.accent),
+    }
 }
 
 /// Lifts a menu off the page, dark enough to show on any theme: wide below, tight all round.
