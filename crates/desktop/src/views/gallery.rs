@@ -250,11 +250,24 @@ impl Gallery {
     fn stage(
         &self,
         shots: &[Screenshot],
+        hidden: usize,
         width: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let count = shots.len();
         let shot = &shots[self.selected];
+        let pill = || {
+            h_flex()
+                .absolute()
+                .bottom_3()
+                .gap_1()
+                .px_2()
+                .py_0p5()
+                .rounded_full()
+                .text_step(theme::LABEL)
+                .text_color(color(theme::STRONG))
+                .bg(color(theme::BACKGROUND).opacity(0.7))
+        };
         let size = if self.is_viewer {
             ImageSize::Hero
         } else {
@@ -376,19 +389,18 @@ impl Gallery {
                 this.child(self.arrow(false, cx))
                     .child(self.arrow(true, cx))
             })
-            .child(
-                div()
-                    .absolute()
-                    .right_3()
-                    .bottom_3()
-                    .px_2()
-                    .py_0p5()
-                    .rounded_full()
-                    .text_step(theme::LABEL)
-                    .text_color(color(theme::STRONG))
-                    .bg(color(theme::BACKGROUND).opacity(0.7))
-                    .child(crate::motion::counter(label)),
-            )
+            .child(pill().right_3().child(crate::motion::counter(label)))
+            // Over the picture, since a dialog has no room for a line more under the strip.
+            .when(hidden > 0, |this| {
+                this.child(
+                    pill()
+                        .left_3()
+                        .id("hidden")
+                        .child(Icon::new(IconName::EyeOff).size(px(13.)))
+                        .child(hidden.to_string())
+                        .hint(hidden_note(hidden)),
+                )
+            })
     }
 
     /// The picture as large as the window, over a dark veil, with the arrows to go on. A click or
@@ -593,17 +605,6 @@ impl Render for Gallery {
             .flex_none()
             .w(width)
             .gap(GAP);
-        let note = |text: String| {
-            div()
-                .text_step(theme::CAPTION)
-                .text_color(color(theme::MUTED))
-                .child(text)
-        };
-        let hidden_note = (hidden > 0).then(|| {
-            note(format!(
-                "{hidden} com conteúdo explícito. Dá para mostrar em Configurações."
-            ))
-        });
         if shots.is_empty() {
             let height = (width / RATIO).floor();
             return match problem {
@@ -623,7 +624,14 @@ impl Render for Gallery {
                             .child(Icon::new(IconName::ImageOff).size_8())
                             .child(text),
                     )
-                    .children(hidden_note),
+                    .when(hidden > 0, |this| {
+                        this.child(
+                            div()
+                                .text_step(theme::CAPTION)
+                                .text_color(color(theme::MUTED))
+                                .child(hidden_note(hidden)),
+                        )
+                    }),
                 None => frame
                     .child(placeholder().w(width).h(height).rounded(theme::RADIUS))
                     .child(placeholder().w(width).h(STRIP_HEIGHT)),
@@ -634,7 +642,7 @@ impl Render for Gallery {
         let whole = (self.is_viewer && self.is_whole).then(|| self.whole(&shots, window, cx));
         frame
             .children(whole)
-            .child(self.stage(&shots, width, cx))
+            .child(self.stage(&shots, hidden, width, cx))
             .when(shots.len() > 1, |this| {
                 this.child(self.strip(&shots, width, cx))
             })
@@ -644,8 +652,11 @@ impl Render for Gallery {
                 let named = !matches!(which, Album::One(_));
                 Some(details(&image, &shots[self.selected], width, named, cx))
             }))
-            .children(hidden_note)
     }
+}
+
+fn hidden_note(hidden: usize) -> String {
+    format!("{hidden} com conteúdo explícito. Dá para mostrar em Configurações.")
 }
 
 /// What is known of one of the user's own images: what they wrote about it, when it came, how large
@@ -691,6 +702,7 @@ fn details(
                         .text_step(theme::BODY)
                         .text_color(color(if has_note { theme::TEXT } else { theme::MUTED }))
                         .line_clamp(2)
+                        .text_ellipsis()
                         .child(if has_note {
                             image.note.clone()
                         } else {

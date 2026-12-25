@@ -248,15 +248,23 @@ fn queued(
         .flex_none()
         .w(COVER)
         .rounded(theme::RADIUS)
-        .border_2()
-        .border_color(transparent_black())
         .cursor_pointer()
-        .child(widgets::cover(&data, COVER - px(4.), cx))
+        .child(widgets::cover(&data, COVER, cx))
+        // Lit where a game would be dropped. Over the cover, which is as wide as those of the other
+        // rows.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(theme::RADIUS)
+                .border_2()
+                .border_color(transparent_black())
+                .drag_over::<Dragged>(|style, _, _, _| style.border_color(accent_outline())),
+        )
         .child(number)
         .child(controls)
         .on_click(move |_, _, cx| AppState::open_game(id, cx))
         .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-        .drag_over::<Dragged>(|style, _, _, _| style.border_color(accent_outline()))
         .on_drop(move |dragged: &Dragged, window, cx| {
             set(moved(&target, dragged.game, id), None, window, cx);
         })

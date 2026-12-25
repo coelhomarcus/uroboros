@@ -366,7 +366,6 @@ impl RenderOnce for Section {
             .items_end()
             .justify_between()
             .gap_4()
-            .px_1()
             .child(
                 v_flex()
                     .flex_1()
@@ -394,7 +393,7 @@ impl RenderOnce for Section {
             .gap_2p5()
             .child(heading)
             .when(has_lines, |this| this.child(card))
-            .children(self.footnote.map(|footnote| muted(footnote).px_1()))
+            .children(self.footnote.map(muted))
     }
 }
 

@@ -122,6 +122,7 @@ fn dlc_row(index: usize, dlc: &Dlc, is_owned: bool, cx: &mut App) -> impl IntoEl
                 .flex_1()
                 .min_w_0()
                 .line_clamp(2)
+                .text_ellipsis()
                 .text_step(theme::BODY)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(theme::STRONG))

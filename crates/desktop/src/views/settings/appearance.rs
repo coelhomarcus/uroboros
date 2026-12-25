@@ -44,10 +44,11 @@ fn card(scheme: Scheme, is_current: bool) -> impl IntoElement {
                 .min_w(CARD)
                 .gap_2()
                 .cursor_pointer()
-                .relative()
-                .top(motion::distance(cx, press * 2. - hover * 2.))
                 .child(
                     div()
+                        // The picture rises, not what the pointer is over, which would leave it.
+                        .relative()
+                        .top(motion::distance(cx, press * 2. - hover * 2.))
                         .rounded(theme::RADIUS)
                         .border_2()
                         .border_color(accent.opacity(0.12 + 0.75 * lit))

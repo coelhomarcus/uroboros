@@ -240,6 +240,7 @@ pub(super) fn header(me: &profile::Profile, stats: Option<&Stats>, cx: &mut App)
                                 div()
                                     .max_w(px(500.))
                                     .line_clamp(2)
+                                    .text_ellipsis()
                                     .text_step(theme::BODY)
                                     .child(me.bio.clone()),
                             )
@@ -329,8 +330,7 @@ pub(super) fn now_playing(stats: &Stats, cx: &mut App) -> Div {
         .child(body)
 }
 
-/// A game being played: its cover alone, its name under the pointer. The size and edge of those of
-/// the queue, so that the two rows line up.
+/// A game being played: its cover alone, its name under the pointer.
 fn cover_tile(id: i64, cx: &mut App) -> impl IntoElement + use<> {
     let Some(game) = AppState::get(cx).game(id).map(|game| game.data.clone()) else {
         return div().into_any_element();
@@ -341,12 +341,10 @@ fn cover_tile(id: i64, cx: &mut App) -> impl IntoElement + use<> {
         .flex_none()
         .w(up_next::COVER)
         .rounded(theme::RADIUS)
-        .border_2()
-        .border_color(transparent_black())
         .cursor_pointer()
         .hover(|el| el.opacity(0.88))
         .hint(title)
         .on_click(move |_, _, cx| AppState::open_game(id, cx))
-        .child(widgets::cover(&game, up_next::COVER - px(4.), cx))
+        .child(widgets::cover(&game, up_next::COVER, cx))
         .into_any_element()
 }
