@@ -39,6 +39,7 @@ pub enum Scheme {
     Ocean,
     Emerald,
     Crimson,
+    Backloggd,
     Amber,
     Sakura,
     Neon,
@@ -49,7 +50,7 @@ pub enum Scheme {
 
 impl Scheme {
     /// The grays first, then round the wheel of colours.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Carbon,
         Self::Oled,
         Self::Arctic,
@@ -59,6 +60,7 @@ impl Scheme {
         Self::Handheld,
         Self::Amber,
         Self::Crimson,
+        Self::Backloggd,
         Self::Sakura,
         Self::Purple,
         Self::Neon,

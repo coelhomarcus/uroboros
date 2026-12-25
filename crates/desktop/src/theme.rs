@@ -40,7 +40,28 @@ struct Palette {
     success: u32,
     /// Behind a dialog, over the page.
     overlay: u32,
+    shelves: Shelves,
 }
+
+/// The colours that tell the shelves apart. One of those abandoned is in the colour of danger.
+#[derive(Clone, Copy)]
+struct Shelves {
+    /// None: that of success.
+    playing: Option<u32>,
+    ongoing: u32,
+    backlog: u32,
+    wishlist: u32,
+    paused: u32,
+}
+
+/// Those of every theme that does not come with its own.
+const SHELVES: Shelves = Shelves {
+    playing: None,
+    ongoing: 0x9d8cf2,
+    backlog: 0x74a9ea,
+    wishlist: 0xe9b65c,
+    paused: 0xa39aa5,
+};
 
 /// Graphite with cool gray panels. White is the only accent, so the art of the games is what has
 /// colour.
@@ -61,6 +82,7 @@ const CARBON: Palette = Palette {
     danger: 0xe5484d,
     success: 0x2fb36d,
     overlay: 0x08080a,
+    shelves: SHELVES,
 };
 
 /// "Purple Freedom" on "Beyond Black": every surface is the black lifted towards the purple, so
@@ -82,6 +104,7 @@ const PURPLE: Palette = Palette {
     danger: 0xe0695c,
     success: 0x63cf95,
     overlay: 0x030103,
+    shelves: SHELVES,
 };
 
 /// Deep navy under a clear blue.
@@ -102,6 +125,7 @@ const MIDNIGHT: Palette = Palette {
     danger: 0xe5565b,
     success: 0x3fbf86,
     overlay: 0x05070d,
+    shelves: SHELVES,
 };
 
 /// The bottom of the sea, lit in teal.
@@ -122,6 +146,7 @@ const OCEAN: Palette = Palette {
     danger: 0xe5605f,
     success: 0x45c98f,
     overlay: 0x030809,
+    shelves: SHELVES,
 };
 
 /// The green of a console light on almost black.
@@ -142,6 +167,7 @@ const EMERALD: Palette = Palette {
     danger: 0xe5605a,
     success: 0x4fd08e,
     overlay: 0x040806,
+    shelves: SHELVES,
 };
 
 /// Embers: red over black that leans to it.
@@ -162,6 +188,7 @@ const CRIMSON: Palette = Palette {
     danger: 0xe0683a,
     success: 0x4fc48a,
     overlay: 0x070304,
+    shelves: SHELVES,
 };
 
 /// An old terminal: amber on warm black.
@@ -182,6 +209,35 @@ const AMBER: Palette = Palette {
     danger: 0xe5574f,
     success: 0x63c284,
     overlay: 0x070503,
+    shelves: SHELVES,
+};
+
+/// The site of Backloggd, in the colours its own style sheet names: slate panels on graphite, its pink
+/// for what leads, and a colour for each shelf.
+const BACKLOGGD: Palette = Palette {
+    background: 0x16181c,
+    sidebar: 0x1b1e24,
+    surface: 0x242832,
+    raised: 0x30394c,
+    border: 0x3b414e,
+    text: 0xcbd4dc,
+    strong: 0xffffff,
+    muted: 0x8f9ca7,
+    primary: 0xea377a,
+    glow: 0.7,
+    edge: 0.5,
+    accent: 0xfc6399,
+    no_art: 0x3f4b64,
+    danger: 0xea4747,
+    success: 0x43b94f,
+    overlay: 0x0b0c0f,
+    shelves: Shelves {
+        playing: Some(0x856fef),
+        ongoing: 0x839df9,
+        backlog: 0xefe36f,
+        wishlist: 0x70a9c8,
+        paused: 0xe69b3e,
+    },
 };
 
 /// Cherry blossom at night.
@@ -202,6 +258,7 @@ const SAKURA: Palette = Palette {
     danger: 0xe8605a,
     success: 0x5fc997,
     overlay: 0x080406,
+    shelves: SHELVES,
 };
 
 /// An arcade at night: magenta glass with edges of cyan.
@@ -222,6 +279,7 @@ const NEON: Palette = Palette {
     danger: 0xff5470,
     success: 0x3fdc97,
     overlay: 0x050309,
+    shelves: SHELVES,
 };
 
 /// The four greens of a handheld of 1989.
@@ -242,6 +300,7 @@ const HANDHELD: Palette = Palette {
     danger: 0xdc6a4a,
     success: 0x8fc64a,
     overlay: 0x070905,
+    shelves: SHELVES,
 };
 
 /// Slate and ice, the lightest of the dark ones.
@@ -262,6 +321,7 @@ const ARCTIC: Palette = Palette {
     danger: 0xd9616b,
     success: 0x86c08b,
     overlay: 0x0e1117,
+    shelves: SHELVES,
 };
 
 /// Black that an OLED screen turns off, with white as the only accent.
@@ -282,7 +342,14 @@ const OLED: Palette = Palette {
     danger: 0xe5484d,
     success: 0x2fb36d,
     overlay: 0x000000,
+    shelves: SHELVES,
 };
+
+impl Palette {
+    fn playing(&self) -> u32 {
+        self.shelves.playing.unwrap_or(self.success)
+    }
+}
 
 fn palette_of(scheme: Scheme) -> &'static Palette {
     match scheme {
@@ -293,6 +360,7 @@ fn palette_of(scheme: Scheme) -> &'static Palette {
         Scheme::Emerald => &EMERALD,
         Scheme::Crimson => &CRIMSON,
         Scheme::Amber => &AMBER,
+        Scheme::Backloggd => &BACKLOGGD,
         Scheme::Sakura => &SAKURA,
         Scheme::Neon => &NEON,
         Scheme::Handheld => &HANDHELD,
@@ -388,6 +456,13 @@ fn mix(from: Palette, to: Palette, amount: f32) -> Palette {
         danger: blend(from.danger, to.danger),
         success: blend(from.success, to.success),
         overlay: blend(from.overlay, to.overlay),
+        shelves: Shelves {
+            playing: Some(blend(from.playing(), to.playing())),
+            ongoing: blend(from.shelves.ongoing, to.shelves.ongoing),
+            backlog: blend(from.shelves.backlog, to.shelves.backlog),
+            wishlist: blend(from.shelves.wishlist, to.shelves.wishlist),
+            paused: blend(from.shelves.paused, to.shelves.paused),
+        },
 
         glow: lerp(from.glow, to.glow),
         edge: lerp(from.edge, to.edge),
@@ -517,7 +592,11 @@ pub const ACTION_HEIGHT: Pixels = px(44.);
 pub const SELECT_LIST_HEIGHT: Pixels = px(224.);
 /// Eight menu rows plus a divider, padding and border.
 pub const MENU_MAX_HEIGHT: Pixels = px(258.);
+/// Of a menu that is read, as that of the notices.
+pub const MENU_TALL_HEIGHT: Pixels = px(480.);
 pub const MENU_ROW: Pixels = px(30.);
+/// A line with a second one under its name, tall enough for a cover beside them.
+pub const MENU_DETAILED_ROW: Pixels = px(52.);
 /// Width of a divider line.
 pub const HAIRLINE: Pixels = px(1.);
 
@@ -690,11 +769,11 @@ pub fn menu_shadow() -> Vec<BoxShadow> {
 
 pub fn status_color(status: GameStatus) -> Hsla {
     color(match status {
-        GameStatus::Playing => SUCCESS,
-        GameStatus::Ongoing => Tone(|_| 0x9d8cf2),
-        GameStatus::Backlog => Tone(|_| 0x74a9ea),
-        GameStatus::Wishlist => Tone(|_| 0xe9b65c),
-        GameStatus::Paused => Tone(|_| 0xa39aa5),
+        GameStatus::Playing => Tone(Palette::playing),
+        GameStatus::Ongoing => Tone(|p| p.shelves.ongoing),
+        GameStatus::Backlog => Tone(|p| p.shelves.backlog),
+        GameStatus::Wishlist => Tone(|p| p.shelves.wishlist),
+        GameStatus::Paused => Tone(|p| p.shelves.paused),
         GameStatus::Dropped => DANGER,
     })
 }

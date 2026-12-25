@@ -210,6 +210,7 @@ pub fn scheme(scheme: Scheme) -> &'static str {
         Scheme::Emerald => "Esmeralda",
         Scheme::Crimson => "Carmesim",
         Scheme::Amber => "Âmbar",
+        Scheme::Backloggd => "Backloggd",
         Scheme::Sakura => "Sakura",
         Scheme::Neon => "Neon",
         Scheme::Handheld => "Portátil 8-bit",
