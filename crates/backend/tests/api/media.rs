@@ -957,3 +957,178 @@ fn anilist_media(id: i64, english: Option<&str>, romaji: &str) -> Value {
         "nextAiringEpisode": { "episode": 5, "airingAt": 1798761600 }
     })
 }
+
+/// The next episode and what goes on from an anime, for those AniList is known to have and for
+/// those only MyAnimeList named.
+#[tokio::test]
+async fn tells_the_next_episode_and_what_continues_an_anime() {
+    let app = TestApp::new().await;
+    let none: Vec<AnimeOutlook> = app.ok(Method::POST, "/api/anime/outlook", json!([1])).await;
+    // Nothing to ask about, so nothing was asked.
+    assert!(none.is_empty());
+    let mut ids = Vec::new();
+    for input in [
+        json!({ "title": "Frieren", "anilist_id": 154587, "mal_id": 52991 }),
+        json!({ "title": "From MyAnimeList", "mal_id": 21 }),
+        json!({ "title": "By name" }),
+    ] {
+        let anime: Anime = app.ok(Method::POST, "/api/anime", input).await;
+        ids.push(anime.id);
+    }
+    let related = |id: i64, kind: &str, status: &str, start: Value| {
+        json!({ "id": id, "idMal": null, "type": kind, "status": status, "format": "TV",
+                "isAdult": false, "title": { "romaji": format!("Part {id}") },
+                "startDate": start, "coverImage": { "large": "https://s4.anilist.co/l.jpg" } })
+    };
+    let undated = json!({ "year": null, "month": null, "day": null });
+    let edges = json!([
+        { "relationType": "SEQUEL", "node": related(3, "ANIME", "NOT_YET_RELEASED", undated.clone()) },
+        { "relationType": "SEQUEL", "node": related(2, "ANIME", "NOT_YET_RELEASED",
+                                                    json!({ "year": 2027, "month": 4, "day": null })) },
+        { "relationType": "SEQUEL", "node": related(4, "ANIME", "CANCELLED", undated.clone()) },
+        { "relationType": "SEQUEL", "node": related(5, "MANGA", "RELEASING", undated.clone()) },
+        { "relationType": "PREQUEL", "node": related(6, "ANIME", "FINISHED", undated) },
+    ]);
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_string_contains("id_in: $ids"))
+        .and(body_partial_json(
+            json!({ "variables": { "ids": [154587] } }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "Page": { "media": [{
+                "id": 154587, "idMal": 52991, "status": "FINISHED", "episodes": 28,
+                "nextAiringEpisode": null, "relations": { "edges": edges }
+            }] } }
+        })))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_string_contains("idMal_in: $ids"))
+        .and(body_partial_json(json!({ "variables": { "ids": [21] } })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "Page": { "media": [{
+                "id": 900, "idMal": 21, "status": "RELEASING", "episodes": null,
+                "nextAiringEpisode": { "episode": 8, "airingAt": 1798985760 },
+                "relations": { "edges": [] }
+            }] } }
+        })))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+
+    let outlooks: Vec<AnimeOutlook> = app.ok(Method::POST, "/api/anime/outlook", json!(ids)).await;
+    let [frieren, airing] = outlooks.as_slice() else {
+        panic!("one for each that a site has: {outlooks:?}");
+    };
+    assert_eq!((frieren.anime_id, frieren.aired), (ids[0], Some(28)));
+    assert!(frieren.next_episode.is_none());
+    // The manga, the prequel and the cancelled one are left out, and what has a date comes first.
+    let sequels: Vec<_> = (frieren.sequels.iter())
+        .map(|sequel| (sequel.anilist_id, sequel.title.as_str(), sequel.stage))
+        .collect();
+    assert_eq!(
+        sequels,
+        [
+            (2, "Part 2", MediaStage::Announced),
+            (3, "Part 3", MediaStage::Announced)
+        ]
+    );
+    let starts = frieren.sequels[0].starts.unwrap();
+    assert_eq!(starts.precision, DatePrecision::Month);
+
+    assert_eq!((airing.anime_id, airing.aired), (ids[1], Some(7)));
+    let next = airing.next_episode.unwrap();
+    assert_eq!((next.number, next.airs_at.timestamp()), (8, 1_798_985_760));
+    // It airs while the app is open, without asking again.
+    let before = next.airs_at - chrono::TimeDelta::minutes(1);
+    assert_eq!(
+        (airing.aired_by(before), airing.coming(before)),
+        (Some(7), Some(next))
+    );
+    assert_eq!(
+        (airing.aired_by(next.airs_at), airing.coming(next.airs_at)),
+        (Some(8), None)
+    );
+}
+
+#[tokio::test]
+async fn tells_what_is_tied_to_an_anime_and_what_it_was_made_from() {
+    let app = TestApp::new().await;
+    let related = |id: i64, kind: &str, format: &str, status: &str, year: Value| {
+        json!({ "id": id, "idMal": id * 10, "type": kind, "status": status, "format": format,
+                "countryOfOrigin": "JP", "isAdult": false,
+                "title": { "romaji": format!("Work {id}") },
+                "startDate": { "year": year, "month": null, "day": null },
+                "coverImage": { "large": "https://s4.anilist.co/l.jpg" } })
+    };
+    let edges = json!([
+        { "relationType": "OTHER", "node": related(7, "ANIME", "ONA", "FINISHED", json!(2023)) },
+        { "relationType": "SEQUEL", "node": related(5, "ANIME", "TV", "NOT_YET_RELEASED", Value::Null) },
+        { "relationType": "SEQUEL", "node": related(4, "ANIME", "TV", "FINISHED", json!(2026)) },
+        { "relationType": "SOURCE", "node": related(3, "MANGA", "MANGA", "HIATUS", json!(2020)) },
+        // Of a type AniList may add one day, and cancelled.
+        { "relationType": "TWIN", "node": related(6, "MANGA", "NOVEL", "CANCELLED", json!(2022)) },
+    ]);
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_string_contains("idMal: $id, type: ANIME"))
+        .and(body_partial_json(json!({ "variables": { "id": 52991 } })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "Media": { "relations": { "edges": edges } } }
+        })))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+
+    let works: Vec<RelatedWork> = app
+        .ok(
+            Method::GET,
+            "/api/media/relations?kind=anime&mal_id=52991",
+            Value::Null,
+        )
+        .await;
+    let told: Vec<_> = (works.iter())
+        .map(|work| (work.anilist_id, work.relation, work.stage))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (3, Relation::Source, Some(MediaStage::Airing)),
+            (4, Relation::Sequel, Some(MediaStage::Finished)),
+            (5, Relation::Sequel, Some(MediaStage::Announced)),
+            (6, Relation::Other, None),
+            (7, Relation::Other, Some(MediaStage::Finished)),
+        ]
+    );
+    assert_eq!(works[0].work, WorkFormat::Manga(Some(MangaFormat::Manga)));
+    assert_eq!(works[0].mal_id, Some(30));
+    assert_eq!(works[1].work.kind(), MediaKind::Anime);
+}
+
+#[tokio::test]
+async fn nothing_is_tied_to_what_anilist_does_not_have() {
+    let app = TestApp::new().await;
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .and(body_string_contains("id: $id, type: MANGA"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "errors": [{ "message": "Not Found.", "status": 404 }], "data": { "Media": null }
+        })))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    for asked in ["&anilist_id=1", ""] {
+        let works: Vec<RelatedWork> = app
+            .ok(
+                Method::GET,
+                &format!("/api/media/relations?kind=manga{asked}"),
+                Value::Null,
+            )
+            .await;
+        // On no site there is nobody to ask.
+        assert!(works.is_empty());
+    }
+}

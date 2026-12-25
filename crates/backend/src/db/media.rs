@@ -1,6 +1,7 @@
 //! The anime and the manga, and what was watched and read of them.
 
 use super::*;
+use crate::integrations::AnimeIds;
 
 impl Db {
     /// The anime and manga whose cover came from AniList and that MyAnimeList knows, by kind, id and
@@ -175,6 +176,23 @@ impl Db {
             .execute(&self.pool)
             .await?;
         found(result.rows_affected(), "read")
+    }
+
+    /// Every anime one of the sites has, by its ids there.
+    pub async fn anime_ids(&self) -> Result<Vec<AnimeIds>> {
+        let rows: Vec<(i64, Option<i64>, Option<i64>)> = sqlx::query_as(
+            "SELECT id, anilist_id, mal_id FROM anime
+                 WHERE anilist_id IS NOT NULL OR mal_id IS NOT NULL",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok((rows.into_iter())
+            .map(|(id, anilist_id, mal_id)| AnimeIds {
+                id,
+                anilist_id,
+                mal_id,
+            })
+            .collect())
     }
 
     pub async fn anime(&self, id: i64) -> Result<Anime> {

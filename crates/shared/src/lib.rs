@@ -901,6 +901,124 @@ pub struct MalStats {
     pub members: Option<u32>,
 }
 
+/// What is coming of an anime of the catalogue, as AniList says it now. Never saved: it changes every
+/// week.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnimeOutlook {
+    /// Of the catalogue.
+    pub anime_id: i64,
+    /// How many episodes aired when it was asked. `None` when AniList does not know.
+    pub aired: Option<u32>,
+    pub next_episode: Option<NextEpisode>,
+    /// What goes on from it, the first to come out first.
+    pub sequels: Vec<Sequel>,
+}
+
+impl AnimeOutlook {
+    /// How many episodes aired by `now`, which may be after the next one did.
+    pub fn aired_by(&self, now: DateTime<Utc>) -> Option<u32> {
+        match self.next_episode {
+            Some(next) if next.airs_at <= now => Some(next.number),
+            _ => self.aired,
+        }
+    }
+
+    /// The next episode, unless it aired since AniList was asked.
+    pub fn coming(&self, now: DateTime<Utc>) -> Option<NextEpisode> {
+        self.next_episode.filter(|next| next.airs_at > now)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextEpisode {
+    pub number: u32,
+    pub airs_at: DateTime<Utc>,
+}
+
+/// An anime that goes on from another: its next season, or the film after it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sequel {
+    pub anilist_id: i64,
+    pub mal_id: Option<i64>,
+    pub title: String,
+    pub format: Option<AnimeFormat>,
+    pub stage: MediaStage,
+    /// When it began, or will.
+    pub starts: Option<Release>,
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub cover_explicit: bool,
+}
+
+/// What an anime or a manga is to the one whose page shows it, in the order they are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Relation {
+    /// What it was made from.
+    Source,
+    /// What was made from it.
+    Adaptation,
+    Prequel,
+    Sequel,
+    /// The main story, of which it is a part.
+    Parent,
+    SideStory,
+    SpinOff,
+    Alternative,
+    Summary,
+    Compilation,
+    Contains,
+    /// Only a character in common.
+    Character,
+    Other,
+}
+
+/// An anime or a manga tied to one of the catalogue, as AniList says it now. Never saved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RelatedWork {
+    pub relation: Relation,
+    pub anilist_id: i64,
+    pub mal_id: Option<i64>,
+    pub title: String,
+    pub work: WorkFormat,
+    /// Where a manga is from, as in [`MangaInput`]: "KR" makes it a manhwa.
+    pub country: Option<String>,
+    /// `None` for one cancelled.
+    pub stage: Option<MediaStage>,
+    /// When it began, or will.
+    pub starts: Option<Release>,
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub cover_explicit: bool,
+}
+
+/// Which of the two a work is, and what it is among them when AniList says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "format", rename_all = "snake_case")]
+pub enum WorkFormat {
+    Anime(Option<AnimeFormat>),
+    Manga(Option<MangaFormat>),
+}
+
+impl WorkFormat {
+    pub fn kind(self) -> MediaKind {
+        match self {
+            Self::Anime(_) => MediaKind::Anime,
+            Self::Manga(_) => MediaKind::Manga,
+        }
+    }
+}
+
+/// How far an anime or a manga is, for everyone and not for the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaStage {
+    /// Not out yet.
+    Announced,
+    Airing,
+    Finished,
+}
+
 /// An anime as AniList or MyAnimeList describes it, to add or to bring up to date. Nothing of it is
 /// saved until the user adds it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

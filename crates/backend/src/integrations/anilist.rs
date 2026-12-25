@@ -1,16 +1,19 @@
 //! AniList: what describes an anime or a manga, by its GraphQL API. Reading it is public, so it needs
 //! no key and no account is ever read: the catalogue of both is filled by hand.
 
-use chrono::NaiveDate;
+use std::{collections::HashMap, time::Duration};
+
+use chrono::{DateTime, NaiveDate, Utc};
 use reqwest::Client;
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use uroboros_shared::{
-    AnimeFormat, AnimeResult, AnimeSeason, MangaFormat, MangaResult, MediaSource,
+    AnimeFormat, AnimeOutlook, AnimeResult, AnimeSeason, DatePrecision, MangaFormat, MangaResult,
+    MediaKind, MediaSource, MediaStage, NextEpisode, RelatedWork, Relation, Release, Sequel,
+    WorkFormat,
 };
 
-use super::{fetch_json, fetch_known};
+use super::{fetch_known, fetch_within, patience};
 use crate::error::{Error, Result};
 
 const NAME: &str = "AniList";
@@ -38,6 +41,36 @@ const MEDIA_FIELDS: &str = "
     coverImage { extraLarge large }
 ";
 
+/// What is tied to an anime or a manga. The second version of the types is the one that tells what it
+/// was made from (`SOURCE`) from what was made from it.
+const RELATION_FIELDS: &str = "
+    relations { edges {
+        relationType(version: 2)
+        node {
+            id idMal type status format countryOfOrigin isAdult
+            title { romaji english native }
+            startDate { year month day }
+            coverImage { extraLarge large }
+        }
+    } }
+";
+
+/// What is coming of an anime, with its relations. A page has at most [`PAGE_SIZE`] of them.
+const OUTLOOK_FIELDS: &str = "
+    id idMal status episodes
+    nextAiringEpisode { episode airingAt }
+";
+const PAGE_SIZE: usize = 50;
+
+/// An anime of the catalogue, by what it is called on the sites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnimeIds {
+    /// In the catalogue.
+    pub id: i64,
+    pub anilist_id: Option<i64>,
+    pub mal_id: Option<i64>,
+}
+
 pub struct AniList {
     http: Client,
     api: String,
@@ -56,21 +89,74 @@ struct GraphError {
 }
 
 #[derive(Deserialize)]
-struct SearchData {
+struct PageData<T> {
     #[serde(rename = "Page")]
-    page: Page,
+    page: Page<T>,
 }
 
 #[derive(Deserialize)]
-struct Page {
+struct Page<T> {
+    media: Vec<T>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Coming {
+    id: i64,
+    id_mal: Option<i64>,
+    status: Option<String>,
+    episodes: Option<u32>,
+    next_airing_episode: Option<Airing>,
+    relations: Option<Relations>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Airing {
+    episode: u32,
+    /// In seconds.
+    airing_at: i64,
+}
+
+#[derive(Deserialize)]
+struct Relations {
     #[serde(default)]
-    media: Vec<Media>,
+    edges: Vec<RelationEdge>,
 }
 
 #[derive(Deserialize)]
-struct OneData {
+#[serde(rename_all = "camelCase")]
+struct RelationEdge {
+    relation_type: Option<String>,
+    node: Option<Related>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Related {
+    id: i64,
+    id_mal: Option<i64>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    status: Option<String>,
+    format: Option<String>,
+    country_of_origin: Option<String>,
+    #[serde(default)]
+    is_adult: bool,
+    title: Titles,
+    start_date: Option<FuzzyDate>,
+    cover_image: Option<Cover>,
+}
+
+#[derive(Deserialize)]
+struct OneData<T> {
     #[serde(rename = "Media")]
-    media: Option<Media>,
+    media: Option<T>,
+}
+
+#[derive(Deserialize)]
+struct Tied {
+    relations: Option<Relations>,
 }
 
 #[derive(Deserialize)]
@@ -159,8 +245,8 @@ impl AniList {
     }
 
     /// The anime that may be the one searched for, the closest first.
-    pub async fn search(&self, query: &str) -> Result<Vec<AnimeResult>> {
-        let found = self.search_media("ANIME", MEDIA_FIELDS, query).await?;
+    pub async fn search(&self, query: &str, patience: Duration) -> Result<Vec<AnimeResult>> {
+        let found = (self.search_media("ANIME", MEDIA_FIELDS, query, patience)).await?;
         Ok(found.into_iter().map(Media::into_result).collect())
     }
 
@@ -171,8 +257,8 @@ impl AniList {
     }
 
     /// The manga, light novels included, that may be the one searched for, the closest first.
-    pub async fn search_manga(&self, query: &str) -> Result<Vec<MangaResult>> {
-        let found = self.search_media("MANGA", MANGA_FIELDS, query).await?;
+    pub async fn search_manga(&self, query: &str, patience: Duration) -> Result<Vec<MangaResult>> {
+        let found = (self.search_media("MANGA", MANGA_FIELDS, query, patience)).await?;
         Ok(found.into_iter().map(Media::into_manga).collect())
     }
 
@@ -182,7 +268,82 @@ impl AniList {
         Ok(found.map(Media::into_manga))
     }
 
-    async fn search_media(&self, kind: &str, fields: &str, query: &str) -> Result<Vec<Media>> {
+    /// What is coming of each of `anime`, in the order AniList answers. Nobody waits for it, so it
+    /// has the patience for a whole minute of its limit.
+    pub async fn outlooks(&self, anime: &[AnimeIds]) -> Result<Vec<AnimeOutlook>> {
+        let by_anilist: HashMap<i64, i64> = (anime.iter())
+            .filter_map(|anime| Some((anime.anilist_id?, anime.id)))
+            .collect();
+        // Only those AniList is not known to have.
+        let by_mal: HashMap<i64, i64> = (anime.iter())
+            .filter(|anime| anime.anilist_id.is_none())
+            .filter_map(|anime| Some((anime.mal_id?, anime.id)))
+            .collect();
+        let mut outlooks = Vec::new();
+        for (argument, ours) in [("id_in", &by_anilist), ("idMal_in", &by_mal)] {
+            let mut ids: Vec<i64> = ours.keys().copied().collect();
+            ids.sort_unstable();
+            for ids in ids.chunks(PAGE_SIZE) {
+                let graph = format!(
+                    "query ($ids: [Int]) {{
+                        Page(perPage: {PAGE_SIZE}) {{
+                            media({argument}: $ids, type: ANIME) {{ {OUTLOOK_FIELDS} {RELATION_FIELDS} }}
+                        }}
+                    }}"
+                );
+                let page: PageData<Coming> =
+                    (self.ask(&graph, json!({ "ids": ids }), patience::BACKGROUND)).await?;
+                outlooks.extend(page.page.media.into_iter().filter_map(|coming| {
+                    let id = match argument {
+                        "id_in" => ours.get(&coming.id),
+                        _ => ours.get(&coming.id_mal?),
+                    }?;
+                    Some(coming.into_outlook(*id))
+                }));
+            }
+        }
+        Ok(outlooks)
+    }
+
+    /// What is tied to an anime or a manga: what it was made from, what comes before and after it.
+    /// Empty when AniList does not have it. Without its id there, it is found by that of MyAnimeList.
+    pub async fn relations(
+        &self,
+        kind: MediaKind,
+        anilist_id: Option<i64>,
+        mal_id: Option<i64>,
+    ) -> Result<Vec<RelatedWork>> {
+        let (argument, id) = match (anilist_id, mal_id) {
+            (Some(id), _) => ("id", id),
+            (None, Some(id)) => ("idMal", id),
+            (None, None) => return Ok(Vec::new()),
+        };
+        let kind = kind.as_str().to_uppercase();
+        let graph = format!(
+            "query ($id: Int) {{ Media({argument}: $id, type: {kind}) {{ {RELATION_FIELDS} }} }}"
+        );
+        let tied: Option<Tied> = self.one(&graph, id).await?;
+        let mut related: Vec<RelatedWork> = (tied.and_then(|tied| tied.relations).into_iter())
+            .flat_map(|relations| relations.edges)
+            .filter_map(|edge| {
+                edge.node?
+                    .into_work(relation(edge.relation_type.as_deref()))
+            })
+            .collect();
+        related.sort_by_key(|work| {
+            let starts = work.starts.and_then(|starts| starts.date);
+            (work.relation, starts.is_none(), starts, work.anilist_id)
+        });
+        Ok(related)
+    }
+
+    async fn search_media(
+        &self,
+        kind: &str,
+        fields: &str,
+        query: &str,
+        patience: Duration,
+    ) -> Result<Vec<Media>> {
         let graph = format!(
             "query ($search: String, $size: Int) {{
                 Page(perPage: $size) {{
@@ -191,22 +352,34 @@ impl AniList {
             }}"
         );
         let variables = json!({ "search": query, "size": SEARCH_SIZE });
-        let reply: Reply<SearchData> = self.ask(&graph, variables).await?;
-        Ok(answer(reply)?.page.media)
+        let found: PageData<Media> = self.ask(&graph, variables, patience).await?;
+        Ok(found.page.media)
     }
 
     async fn one_media(&self, kind: &str, fields: &str, id: i64) -> Result<Option<Media>> {
         let graph = format!("query ($id: Int) {{ Media(id: $id, type: {kind}) {{ {fields} }} }}");
-        let reply: Option<Reply<OneData>> =
-            fetch_known(NAME, self.request(&graph, json!({ "id": id }))).await?;
+        self.one(&graph, id).await
+    }
+
+    /// What `graph` asks of the one of `id`.
+    async fn one<T: DeserializeOwned>(&self, graph: &str, id: i64) -> Result<Option<T>> {
+        let reply: Option<Reply<OneData<T>>> =
+            fetch_known(NAME, self.request(graph, json!({ "id": id }))).await?;
         let Some(reply) = reply else {
             return Ok(None);
         };
         Ok(answer(reply)?.media)
     }
 
-    async fn ask<T: DeserializeOwned>(&self, query: &str, variables: Value) -> Result<T> {
-        fetch_json(NAME, self.request(query, variables)).await
+    async fn ask<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: Value,
+        patience: Duration,
+    ) -> Result<T> {
+        let reply: Option<Reply<T>> =
+            fetch_within(NAME, self.request(query, variables), patience).await?;
+        answer(reply.ok_or_else(|| Error::upstream(NAME, "HTTP 404 Not Found"))?)
     }
 
     fn request(&self, query: &str, variables: Value) -> reqwest::RequestBuilder {
@@ -315,7 +488,123 @@ impl Media {
     }
 }
 
+impl Coming {
+    fn into_outlook(self, anime_id: i64) -> AnimeOutlook {
+        let stage = self.status.as_deref().and_then(stage);
+        let next_episode = self.next_airing_episode.and_then(|next| {
+            Some(NextEpisode {
+                number: next.episode,
+                airs_at: DateTime::<Utc>::from_timestamp(next.airing_at, 0)?,
+            })
+        });
+        let aired = match (stage, &next_episode) {
+            (_, Some(next)) => Some(next.number.saturating_sub(1)),
+            (Some(MediaStage::Finished), None) => self.episodes.filter(|count| *count > 0),
+            (Some(MediaStage::Announced), None) => Some(0),
+            _ => None,
+        };
+        let mut sequels: Vec<Sequel> = (self.relations.into_iter())
+            .flat_map(|relations| relations.edges)
+            .filter(|relation| relation.relation_type.as_deref() == Some("SEQUEL"))
+            .filter_map(|relation| relation.node?.into_sequel())
+            .collect();
+        // What has no date yet comes after what has.
+        sequels.sort_by_key(|sequel| {
+            let starts = sequel.starts.and_then(|starts| starts.date);
+            (starts.is_none(), starts, sequel.anilist_id)
+        });
+        AnimeOutlook {
+            anime_id,
+            aired,
+            next_episode,
+            sequels,
+        }
+    }
+}
+
+impl Related {
+    /// `None` for what is neither an anime nor a manga.
+    fn into_work(self, relation: Relation) -> Option<RelatedWork> {
+        let work = match self.kind.as_deref()? {
+            "ANIME" => WorkFormat::Anime(self.format.as_deref().and_then(format)),
+            "MANGA" => WorkFormat::Manga(self.format.as_deref().and_then(manga_format)),
+            _ => return None,
+        };
+        let (title, ..) = titles(self.title, self.id);
+        Some(RelatedWork {
+            relation,
+            anilist_id: self.id,
+            mal_id: self.id_mal,
+            title,
+            work,
+            country: self.country_of_origin,
+            stage: self.status.as_deref().and_then(stage),
+            starts: self.start_date.and_then(FuzzyDate::into_release),
+            cover_url: self.cover_image.and_then(|c| c.extra_large.or(c.large)),
+            cover_explicit: self.is_adult,
+        })
+    }
+
+    /// `None` for what is no anime, such as the manga that goes on from it, and for one cancelled.
+    fn into_sequel(self) -> Option<Sequel> {
+        if self.kind.as_deref() != Some("ANIME") {
+            return None;
+        }
+        let stage = stage(self.status.as_deref()?)?;
+        let (title, ..) = titles(self.title, self.id);
+        Some(Sequel {
+            anilist_id: self.id,
+            mal_id: self.id_mal,
+            title,
+            format: self.format.as_deref().and_then(format),
+            stage,
+            starts: self.start_date.and_then(FuzzyDate::into_release),
+            cover_url: self.cover_image.and_then(|c| c.extra_large.or(c.large)),
+            cover_explicit: self.is_adult,
+        })
+    }
+}
+
+/// A type AniList adds later is still a relation.
+fn relation(value: Option<&str>) -> Relation {
+    match value {
+        Some("SOURCE") => Relation::Source,
+        Some("ADAPTATION") => Relation::Adaptation,
+        Some("PREQUEL") => Relation::Prequel,
+        Some("SEQUEL") => Relation::Sequel,
+        Some("PARENT") => Relation::Parent,
+        Some("SIDE_STORY") => Relation::SideStory,
+        Some("SPIN_OFF") => Relation::SpinOff,
+        Some("ALTERNATIVE") => Relation::Alternative,
+        Some("SUMMARY") => Relation::Summary,
+        Some("COMPILATION") => Relation::Compilation,
+        Some("CONTAINS") => Relation::Contains,
+        Some("CHARACTER") => Relation::Character,
+        _ => Relation::Other,
+    }
+}
+
+/// `None` for one cancelled, of which nothing comes.
+fn stage(status: &str) -> Option<MediaStage> {
+    Some(match status {
+        "NOT_YET_RELEASED" => MediaStage::Announced,
+        "RELEASING" | "HIATUS" => MediaStage::Airing,
+        "FINISHED" => MediaStage::Finished,
+        _ => return None,
+    })
+}
+
 impl FuzzyDate {
+    /// The same, saying how much of it is known.
+    fn into_release(self) -> Option<Release> {
+        let precision = match (self.month, self.day) {
+            (Some(_), Some(_)) => DatePrecision::Day,
+            (Some(_), None) => DatePrecision::Month,
+            (None, _) => DatePrecision::Year,
+        };
+        Some(Release::within(self.into_date()?, precision))
+    }
+
     /// As precise as AniList knows it: the first of the month, or of the year, when that is all.
     fn into_date(self) -> Option<NaiveDate> {
         NaiveDate::from_ymd_opt(self.year?, self.month.unwrap_or(1), self.day.unwrap_or(1))

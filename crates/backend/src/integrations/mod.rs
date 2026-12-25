@@ -26,11 +26,11 @@ use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect};
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 use uroboros_shared::{
-    AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, AnimeResult,
-    Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FoundOffer, FriendOwner,
+    AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, AnimeOutlook,
+    AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FoundOffer, FriendOwner,
     FriendsProblem, IntegrationStatus, MalStats, MangaResult, MediaArt, MediaArtSource, MediaKind,
     MediaPicture, MediaSource, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer,
-    Provider, SearchResult, Service, ServiceHealth, Showcase, StorePrice, TimeToBeat,
+    Provider, RelatedWork, SearchResult, Service, ServiceHealth, Showcase, StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -38,6 +38,7 @@ use crate::{
     error::{Error, Result},
 };
 
+pub use anilist::AnimeIds;
 pub use health::Health;
 pub use hltb::HltbGame;
 pub use launchbox::{BoxedGame, Sides};
@@ -313,9 +314,8 @@ impl Integrations {
             Service::Rawg => self.rawg.games(GAME).await.and_then(|r| found("RAWG", r)),
             Service::Hltb => (self.hltb.search(GAME).await).and_then(|r| found("HowLongToBeat", r)),
             Service::Deepl => self.deepl.translate("Hello").await.map(drop),
-            Service::Anilist => {
-                (self.anilist.search(ANIME).await).and_then(|r| found("AniList", r))
-            }
+            Service::Anilist => (self.anilist.search(ANIME, patience::PATIENCE).await)
+                .and_then(|r| found("AniList", r)),
             Service::Mal => {
                 (self.mal.search_anime(ANIME).await).and_then(|r| found("MyAnimeList", r))
             }
@@ -365,7 +365,10 @@ impl Integrations {
         match source {
             MediaSource::Mal => self.noted(Service::Mal, self.mal.search_anime(query).await),
             MediaSource::Anilist => {
-                match self.noted(Service::Anilist, self.anilist.search(query).await) {
+                match self.noted(
+                    Service::Anilist,
+                    self.anilist.search(query, self.patience_for(query)).await,
+                ) {
                     Ok(mut found) => {
                         let covers = (found.iter_mut())
                             .filter_map(|anime| Some((anime.mal_id?, &mut anime.cover_url)))
@@ -403,6 +406,32 @@ impl Integrations {
         self.mal.is_configured() && mal::Mal::takes(query)
     }
 
+    /// How long a search on AniList may wait to be tried again: not at all when MyAnimeList can answer
+    /// in its place at once.
+    fn patience_for(&self, query: &str) -> Duration {
+        match self.falls_back(query) {
+            true => Duration::ZERO,
+            false => patience::PATIENCE,
+        }
+    }
+
+    /// What is coming of each anime of `ids`, which are its id on AniList and on MyAnimeList: one
+    /// is enough. Those AniList does not know are left out.
+    pub async fn outlooks(&self, ids: &[AnimeIds]) -> Result<Vec<AnimeOutlook>> {
+        self.noted(Service::Anilist, self.anilist.outlooks(ids).await)
+    }
+
+    /// What is tied to an anime or a manga, by its id on AniList, else on MyAnimeList.
+    pub async fn relations(
+        &self,
+        kind: MediaKind,
+        anilist_id: Option<i64>,
+        mal_id: Option<i64>,
+    ) -> Result<Vec<RelatedWork>> {
+        let found = self.anilist.relations(kind, anilist_id, mal_id).await;
+        self.noted(Service::Anilist, found)
+    }
+
     /// What AniList says of one anime now, to bring one of the catalogue up to date.
     pub async fn anime(&self, anilist_id: i64) -> Result<Option<AnimeResult>> {
         let mut found = self.noted(Service::Anilist, self.anilist.anime(anilist_id).await)?;
@@ -421,7 +450,12 @@ impl Integrations {
         match source {
             MediaSource::Mal => self.noted(Service::Mal, self.mal.search_manga(query).await),
             MediaSource::Anilist => {
-                match self.noted(Service::Anilist, self.anilist.search_manga(query).await) {
+                match self.noted(
+                    Service::Anilist,
+                    self.anilist
+                        .search_manga(query, self.patience_for(query))
+                        .await,
+                ) {
                     Ok(mut found) => {
                         let covers = (found.iter_mut())
                             .filter_map(|manga| Some((manga.mal_id?, &mut manga.cover_url)))

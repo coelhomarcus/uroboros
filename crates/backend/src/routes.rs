@@ -17,15 +17,15 @@ use futures_util::StreamExt as _;
 use serde::Deserialize;
 use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime,
-    AnimeInput, AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION,
-    Backup, BoxArt, Collection, CollectionInput, CollectionTier, CoversSwitched, FinishedEntry,
-    FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, GalleryOwner,
-    Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    LogoPlace, MalStats, Manga, MangaInput, MangaResult, MatchReport, MediaArt, MediaKind,
-    MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer,
-    PricePoint, Provider, ReadEntry, ReadInput, RemovedAnime, RemovedGame, RemovedManga,
-    SearchResult, Service, ServiceHealth, Showcase, StorePrice, SyncReport, Translation,
-    TranslationRequest, WatchEntry, WatchInput,
+    AnimeInput, AnimeOutlook, AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource,
+    BACKUP_VERSION, Backup, BoxArt, Collection, CollectionInput, CollectionTier, CoversSwitched,
+    FinishedEntry, FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote,
+    GalleryOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
+    LinkPlatformGame, LogoPlace, MalStats, Manga, MangaInput, MangaResult, MatchReport, MediaArt,
+    MediaKind, MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame,
+    PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput, RelatedWork, RemovedAnime,
+    RemovedGame, RemovedManga, SearchResult, Service, ServiceHealth, Showcase, StorePrice,
+    SyncReport, Translation, TranslationRequest, WatchEntry, WatchInput,
 };
 
 use crate::{
@@ -141,6 +141,7 @@ pub fn router(state: AppState) -> Router {
         .route("/anime/{id}", put(update_anime).delete(delete_anime))
         .route("/anime/restore", post(restore_anime))
         .route("/anime/search", get(search_anime))
+        .route("/anime/outlook", post(anime_outlook))
         .route("/anime/anilist/{anilist_id}", get(anilist_anime))
         .route("/anime/mal/{mal_id}", get(mal_anime))
         .route("/anime/mal/{mal_id}/stats", get(mal_anime_stats))
@@ -154,6 +155,7 @@ pub fn router(state: AppState) -> Router {
         .route("/manga/mal/{mal_id}", get(mal_manga))
         .route("/manga/mal/{mal_id}/stats", get(mal_manga_stats))
         .route("/media/art", get(media_art))
+        .route("/media/relations", get(media_relations))
         .route("/media/covers/mal", post(switch_to_mal_covers))
         .route("/read", post(create_read))
         .route("/read/{id}", put(update_read).delete(delete_read))
@@ -524,7 +526,7 @@ struct MediaSearch {
 }
 
 #[derive(Deserialize)]
-struct MediaArtParams {
+struct MediaParams {
     kind: MediaKind,
     anilist_id: Option<i64>,
     mal_id: Option<i64>,
@@ -534,7 +536,7 @@ struct MediaArtParams {
 /// an edit the user makes.
 async fn media_art(
     State(state): State<AppState>,
-    Query(params): Query<MediaArtParams>,
+    Query(params): Query<MediaParams>,
 ) -> Json<MediaArt> {
     let integrations = state.integrations();
     Json(
@@ -542,6 +544,18 @@ async fn media_art(
             .media_art(params.kind, params.anilist_id, params.mal_id)
             .await,
     )
+}
+
+/// What is tied to an anime or a manga, for its page. Nothing is saved.
+async fn media_relations(
+    State(state): State<AppState>,
+    Query(params): Query<MediaParams>,
+) -> Result<Json<Vec<RelatedWork>>> {
+    let integrations = state.integrations();
+    let related = integrations
+        .relations(params.kind, params.anilist_id, params.mal_id)
+        .await?;
+    Ok(Json(related))
 }
 
 /// Puts the cover of MyAnimeList on every anime and manga that has AniList's and that MyAnimeList
@@ -603,6 +617,20 @@ async fn anilist_anime(
         Some(anime) => Ok(Json(anime)),
         None => Err(Error::NotFound("AniList anime")),
     }
+}
+
+/// The next episode of each of these anime of the catalogue and what continues it, as AniList says
+/// now. Nothing is saved.
+async fn anime_outlook(
+    State(state): State<AppState>,
+    Json(ids): Json<HashSet<i64>>,
+) -> Result<Json<Vec<AnimeOutlook>>> {
+    let mut anime = state.db.anime_ids().await?;
+    anime.retain(|anime| ids.contains(&anime.id));
+    if anime.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    Ok(Json(state.integrations().outlooks(&anime).await?))
 }
 
 /// What MyAnimeList says of one anime now. Nothing is saved.

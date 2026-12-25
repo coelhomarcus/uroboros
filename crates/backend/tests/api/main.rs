@@ -26,14 +26,15 @@ use uroboros_backend::{
 };
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Anime, AnimeFormat,
-    AnimeResult, AnimeSeason, AnimeStatus, Artwork, ArtworkGame, Backup, BoxArt, Collection,
-    CoversSwitched, DatePrecision, FinishedEntry, FoundOffer, FriendOwner, FriendsProblem,
-    GalleryImage, GalleryOwner, Game, GameLink, GameStatus, IntegrationStatus, Library, LogoPlace,
-    LogoPosition, MalStats, Manga, MangaFormat, MangaResult, MangaStatus, MatchReport, MediaArt,
-    MediaArtSource, MediaPicture, MediaSource, NewsItem, NewsKind, PageArt, Platform, PlatformGame,
-    PlayStationOffer, PlusTier, Presence, PricePoint, ReadEntry, RemovedAnime, RemovedGame,
-    RemovedManga, SearchResult, Service, ServiceHealth, Showcase, StorePrice, SyncReport,
-    TimeSource, TimeToBeat, Translation, TrophyGrade, WatchEntry,
+    AnimeOutlook, AnimeResult, AnimeSeason, AnimeStatus, Artwork, ArtworkGame, Backup, BoxArt,
+    Collection, CoversSwitched, DatePrecision, FinishedEntry, FoundOffer, FriendOwner,
+    FriendsProblem, GalleryImage, GalleryOwner, Game, GameLink, GameStatus, IntegrationStatus,
+    Library, LogoPlace, LogoPosition, MalStats, Manga, MangaFormat, MangaResult, MangaStatus,
+    MatchReport, MediaArt, MediaArtSource, MediaKind, MediaPicture, MediaSource, MediaStage,
+    NewsItem, NewsKind, PageArt, Platform, PlatformGame, PlayStationOffer, PlusTier, Presence,
+    PricePoint, ReadEntry, RelatedWork, Relation, RemovedAnime, RemovedGame, RemovedManga,
+    SearchResult, Service, ServiceHealth, Showcase, StorePrice, SyncReport, TimeSource, TimeToBeat,
+    Translation, TrophyGrade, WatchEntry, WorkFormat,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
