@@ -26,9 +26,9 @@ use crate::{
     systems,
     views::{
         collections,
-        finish_picker::FinishPicker,
-        game_form::text_input,
+        game_form::{Standing, text_input},
         page_head,
+        record_game::RecordGame,
         tiles::{self, Group, Head, PAGE_PADDING, Tile},
     },
     widgets::{
@@ -1073,15 +1073,21 @@ fn decade_label(decade: i32) -> String {
 /// Narrower, the filters take two lines while there is a genre among them.
 const ROOMY: Pixels = px(1120.);
 
-/// What the diary leads with, at the right of its tabs: recording a finished game.
+/// What the diary leads with, at the right of its tabs: recording where a game stands, starting from
+/// the shelf in sight. "Todos" starts from a finished game, what is recorded the most.
 fn action(cx: &App) -> AnyElement {
     let is_ready = AppState::get(cx).phase == Phase::Ready;
-    Button::new("record-finish")
+    let shelf = match AppState::get(cx).route {
+        Route::Shelf(shelf) => shelf.status(),
+        _ => None,
+    };
+    let standing = shelf.map_or(Standing::Finished, Standing::On);
+    Button::new("record-game")
         .accented()
-        .icon(IconName::Trophy)
-        .label("Registrar zerado")
+        .icon(IconName::NotebookPen)
+        .label("Registrar")
         .disabled(!is_ready)
-        .on_click(|_, window, cx| FinishPicker::open(window, cx))
+        .on_click(move |_, window, cx| RecordGame::open(standing, window, cx))
         .into_any_element()
 }
 

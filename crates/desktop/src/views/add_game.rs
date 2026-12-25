@@ -34,7 +34,12 @@ pub struct AddGame {
 impl AddGame {
     /// To the shelf of `status`: one of the diary, or the wishes.
     pub fn open(status: GameStatus, window: &mut Window, cx: &mut App) {
-        Self::show(Purpose::of(status), Some(status), "", window, cx);
+        Self::open_named("", status, window, cx);
+    }
+
+    /// The same, by the name the user already typed.
+    pub fn open_named(name: &str, status: GameStatus, window: &mut Window, cx: &mut App) {
+        Self::show(Purpose::of(status), Some(status), name, window, cx);
     }
 
     /// A finished game the catalogue does not have yet, by the name the user already typed.

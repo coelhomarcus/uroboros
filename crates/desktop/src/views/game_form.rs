@@ -436,44 +436,22 @@ impl GameForm {
         cx.notify();
     }
 
-    /// The shelves a game can enter the diary on, side by side. "Zerado" is no status: it records a
-    /// playthrough. A game of the catalogue changes shelf on its page, beside its "Histórico", and
-    /// not in this form.
+    /// Where a game enters the diary. One of the catalogue changes shelf on its page, beside its
+    /// "Histórico", and not in this form.
     fn standing(&self, cx: &mut Context<Self>) -> Div {
-        let finished = standing_card(
-            "finished",
-            IconName::Trophy,
-            "Zerado",
-            color(theme::GOLD),
-            self.is_finished,
-        )
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.stand(this.game.status, true, window, cx);
-        }));
-        let statuses: Vec<_> = GameStatus::ALL
-            .into_iter()
-            // A wish belongs to the store, which has a dialog of its own for it.
-            .filter(|status| *status != GameStatus::Wishlist)
-            .map(|status| {
-                let icon = status_icon(status);
-                (
-                    Some(status),
-                    icon,
-                    format::status(status),
-                    theme::status_color(status),
-                )
+        let chosen = match (self.is_finished, self.game.status) {
+            (true, _) => Some(Standing::Finished),
+            (false, status) => status.map(Standing::On),
+        };
+        let form = cx.entity().downgrade();
+        let pick = move |standing: Standing, window: &mut Window, cx: &mut App| {
+            form.update(cx, |this, cx| match standing {
+                Standing::Finished => this.stand(this.game.status, true, window, cx),
+                Standing::On(status) => this.stand(Some(status), false, window, cx),
             })
-            .map(|(status, icon, label, tint)| {
-                let selected = !self.is_finished && self.game.status == status;
-                standing_card(label, icon, label, tint, selected).on_click(
-                    cx.listener(move |this, _, window, cx| this.stand(status, false, window, cx)),
-                )
-            })
-            .collect();
-        field(
-            "Em que pé você está com ele?",
-            h_flex().gap_2().child(finished).children(statuses),
-        )
+            .ok();
+        };
+        field("Em que pé você está com ele?", standings(chosen, pick))
     }
 
     /// The title of the dialog that shows `form`. A game found in a search has its name there; a
@@ -606,6 +584,41 @@ pub fn about(game: &GameInput) -> Option<Div> {
 }
 
 /// One of the shelves, in the colour it has everywhere.
+/// Where a game can stand in the diary. "Zerado" is no status: it records a playthrough.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Finished,
+    On(GameStatus),
+}
+
+/// Every [`Standing`] a game can be given, side by side, with the one that is `chosen` lit.
+pub fn standings(
+    chosen: Option<Standing>,
+    pick: impl Fn(Standing, &mut Window, &mut App) + Clone + 'static,
+) -> Div {
+    let statuses = GameStatus::ALL
+        .into_iter()
+        // A wish belongs to the store, which has a dialog of its own for it.
+        .filter(|status| *status != GameStatus::Wishlist)
+        .map(Standing::On);
+    let cards = std::iter::once(Standing::Finished)
+        .chain(statuses)
+        .map(|standing| {
+            let (icon, label, tint) = match standing {
+                Standing::Finished => (IconName::Trophy, "Zerado", color(theme::GOLD)),
+                Standing::On(status) => (
+                    status_icon(status),
+                    format::status(status),
+                    theme::status_color(status),
+                ),
+            };
+            let pick = pick.clone();
+            standing_card(label, icon, label, tint, chosen == Some(standing))
+                .on_click(move |_, window, cx| pick(standing, window, cx))
+        });
+    h_flex().gap_2().children(cards)
+}
+
 fn standing_card(
     id: &'static str,
     icon: IconName,
