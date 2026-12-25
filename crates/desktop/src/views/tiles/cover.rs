@@ -71,6 +71,15 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
         None => div().flex_none().child(system).into_any_element(),
     });
     let note = note(&tile.details);
+    let related = match &tile.details {
+        Details::Related {
+            work,
+            shelf,
+            is_adding,
+        } => Some((work.clone(), *shelf, *is_adding)),
+        _ => None,
+    };
+    let is_adding = related.as_ref().is_some_and(|(.., is_adding)| *is_adding);
     let join = match &tile.details {
         Details::Account {
             join: Some(join),
@@ -106,7 +115,11 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
             let keyboard = launch.clone();
             let bounds = launch.source.clone();
             menu.on(tile.key.clone(), move |is_open| {
-                let amount = if is_open || focused { 1. } else { hover };
+                let amount = if is_open || focused || is_adding {
+                    1.
+                } else {
+                    hover
+                };
                 let caption = if searching { 1. } else { amount };
                 let lift = unit * (press * 2. - amount * 3.);
                 let zoom = if unit == px(0.) {
@@ -171,7 +184,12 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
                                             .right_2()
                                             .gap_1()
                                             .children(badge)
-                                            .children(plus.clone().map(plus_badge)),
+                                            .children(plus.clone().map(plus_badge))
+                                            .children(
+                                                (related.as_ref())
+                                                    .and_then(|(_, shelf, _)| *shelf)
+                                                    .map(standing_badge),
+                                            ),
                                     )
                                     .children(
                                         owned
@@ -207,15 +225,23 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
                                     .px_2p5()
                                     .py_2()
                                     .opacity(caption)
-                                    .child(
-                                        div()
-                                            .text_step(theme::CAPTION)
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(color(theme::STRONG))
-                                            .line_clamp(3)
-                                            .text_ellipsis()
-                                            .child(title),
-                                    )
+                                    // The name of one that is related stands under it already.
+                                    .children((related.as_ref()).filter(|_| amount > 0.).map(
+                                        |(work, shelf, is_adding)| {
+                                            related_action(work, shelf.is_some(), *is_adding)
+                                        },
+                                    ))
+                                    .when(related.is_none(), |this| {
+                                        this.child(
+                                            div()
+                                                .text_step(theme::CAPTION)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(color(theme::STRONG))
+                                                .line_clamp(3)
+                                                .text_ellipsis()
+                                                .child(title),
+                                        )
+                                    })
                                     .child(
                                         h_flex()
                                             .min_w_0()
@@ -237,14 +263,15 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
                                     .opacity(amount)
                             })),
                     )
-                    .child(
-                        h_flex()
+                    .child(match &related {
+                        Some((work, ..)) => related_note(work),
+                        None => h_flex()
                             .h(CARD_DETAILS)
                             .when(is_centered, |this| this.justify_center())
                             .text_step(theme::LABEL)
                             .text_color(color(theme::MUTED))
                             .children(note),
-                    )
+                    })
             })
         })
     })
@@ -277,6 +304,8 @@ pub(super) fn note(details: &Details) -> Option<Div> {
                 .or_else(|| shelf.map(Shelf::badge))
         }
         Details::ToPlay { time, .. } => time.clone().map(time_note),
+        // It says more, under a cover that is not of a wall: `related_note`.
+        Details::Related { .. } => None,
         Details::Account {
             state,
             is_in_catalogue,
@@ -309,6 +338,96 @@ pub(super) fn note(details: &Details) -> Option<Div> {
             ))
         }
     }
+}
+
+/// Under a work tied to another: what it is to it, its name and what it is by itself.
+fn related_note(work: &RelatedWork) -> Div {
+    v_flex()
+        .min_w_0()
+        .pt_0p5()
+        .child(
+            div()
+                .truncate()
+                .text_step(theme::LABEL)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(theme::ACCENT))
+                .child(format::relation(work.relation)),
+        )
+        .child(
+            div()
+                .text_step(theme::CAPTION)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(theme::STRONG))
+                .line_clamp(2)
+                .text_ellipsis()
+                .child(work.title.clone()),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_step(theme::LABEL)
+                .text_color(color(theme::MUTED))
+                .child(related::details(work)),
+        )
+}
+
+/// Over the cover of a work tied to another, under the pointer: where a click on it goes, and the
+/// way into the catalogue for one that is not there.
+fn related_action(work: &RelatedWork, is_mine: bool, is_adding: bool) -> Div {
+    let (kind, anilist_id, mal_id) = (work.work.kind(), work.anilist_id, work.mal_id);
+    let (icon, label) = match is_adding {
+        true => (IconName::LoaderCircle, "Adicionando…"),
+        false => (IconName::Plus, MediaShelf::Planning.title(kind)),
+    };
+    let (goes, way) = match is_mine {
+        true => ("Abrir a página", IconName::ArrowRight),
+        false => ("Ver no AniList", IconName::ExternalLink),
+    };
+    let glow = color(theme::BACKGROUND).blend(color(theme::PRIMARY).opacity(theme::glow()));
+    v_flex()
+        .gap_2()
+        .child(
+            h_flex()
+                .justify_center()
+                .gap_1p5()
+                .text_step(theme::LABEL)
+                .text_color(color(theme::TEXT))
+                .child(goes)
+                .child(Icon::new(way).size_3().flex_none()),
+        )
+        .when(!is_mine, |this| {
+            this.child(
+                h_flex()
+                    .id("add-related")
+                    .w_full()
+                    .h(px(30.))
+                    .justify_center()
+                    .gap_1p5()
+                    .rounded(theme::RADIUS_SM)
+                    .border_1()
+                    .border_color(accent_outline())
+                    .bg(glow)
+                    .text_step(theme::CAPTION)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color(theme::STRONG))
+                    .hover(|this| this.bg(glow.blend(color(theme::STRONG).opacity(0.12))))
+                    .child(Icon::new(icon).size(px(15.)).flex_none())
+                    .child(label)
+                    .on_click(move |_, window, cx| {
+                        // The cover it is on opens the work.
+                        cx.stop_propagation();
+                        related::add_one(kind, anilist_id, mal_id, window, cx);
+                    }),
+            )
+        })
+}
+
+/// Where the user stands with it, over its art.
+fn standing_badge(shelf: Shelf) -> Div {
+    over_art()
+        .text_color(color(theme::STRONG))
+        .child(Icon::new(shelf.icon).size_3().text_color(shelf.tint))
+        .child(shelf.label)
 }
 
 /// What the account says of a game, ticked once the catalogue has it.
@@ -467,6 +586,8 @@ pub(super) fn list_score(rating: Option<u8>) -> Div {
 
 pub(super) fn list_heading(details: &Details) -> impl IntoElement + use<> {
     let names = match details {
+        // Never in a list.
+        Details::Related { .. } => return div(),
         Details::Finished { .. } => ["Plataforma", "Terminado em", "Duração", "Nota"],
         Details::ToPlay { .. } => ["Plataforma", "Tempo para zerar", "Lançamento", ""],
         Details::Standing { .. } => ["Plataforma", "Situação", "Zerado em", "Nota"],
@@ -641,6 +762,7 @@ pub(super) fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + u
                             ),
                     )
                     .map(|this| match tile.details {
+                        Details::Related { .. } => this,
                         Details::Finished {
                             on, days, rating, ..
                         }

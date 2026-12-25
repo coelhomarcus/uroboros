@@ -34,6 +34,7 @@ pub mod platforms;
 pub mod playthrough_fields;
 pub mod profile_settings;
 pub mod record_game;
+pub mod related;
 pub mod search_panel;
 pub mod settings;
 pub mod sidebar;

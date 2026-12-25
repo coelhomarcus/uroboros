@@ -11,6 +11,7 @@ use super::media::{self, Input as _, Media, Seen, stand};
 use crate::{
     api::ApiError,
     format,
+    grow::grow,
     menu::{Dropdown, Menu, MenuItem},
     nav::MediaShelf,
     state::{AppState, save_media, submit},
@@ -22,6 +23,7 @@ use crate::{
         edit_media::{self, EditMedia},
         mal, manage,
         media_count::{self, Unit},
+        related,
         watch_form::WatchForm,
     },
     widgets::{
@@ -48,6 +50,20 @@ pub fn render<M: Media>(id: i64, window: &mut Window, cx: &mut App) -> AnyElemen
     let data = input.fields();
     // Seen to its end and on no shelf now: seeing it again is all there is to do.
     let done = (entries.first()).filter(|_| input.shelf() == MediaShelf::NoStatus);
+    let related = related::section(
+        (M::KIND, data.anilist_id, data.mal_id),
+        layout::main_width(window),
+        window,
+        cx,
+    )
+    .map(section);
+    // It may arrive after the page opened.
+    let related = grow(
+        SharedString::from(format!("{}-{id}-related", M::KIND.as_str())),
+        div().children(related),
+        window,
+        cx,
+    );
     let parts = layout::Parts {
         key: format!("{}-{id}", M::KIND.as_str()),
         owner: M::owner(id),
@@ -76,10 +92,14 @@ pub fn render<M: Media>(id: i64, window: &mut Window, cx: &mut App) -> AnyElemen
             .into_iter()
             .flatten()
             .collect(),
-        main: [Some(history(&work, &entries)), notes(data.notes)]
-            .into_iter()
-            .flatten()
-            .collect(),
+        main: [
+            Some(history(&work, &entries)),
+            Some(related),
+            notes(data.notes),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     };
     layout::layout(parts, window, cx)
 }

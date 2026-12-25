@@ -9,7 +9,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
-    AccountList, FinishedEntry, Game, GameStatus, MediaKind, Platform, PlatformGame,
+    AccountList, FinishedEntry, Game, GameStatus, MediaKind, Platform, PlatformGame, RelatedWork,
 };
 
 use crate::{
@@ -23,6 +23,7 @@ use crate::{
     views::{
         media::{self, Input as _, Media},
         platforms::Join,
+        related,
         tile_menu::TileMenu,
         wish_dialog,
         wishlist::Wish,
@@ -74,6 +75,8 @@ pub enum Opens {
     /// A wished game of an account that is not in the catalogue, so it has no page.
     Wish(Box<PlatformGame>),
     Media(MediaKind, i64),
+    /// What is not in the catalogue, on the site that describes it.
+    Site(String),
 }
 
 impl Opens {
@@ -90,6 +93,7 @@ impl Opens {
             Self::Wish(game) => wish_dialog::open((**game).clone(), window, cx),
             Self::Media(MediaKind::Anime, id) => AppState::navigate(Route::AnimePage(*id), cx),
             Self::Media(MediaKind::Manga, id) => AppState::navigate(Route::MangaPage(*id), cx),
+            Self::Site(url) => cx.open_url(url),
         }
     }
 }
@@ -178,6 +182,14 @@ enum Details {
         is_in_catalogue: bool,
         join: Option<Join>,
         id: (Platform, String),
+    },
+    /// An anime or a manga tied to the one whose page shows it.
+    Related {
+        work: Box<RelatedWork>,
+        /// Where the user stands with one of the catalogue.
+        shelf: Option<Shelf>,
+        /// The user has just asked for it.
+        is_adding: bool,
     },
     /// One time an anime or a manga was seen to its end.
     Done {
@@ -399,6 +411,42 @@ impl Tile {
             },
             menu: TileMenu::account(game.game_id, id),
         }
+    }
+
+    /// What is tied to an anime or a manga. `mine` is the one of the catalogue it is, by its id, and
+    /// where the user stands with it.
+    pub fn related(work: RelatedWork, mine: Option<(i64, Shelf)>, is_adding: bool) -> Self {
+        let kind = work.work.kind();
+        let id = mine.map(|(id, _)| id);
+        Self {
+            key: ("related", work.anilist_id as u64).into(),
+            opens: match id {
+                Some(id) => Opens::Media(kind, id),
+                None => Opens::Site(format!(
+                    "https://anilist.co/{}/{}",
+                    kind.as_str(),
+                    work.anilist_id
+                )),
+            },
+            shape: Shape::Poster,
+            title: work.title.clone(),
+            developer: None,
+            cover_url: work.cover_url.clone(),
+            cover_explicit: work.cover_explicit,
+            system: None,
+            discount: None,
+            menu: id.map_or_else(TileMenu::default, |id| TileMenu::media(kind, id, None)),
+            details: Details::Related {
+                work: Box::new(work),
+                shelf: mine.map(|(_, shelf)| shelf),
+                is_adding,
+            },
+        }
+    }
+
+    /// Its cover alone, `width` wide, outside of a [`wall`].
+    pub fn cover(self, width: Pixels, cx: &mut App) -> AnyElement {
+        bare_cover(self, width, "", cx)
     }
 
     /// An anime or a manga of the catalogue, with the last time it was seen to its end. `is_named`:

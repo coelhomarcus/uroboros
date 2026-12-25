@@ -353,6 +353,14 @@ pub fn stand<M: Media>(shelf: MediaShelf) -> tiles::Shelf {
     }
 }
 
+/// The one of the catalogue a site describes, which may have been added from the other site.
+pub fn known<M: Media>(state: &AppState, anilist_id: i64, mal_id: Option<i64>) -> Option<&M> {
+    M::all(&state.library).iter().find(|work| {
+        let data = work.data().fields();
+        data.anilist_id == Some(anilist_id) || (mal_id.is_some() && data.mal_id == mal_id)
+    })
+}
+
 /// Its cover, for the toasts about it.
 pub fn toast_cover(fields: &Fields) -> toast::Cover {
     toast::Cover {

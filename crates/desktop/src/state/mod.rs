@@ -120,6 +120,15 @@ pub enum Loaded<T> {
     Failed(SharedString),
 }
 
+/// Whose relations: which of the two it is, and its ids on AniList and on MyAnimeList.
+pub type RelationsOf = (uroboros_shared::MediaKind, Option<i64>, Option<i64>);
+
+/// What AniList said is tied to an anime or a manga, and when it was asked.
+pub struct Relations {
+    asked: Instant,
+    pub works: Loaded<Vec<uroboros_shared::RelatedWork>>,
+}
+
 /// The friends on the connected accounts, as last read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Friends {
@@ -163,6 +172,11 @@ pub struct AppState {
     pub prices_pending: bool,
     /// What is new among the wishes.
     pub wish_news: WishNews,
+    /// The anime and manga being added from the page of another, by their id on AniList, which gives
+    /// no two of them the same.
+    pub adding_media: HashSet<i64>,
+    /// What is tied to the anime and manga opened since the app started.
+    pub relations: HashMap<RelationsOf, Relations>,
     /// What the PlayStation Store asks for the games of the PlayStation wishlist, by product id, as
     /// the prices of Steam are kept, and all it says of them, PlayStation Plus included.
     pub playstation_prices: HashMap<String, StorePrice>,
@@ -242,6 +256,8 @@ impl AppState {
             prices: HashMap::new(),
             prices_pending: false,
             wish_news: WishNews::load(),
+            adding_media: HashSet::new(),
+            relations: HashMap::new(),
             price_history: HashMap::new(),
             playstation_prices: HashMap::new(),
             playstation_offers: HashMap::new(),

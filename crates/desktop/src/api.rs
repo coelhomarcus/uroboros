@@ -21,8 +21,9 @@ use uroboros_shared::{
     GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga,
     MangaInput, MangaResult, MatchReport, MediaArt, MediaKind, MediaSource, MergeGames, NewsItem,
     PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput,
-    RemovedAnime, RemovedGame, RemovedManga, SearchResult, Service, ServiceHealth, Showcase,
-    StorePrice, SyncReport, Tier, Translation, TranslationRequest, WatchEntry, WatchInput,
+    RelatedWork, RemovedAnime, RemovedGame, RemovedManga, SearchResult, Service, ServiceHealth,
+    Showcase, StorePrice, SyncReport, Tier, Translation, TranslationRequest, WatchEntry,
+    WatchInput,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -267,14 +268,18 @@ impl Api {
         anilist_id: Option<i64>,
         mal_id: Option<i64>,
     ) -> ApiResult<MediaArt> {
-        let mut path = format!("media/art?kind={}", kind.as_str());
-        if let Some(id) = anilist_id {
-            path.push_str(&format!("&anilist_id={id}"));
-        }
-        if let Some(id) = mal_id {
-            path.push_str(&format!("&mal_id={id}"));
-        }
-        self.get(&path).await
+        self.get(&media_path("art", kind, anilist_id, mal_id)).await
+    }
+
+    /// What is tied to an anime or a manga: what it was made from, what comes before and after it.
+    pub async fn media_relations(
+        self,
+        kind: MediaKind,
+        anilist_id: Option<i64>,
+        mal_id: Option<i64>,
+    ) -> ApiResult<Vec<RelatedWork>> {
+        self.get(&media_path("relations", kind, anilist_id, mal_id))
+            .await
     }
 
     /// Puts the cover of MyAnimeList on every anime and manga that has AniList's.
@@ -675,6 +680,18 @@ impl Api {
             _ => ApiError::Other(detail),
         })
     }
+}
+
+/// Asks something of an anime or a manga by its ids on the sites.
+fn media_path(what: &str, kind: MediaKind, anilist_id: Option<i64>, mal_id: Option<i64>) -> String {
+    let mut path = format!("media/{what}?kind={}", kind.as_str());
+    if let Some(id) = anilist_id {
+        path.push_str(&format!("&anilist_id={id}"));
+    }
+    if let Some(id) = mal_id {
+        path.push_str(&format!("&mal_id={id}"));
+    }
+    path
 }
 
 fn artwork_source(source: ArtworkSource) -> &'static str {

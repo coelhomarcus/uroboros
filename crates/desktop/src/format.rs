@@ -3,7 +3,7 @@
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use uroboros_shared::{
     AccountList, AnimeFormat, AnimeSeason, AnimeStatus, Completion, DatePrecision, FinishedInput,
-    GameStatus, MangaFormat, MangaStatus, Medium, Platform, Provider, Release,
+    GameStatus, MangaFormat, MangaStatus, Medium, Platform, Provider, Relation, Release,
 };
 
 use crate::config::Scheme;
@@ -115,6 +115,25 @@ pub fn manga_format(format: MangaFormat, country: Option<&str>) -> &'static str 
         (MangaFormat::Manga, _) => "Mangá",
         (MangaFormat::Novel, _) => "Light novel",
         (MangaFormat::OneShot, _) => "One-shot",
+    }
+}
+
+/// What an anime or a manga is to the one whose page shows it.
+pub fn relation(relation: Relation) -> &'static str {
+    match relation {
+        Relation::Source => "Obra original",
+        Relation::Adaptation => "Adaptação",
+        Relation::Prequel => "Prequel",
+        Relation::Sequel => "Sequel",
+        Relation::Parent => "História principal",
+        Relation::SideStory => "História paralela",
+        Relation::SpinOff => "Spin-off",
+        Relation::Alternative => "Versão alternativa",
+        Relation::Summary => "Resumo",
+        Relation::Compilation => "Compilação",
+        Relation::Contains => "Contém",
+        Relation::Character => "Personagens em comum",
+        Relation::Other => "Outros",
     }
 }
 

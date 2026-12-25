@@ -1,9 +1,11 @@
 //! Where the window is: the pages, the history of the arrows and the tabs of the settings.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::{App, Context};
 use uroboros_shared::{GalleryOwner, GameStatus, MediaKind};
 
-use super::{AppState, Loaded, SettingsTab};
+use super::{AppState, Loaded, Relations, RelationsOf, SettingsTab};
 use crate::nav::{Route, Section, Tab};
 
 impl AppState {
@@ -120,17 +122,18 @@ impl AppState {
         if let Some(id) = self.page_game(route) {
             self.load_game_page(id, cx);
         }
-        let mal = match route {
+        let media = match route {
             Route::AnimePage(id) => (self.anime(id))
-                .and_then(|a| a.data.mal_id)
-                .map(|m| (MediaKind::Anime, m)),
+                .map(|anime| (MediaKind::Anime, anime.data.anilist_id, anime.data.mal_id)),
             Route::MangaPage(id) => (self.manga(id))
-                .and_then(|m| m.data.mal_id)
-                .map(|m| (MediaKind::Manga, m)),
+                .map(|manga| (MediaKind::Manga, manga.data.anilist_id, manga.data.mal_id)),
             _ => None,
         };
-        if let Some((kind, mal_id)) = mal {
-            self.load_mal_stats(kind, mal_id, cx);
+        if let Some(of) = media {
+            self.load_relations(of, cx);
+            if let (kind, _, Some(mal_id)) = of {
+                self.load_mal_stats(kind, mal_id, cx);
+            }
         }
     }
 
@@ -166,6 +169,50 @@ impl AppState {
                     Err(error) => Loaded::Failed(error.to_string().into()),
                 };
                 this.mal_stats.insert(key, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks AniList what is tied to an anime or a manga. What it said before stays until it answers
+    /// again, and when it fails to.
+    pub fn load_relations(&mut self, of: RelationsOf, cx: &mut Context<Self>) {
+        /// A sequel may be announced while the app stays open, and the notice of it opens the page.
+        const LIFETIME: Duration = Duration::from_secs(60 * 60);
+        let (kind, anilist_id, mal_id) = of;
+        let known = self.relations.get(&of);
+        let is_fresh = known.is_some_and(|known| match known.works {
+            Loaded::Pending => true,
+            Loaded::Ready(_) => known.asked.elapsed() < LIFETIME,
+            Loaded::Failed(_) => false,
+        });
+        // One added by its name alone is on no site.
+        if is_fresh || (anilist_id.is_none() && mal_id.is_none()) {
+            return;
+        }
+        let Some(api) = self.api() else { return };
+        let asked = Instant::now();
+        let before = self.relations.remove(&of).map(|known| known.works);
+        let works = match before {
+            Some(works @ Loaded::Ready(_)) => works,
+            _ => Loaded::Pending,
+        };
+        self.relations.insert(of, Relations { asked, works });
+        cx.notify();
+        let request = api.spawn(move |api| api.media_relations(kind, anilist_id, mal_id));
+        cx.spawn(async move |this, cx| {
+            let result = super::flatten(request.await);
+            this.update(cx, |this, cx| {
+                let Some(known) = this.relations.get_mut(&of) else {
+                    return;
+                };
+                match (result, &known.works) {
+                    (Ok(works), _) => known.works = Loaded::Ready(works),
+                    (Err(_), Loaded::Ready(_)) => {}
+                    (Err(error), _) => known.works = Loaded::Failed(error.to_string().into()),
+                }
                 cx.notify();
             })
             .ok();
