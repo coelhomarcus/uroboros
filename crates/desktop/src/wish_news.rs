@@ -4,14 +4,15 @@
 
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uroboros_shared::{DatePrecision, Platform, Release, StorePrice};
 
 use crate::{
     config, format,
+    news::{News, Told, What},
     state::AppState,
-    toast::{Cover, Message},
+    toast::Cover,
     views::{
         tiles::Opens,
         wishlist::{Wish, account_price, today, wishes},
@@ -34,14 +35,16 @@ pub struct WishNews {
 struct Sale {
     /// Off, when last seen. 0 out of a sale.
     percent: u8,
-    /// Not dismissed by the user yet.
-    is_new: bool,
+    /// While it lasts, for one that began under the eyes of the app.
+    #[serde(default)]
+    told: Option<Told>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct Launch {
     is_out: bool,
-    is_new: bool,
+    #[serde(default)]
+    told: Option<Told>,
 }
 
 /// A wish as it is now.
@@ -52,34 +55,6 @@ struct Look {
     products: Vec<(String, Option<u8>)>,
     /// None when nobody says when it comes out.
     is_out: Option<bool>,
-}
-
-/// Something to tell the user.
-#[derive(Clone)]
-pub struct News {
-    /// What dismisses it.
-    pub key: String,
-    pub title: String,
-    pub what: What,
-    pub opens: Opens,
-    pub cover: Cover,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum What {
-    Sale { percent: u8, price: String },
-    Launch { is_today: bool },
-}
-
-impl News {
-    /// As a line under its name says it.
-    pub fn detail(&self) -> String {
-        match &self.what {
-            What::Sale { percent, price } => format!("-{percent}% · {price}"),
-            What::Launch { is_today: true } => "Sai hoje".into(),
-            What::Launch { is_today: false } => "Já saiu".into(),
-        }
-    }
 }
 
 impl WishNews {
@@ -117,41 +92,39 @@ impl WishNews {
                 is_out: wish.release().map(|release| is_out(release, today)),
             })
             .collect();
-        let fresh = self.note(&looks);
+        let fresh = self.note(&looks, Utc::now());
         if is_quiet {
-            self.dismiss_all();
+            self.forget();
             return Vec::new();
         }
         fresh
     }
 
-    fn note(&mut self, looks: &[Look]) -> Vec<String> {
+    fn note(&mut self, looks: &[Look], now: DateTime<Utc>) -> Vec<String> {
         let mut fresh = Vec::new();
         for look in looks {
             for (key, percent) in &look.products {
                 let Some(percent) = *percent else { continue };
                 let sale = self.sales.entry(key.clone()).or_insert(Sale {
                     percent,
-                    is_new: false,
+                    told: None,
                 });
                 if percent > sale.percent {
-                    sale.is_new = true;
+                    sale.told = Some(Told::now(now));
                     fresh.push(key.clone());
                 }
-                sale.is_new &= percent > 0;
+                sale.told = sale.told.filter(|told| percent > 0 && !told.is_old(now));
                 sale.percent = percent;
             }
             if let Some(is_out) = look.is_out {
-                let launch = (self.launches.entry(look.key.clone())).or_insert(Launch {
-                    is_out,
-                    is_new: false,
-                });
+                let launch = (self.launches.entry(look.key.clone()))
+                    .or_insert(Launch { is_out, told: None });
                 if is_out && !launch.is_out {
-                    launch.is_new = true;
+                    launch.told = Some(Told::now(now));
                     fresh.push(look.key.clone());
                 }
-                // One put off again.
-                launch.is_new &= is_out;
+                // Unless it was put off again.
+                launch.told = launch.told.filter(|told| is_out && !told.is_old(now));
                 launch.is_out = is_out;
             }
         }
@@ -163,20 +136,29 @@ impl WishNews {
         fresh
     }
 
-    /// Everything not dismissed yet, the launches first and then the largest discounts.
+    fn told(&self) -> impl Iterator<Item = &Told> {
+        let sales = self.sales.values().filter_map(|sale| sale.told.as_ref());
+        sales.chain(self.launches.values().filter_map(|l| l.told.as_ref()))
+    }
+
+    /// The user has not seen something of it.
+    pub fn has_unseen(&self) -> bool {
+        self.told().any(|told| told.is_new)
+    }
+
+    /// Everything told that still holds, the launches first and then the largest discounts.
     pub fn list(&self, state: &AppState) -> Vec<News> {
-        let has_any = self.sales.values().any(|sale| sale.is_new)
-            || self.launches.values().any(|launch| launch.is_new);
-        if !has_any {
+        if self.told().next().is_none() {
             return Vec::new();
         }
         let today = today();
         let mut news = Vec::new();
         for wish in wishes(&state.library) {
-            let told = |key: String, what: What| News {
+            let news_of = |key: String, what: What, told: Told| News {
                 key,
                 title: wish.title().to_owned(),
                 what,
+                told,
                 opens: Opens::wish(&wish),
                 cover: {
                     let (url, explicit) = wish.cover();
@@ -191,42 +173,47 @@ impl WishNews {
             };
             let key = key(&wish);
             if let Some(release) = wish.release()
-                && self.launches.get(&key).is_some_and(|l| l.is_new)
+                && let Some(told) = self.launches.get(&key).and_then(|launch| launch.told)
             {
                 let is_today = release.date == Some(today);
-                news.push(told(key, What::Launch { is_today }));
+                news.push(news_of(key, What::Launch { is_today }, told));
             }
-            // The first store it is on sale in: the others would say its name again.
+            // One store it is on sale in, what is new first: the others would say its name again.
             let sale = (products(&wish, state).into_iter())
-                .filter(|(key, _)| self.sales.get(key).is_some_and(|sale| sale.is_new))
-                .find_map(|(key, price)| Some((key, price?)));
-            if let Some((key, price)) = sale {
+                .filter_map(|(key, price)| {
+                    let told = self.sales.get(&key)?.told?;
+                    Some((key, price?, told))
+                })
+                .min_by_key(|(.., told)| !told.is_new);
+            if let Some((key, price, told)) = sale {
                 let what = What::Sale {
                     percent: price.discount_percent,
                     price: format::money(price.current, &price.currency),
                 };
-                news.push(told(key, what));
+                news.push(news_of(key, what, told));
             }
         }
         news.sort_by_key(|news| match news.what {
             What::Launch { .. } => (0, 0),
             What::Sale { percent, .. } => (1, 100 - percent.min(100)),
+            _ => (2, 0),
         });
         news
     }
 
-    pub fn dismiss(&mut self, key: &str) {
-        if let Some(sale) = self.sales.get_mut(key) {
-            sale.is_new = false;
-        }
-        if let Some(launch) = self.launches.get_mut(key) {
-            launch.is_new = false;
+    /// The user saw everything told until now.
+    pub fn see_all(&mut self) {
+        let sales = self.sales.values_mut().map(|sale| &mut sale.told);
+        let launches = self.launches.values_mut().map(|launch| &mut launch.told);
+        for told in sales.chain(launches).flatten() {
+            told.is_new = false;
         }
     }
 
-    pub fn dismiss_all(&mut self) {
-        self.sales.values_mut().for_each(|sale| sale.is_new = false);
-        (self.launches.values_mut()).for_each(|launch| launch.is_new = false);
+    /// Nothing is told anymore, but what was noted stays: the user does not want to hear of it.
+    pub fn forget(&mut self) {
+        self.sales.values_mut().for_each(|sale| sale.told = None);
+        (self.launches.values_mut()).for_each(|launch| launch.told = None);
     }
 }
 
@@ -272,79 +259,11 @@ fn file() -> Option<PathBuf> {
     Some(config::data_dir()?.join(FILE))
 }
 
-/// What a toast says of it, with the covers of the first few. In the app there is art to show, so the
-/// name leads and what happened is a label over it.
-pub fn message(news: &[News]) -> Option<Message> {
-    let covers = news.iter().map(|news| news.cover.clone());
-    if let [one] = news {
-        let (label, detail) = match &one.what {
-            What::Sale { .. } => ("Em promoção", one.detail()),
-            What::Launch { .. } => ("Lançamento", one.detail()),
-        };
-        let message = Message::new(one.title.clone()).label(label).detail(detail);
-        return Some(message.covers(covers));
-    }
-    let (_, names) = headline(news)?;
-    let sales = (news.iter())
-        .filter(|news| matches!(news.what, What::Sale { .. }))
-        .count();
-    let launches = news.len() - sales;
-    let title = match (sales, launches) {
-        (sales, 0) => format!("{sales} jogos em promoção"),
-        (0, launches) => format!("{launches} lançamentos"),
-        (sales, launches) => format!(
-            "{} e {}",
-            format::count(launches, "lançamento", "lançamentos"),
-            format::count(sales, "promoção", "promoções")
-        ),
-    };
-    let message = Message::new(title).label("Lista de desejos").detail(names);
-    Some(message.covers(covers))
-}
-
-/// The headline of a notice of Windows, and what goes under it: the one thing that is new, or how many are.
-pub fn headline(news: &[News]) -> Option<(String, String)> {
-    if let [one] = news {
-        let title = match one.what {
-            What::Sale { .. } => format!("{} em promoção", one.title),
-            What::Launch { is_today: true } => format!("{} sai hoje", one.title),
-            What::Launch { is_today: false } => format!("{} já saiu", one.title),
-        };
-        let about = match &one.what {
-            What::Sale { .. } => one.detail(),
-            What::Launch { .. } => "Está na sua Lista de desejos.".into(),
-        };
-        return Some((title, about));
-    }
-    let first = news.first()?;
-    let sales = (news.iter())
-        .filter(|news| matches!(news.what, What::Sale { .. }))
-        .count();
-    let title = match (sales, news.len() - sales) {
-        (sales, 0) => format!("{sales} jogos desejados em promoção"),
-        (0, launches) => format!("{launches} jogos desejados saíram"),
-        (sales, launches) => format!(
-            "{} e {} na Lista de desejos",
-            format::count(launches, "lançamento", "lançamentos"),
-            format::count(sales, "promoção", "promoções")
-        ),
-    };
-    let about = match news {
-        [_, second] => format!("{} e {}", first.title, second.title),
-        [_, second, ..] => format!(
-            "{}, {} e mais {}",
-            first.title,
-            second.title,
-            news.len() - 2
-        ),
-        _ => String::new(),
-    };
-    Some((title, about))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NOW: DateTime<Utc> = DateTime::UNIX_EPOCH;
 
     fn look(key: &str, percent: Option<u8>, is_out: Option<bool>) -> Look {
         Look {
@@ -358,43 +277,46 @@ mod tests {
     fn a_sale_is_told_once_when_it_begins_and_again_when_it_gets_better() {
         let mut news = WishNews::default();
         // Seen for the first time, on sale or not, nothing is new.
-        assert!(news.note(&[look("a", Some(30), None)]).is_empty());
-        assert!(news.note(&[look("a", Some(30), None)]).is_empty());
-        assert_eq!(news.note(&[look("a", Some(50), None)]), ["steam:a"]);
-        assert!(news.sales["steam:a"].is_new);
-        news.dismiss("steam:a");
+        assert!(news.note(&[look("a", Some(30), None)], NOW).is_empty());
+        assert!(news.note(&[look("a", Some(30), None)], NOW).is_empty());
+        assert_eq!(news.note(&[look("a", Some(50), None)], NOW), ["steam:a"]);
+        assert!(news.has_unseen());
+        news.see_all();
+        assert!(!news.has_unseen());
+        // Seen, it is still there for as long as the sale lasts.
+        assert!(news.sales["steam:a"].told.is_some());
         // The same sale, or a smaller one after it, says nothing.
-        assert!(news.note(&[look("a", Some(50), None)]).is_empty());
-        assert!(news.note(&[look("a", Some(20), None)]).is_empty());
-        assert!(!news.sales["steam:a"].is_new);
+        assert!(news.note(&[look("a", Some(50), None)], NOW).is_empty());
+        assert!(news.note(&[look("a", Some(20), None)], NOW).is_empty());
+        assert!(!news.has_unseen());
         // Over, then another.
-        assert!(news.note(&[look("a", Some(0), None)]).is_empty());
-        assert_eq!(news.note(&[look("a", Some(10), None)]), ["steam:a"]);
+        assert!(news.note(&[look("a", Some(0), None)], NOW).is_empty());
+        assert_eq!(news.note(&[look("a", Some(10), None)], NOW), ["steam:a"]);
         // One nobody saw before it ended is not told anymore.
-        news.note(&[look("a", Some(0), None)]);
-        assert!(!news.sales["steam:a"].is_new);
+        news.note(&[look("a", Some(0), None)], NOW);
+        assert!(news.sales["steam:a"].told.is_none());
     }
 
     #[test]
     fn a_price_that_did_not_come_changes_nothing() {
         let mut news = WishNews::default();
-        news.note(&[look("a", Some(0), None)]);
-        assert!(news.note(&[look("a", None, None)]).is_empty());
-        assert_eq!(news.note(&[look("a", Some(40), None)]), ["steam:a"]);
-        assert!(news.note(&[look("a", None, None)]).is_empty());
-        assert!(news.sales["steam:a"].is_new);
+        news.note(&[look("a", Some(0), None)], NOW);
+        assert!(news.note(&[look("a", None, None)], NOW).is_empty());
+        assert_eq!(news.note(&[look("a", Some(40), None)], NOW), ["steam:a"]);
+        assert!(news.note(&[look("a", None, None)], NOW).is_empty());
+        assert!(news.has_unseen());
     }
 
     #[test]
     fn a_launch_is_told_when_the_game_was_awaited() {
         let mut news = WishNews::default();
-        assert!(news.note(&[look("old", None, Some(true))]).is_empty());
-        news.note(&[look("new", None, Some(false))]);
-        assert_eq!(news.note(&[look("new", None, Some(true))]), ["new"]);
+        assert!(news.note(&[look("old", None, Some(true))], NOW).is_empty());
+        news.note(&[look("new", None, Some(false))], NOW);
+        assert_eq!(news.note(&[look("new", None, Some(true))], NOW), ["new"]);
         // Put off at the last moment, and no longer wished for.
-        news.note(&[look("new", None, Some(false))]);
-        assert!(!news.launches["new"].is_new);
-        news.note(&[]);
+        news.note(&[look("new", None, Some(false))], NOW);
+        assert!(news.launches["new"].told.is_none());
+        news.note(&[], NOW);
         assert_eq!(news, WishNews::default());
     }
 
@@ -408,45 +330,5 @@ mod tests {
         assert!(!is_out(month, day("2027-03-31")));
         assert!(is_out(month, day("2027-04-01")));
         assert!(!is_out(Release::coming(), day("2027-04-01")));
-    }
-
-    #[test]
-    fn the_headline_names_one_and_counts_more() {
-        let news = |title: &str, what: What| News {
-            key: String::new(),
-            title: title.into(),
-            what,
-            opens: Opens::Game(1),
-            cover: Cover {
-                title: title.to_owned().into(),
-                url: None,
-                explicit: false,
-                shape: Shape::Tall,
-            },
-        };
-        let sale = |title| {
-            news(
-                title,
-                What::Sale {
-                    percent: 40,
-                    price: "R$ 50,00".into(),
-                },
-            )
-        };
-        let launch = news("Silksong", What::Launch { is_today: true });
-        let told = |list: &[News]| headline(list).unwrap();
-        assert_eq!(
-            told(&[sale("Hades II")]),
-            ("Hades II em promoção".into(), "-40% · R$ 50,00".into())
-        );
-        assert_eq!(told(std::slice::from_ref(&launch)).0, "Silksong sai hoje");
-        assert_eq!(
-            told(&[launch, sale("Hades II"), sale("Celeste")]),
-            (
-                "1 lançamento e 2 promoções na Lista de desejos".into(),
-                "Silksong, Hades II e mais 1".into()
-            )
-        );
-        assert!(headline(&[]).is_none());
     }
 }

@@ -4,7 +4,6 @@ use gpui_kit::Context;
 use uroboros_shared::{AccountList, Game, Platform, PlayStationOffer, PricePoint, StorePrice};
 
 use super::{AppState, PRICES_INTERVAL, flatten};
-use crate::views::wish_news;
 
 impl AppState {
     pub(super) fn watch_prices(&mut self, cx: &mut Context<Self>) {
@@ -29,24 +28,9 @@ impl AppState {
         if self.wish_news != before {
             self.wish_news.save();
         }
-        if fresh.is_empty() {
-            return;
+        if !fresh.is_empty() {
+            Self::tell(fresh, self.wish_news.list(self), cx);
         }
-        let mut found = self.wish_news.list(self);
-        found.retain(|news| fresh.contains(&news.key));
-        cx.notify();
-        // The state is being changed, and a notice reads it.
-        cx.defer(move |cx| wish_news::tell(found, cx));
-    }
-
-    /// The user saw what `key` says, or everything.
-    pub fn dismiss_wish_news(&mut self, key: Option<&str>, cx: &mut Context<Self>) {
-        match key {
-            Some(key) => self.wish_news.dismiss(key),
-            None => self.wish_news.dismiss_all(),
-        }
-        self.wish_news.save();
-        cx.notify();
     }
 
     /// Asks for the Steam prices of the catalogue, then of the Steam wishlist. Prices are a bonus, so

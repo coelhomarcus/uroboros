@@ -24,6 +24,8 @@ use crate::{
 const SHOWN_FOR: Duration = Duration::from_secs(5);
 /// One that took the user long to earn stays longer.
 const TROPHY_SHOWN_FOR: Duration = Duration::from_secs(7);
+/// It waits for an answer.
+const OFFER_SHOWN_FOR: Duration = Duration::from_secs(12);
 /// The same for all, so that several make one column.
 const WIDTH: Pixels = px(360.);
 /// Of the square of the icon, and of the cover that may take its place.
@@ -50,6 +52,8 @@ pub enum Kind {
     Warning,
     Error,
     News,
+    /// Something the user may take with its button.
+    Offer,
 }
 
 /// A button in a toast, such as "Desfazer". Clicking it also dismisses the toast.
@@ -184,6 +188,7 @@ impl Kind {
     fn shown_for(self) -> Duration {
         match self {
             Self::Trophy => TROPHY_SHOWN_FOR,
+            Self::Offer => OFFER_SHOWN_FOR,
             _ => SHOWN_FOR,
         }
     }
@@ -246,6 +251,18 @@ pub fn news(
         window,
         cx,
     );
+}
+
+/// Something the user may want, taken with the button and forgotten without it.
+pub fn offer(
+    message: impl Into<Message>,
+    label: &'static str,
+    take: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let action: Action = (label.into(), Rc::new(take));
+    show(Kind::Offer, message.into(), Some(action), None, window, cx);
 }
 
 pub fn warning(message: impl Into<Message>, window: &mut Window, cx: &mut App) {
@@ -578,7 +595,8 @@ impl Kind {
             Self::Trophy => (IconName::Trophy, theme::GOLD),
             Self::Warning => (IconName::TriangleAlert, theme::GOLD),
             Self::Error => (IconName::X, theme::DANGER),
-            Self::News => (IconName::Tag, theme::SUCCESS),
+            Self::News => (IconName::Bell, theme::SUCCESS),
+            Self::Offer => (IconName::ListPlus, theme::ACCENT),
         }
     }
 

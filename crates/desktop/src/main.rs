@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod album;
+mod anime_news;
 mod api;
 mod backup;
 mod boxes;
@@ -20,6 +21,7 @@ mod logos;
 mod menu;
 mod motion;
 mod nav;
+mod news;
 mod place;
 mod profile;
 mod shell;
@@ -76,7 +78,7 @@ fn main() {
             views::game_box::init(cx);
             toast::init(cx);
             images::init(portrait, cx);
-            views::wish_news::init(cx);
+            views::notices::init(cx);
             AppState::init(config, accounts, cx);
             update::init(cx);
             if let Some(mut requests) = instance::listen() {

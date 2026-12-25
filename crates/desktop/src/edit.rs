@@ -55,6 +55,20 @@ pub enum Edit {
     ReadRemoved(i64),
 }
 
+impl Edit {
+    /// It changes an anime or a record of one.
+    pub fn is_of_anime(&self) -> bool {
+        matches!(
+            self,
+            Self::Anime(_)
+                | Self::AnimeRemoved(_)
+                | Self::Watch(_)
+                | Self::WatchCreated(_)
+                | Self::WatchRemoved(_)
+        )
+    }
+}
+
 impl From<Manga> for Edit {
     fn from(manga: Manga) -> Self {
         Self::Manga(Box::new(manga))

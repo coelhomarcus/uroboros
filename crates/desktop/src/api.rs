@@ -15,15 +15,15 @@ use uroboros_backend::{
 };
 use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime, AnimeInput,
-    AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, Collection,
-    CollectionInput, CollectionTier, CoversSwitched, ErrorBody, FinishedEntry, FinishedInput,
-    FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, GalleryOwner, Game,
-    GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga,
-    MangaInput, MangaResult, MatchReport, MediaArt, MediaKind, MediaSource, MergeGames, NewsItem,
-    PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput,
-    RelatedWork, RemovedAnime, RemovedGame, RemovedManga, SearchResult, Service, ServiceHealth,
-    Showcase, StorePrice, SyncReport, Tier, Translation, TranslationRequest, WatchEntry,
-    WatchInput,
+    AnimeOutlook, AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt,
+    Collection, CollectionInput, CollectionTier, CoversSwitched, ErrorBody, FinishedEntry,
+    FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, GalleryOwner,
+    Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MalStats,
+    Manga, MangaInput, MangaResult, MatchReport, MediaArt, MediaKind, MediaSource, MergeGames,
+    NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry,
+    ReadInput, RelatedWork, RemovedAnime, RemovedGame, RemovedManga, SearchResult, Service,
+    ServiceHealth, Showcase, StorePrice, SyncReport, Tier, Translation, TranslationRequest,
+    WatchEntry, WatchInput,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -205,6 +205,11 @@ impl Api {
     pub async fn mal_stats(self, kind: MediaKind, mal_id: i64) -> ApiResult<MalStats> {
         self.get(&format!("{}/mal/{mal_id}/stats", kind.as_str()))
             .await
+    }
+
+    /// The next episode of these anime of the catalogue, and what continues them.
+    pub async fn anime_outlook(self, ids: Vec<i64>) -> ApiResult<Vec<AnimeOutlook>> {
+        self.with_body(Method::POST, "anime/outlook", &ids).await
     }
 
     /// What AniList says of one anime now.

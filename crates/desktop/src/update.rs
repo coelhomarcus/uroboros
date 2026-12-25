@@ -6,18 +6,12 @@
 
 use std::{env, sync::mpsc, thread, time::Duration};
 
-use crate::widgets::Button;
 use anyhow::Result;
-use gpui_kit::assets::IconName;
 use gpui_kit::{prelude::*, *};
 use tokio::sync::mpsc::unbounded_channel;
 use velopack::{UpdateCheck, UpdateManager, VelopackApp, VelopackAsset, sources::GithubSource};
 
-use crate::{
-    config,
-    state::AppState,
-    widgets::{Glassy as _, leave_app},
-};
+use crate::{config, state::AppState, widgets::leave_app};
 
 const REPOSITORY: &str = "https://github.com/coelhomarcus/uroboros";
 pub const RELEASES: &str = "https://github.com/coelhomarcus/uroboros/releases/latest";
@@ -156,23 +150,6 @@ pub fn restart(window: &mut Window, cx: &mut App) {
     });
 }
 
-/// For the top of the window, once there is something to install.
-pub fn ready_button(cx: &App) -> Option<Button> {
-    let Phase::Ready(version) = phase(cx) else {
-        return None;
-    };
-    Some(
-        Button::new("install-update")
-            .accented()
-            .icon(IconName::CircleArrowUp)
-            .label("Atualizar")
-            .tooltip(format!(
-                "O Uroboros {version} já foi baixado. Clique para reiniciar nele."
-            ))
-            .on_click(|_, window, cx| restart(window, cx)),
-    )
-}
-
 impl Updates {
     fn set_phase(&mut self, phase: Phase, cx: &mut Context<Self>) {
         self.phase = phase;
@@ -243,7 +220,7 @@ fn forget_autostart() {
 fn forget_notices() {
     let key = format!(
         r"Software\Classes\AppUserModelId\{}",
-        crate::views::wish_news::APP_ID
+        crate::views::notices::APP_ID
     );
     windows_registry::CURRENT_USER.remove_tree(key).ok();
 }

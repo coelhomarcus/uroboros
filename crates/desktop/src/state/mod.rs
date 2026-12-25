@@ -1,6 +1,7 @@
 //! The in-memory copy of the library and the actions shared by every screen.
 
 mod actions;
+mod anime;
 mod friends;
 mod game_page;
 mod health;
@@ -25,12 +26,14 @@ use gpui_kit::{
 };
 use uroboros_backend::{Backend, config::ProviderSettings};
 use uroboros_shared::{
-    AccountFriends, AccountProfile, AchievementReport, BoxArt, FinishedEntry, FriendOwner,
-    GalleryImage, GalleryOwner, Game, GameStatus, IntegrationStatus, Library, LogoPlace, NewsItem,
-    PageArt, Platform, PlatformGame, Service, ServiceHealth, Showcase, StorePrice,
+    AccountFriends, AccountProfile, AchievementReport, AnimeOutlook, BoxArt, FinishedEntry,
+    FriendOwner, GalleryImage, GalleryOwner, Game, GameStatus, IntegrationStatus, Library,
+    LogoPlace, NewsItem, PageArt, Platform, PlatformGame, Service, ServiceHealth, Showcase,
+    StorePrice,
 };
 
 use crate::{
+    anime_news::AnimeNews,
     api::{Api, ApiError, ApiResult, Subject, runtime},
     backup,
     config::{self, Config},
@@ -172,6 +175,11 @@ pub struct AppState {
     pub prices_pending: bool,
     /// What is new among the wishes.
     pub wish_news: WishNews,
+    /// The next episode of each anime and what continues it, by its id. Empty until AniList answers.
+    pub outlooks: HashMap<i64, AnimeOutlook>,
+    outlooks_read: anime::Outlooks,
+    /// What is new among the anime.
+    pub anime_news: AnimeNews,
     /// The anime and manga being added from the page of another, by their id on AniList, which gives
     /// no two of them the same.
     pub adding_media: HashSet<i64>,
@@ -256,6 +264,9 @@ impl AppState {
             prices: HashMap::new(),
             prices_pending: false,
             wish_news: WishNews::load(),
+            outlooks: HashMap::new(),
+            outlooks_read: Default::default(),
+            anime_news: AnimeNews::load(),
             adding_media: HashSet::new(),
             relations: HashMap::new(),
             price_history: HashMap::new(),
@@ -291,6 +302,7 @@ impl AppState {
             state.open_catalogue(cx);
             state.watch_friends(cx);
             state.watch_prices(cx);
+            state.watch_anime(cx);
         });
         cx.set_global(GlobalState(state));
     }
@@ -383,6 +395,7 @@ impl AppState {
     /// Applies changes the server confirmed, without reading the library again.
     pub fn apply(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
         let before = self.library.clone();
+        let changes_anime = (edits.iter()).any(Edit::is_of_anime);
         let adds_images = edits
             .iter()
             .any(|edit| matches!(edit, Edit::GalleryImage(_)));
@@ -399,6 +412,9 @@ impl AppState {
         self.forget_old_presentations(&before, cx);
         if adds_images {
             self.load_gallery_icons(cx);
+        }
+        if changes_anime {
+            self.load_outlooks(cx);
         }
         cx.notify();
     }
@@ -471,6 +487,7 @@ impl AppState {
         self.forget_old_presentations(&before, cx);
         self.phase = Phase::Ready;
         self.load_prices(cx);
+        self.load_outlooks(cx);
         self.load_gallery_icons(cx);
     }
 

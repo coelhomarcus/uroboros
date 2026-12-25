@@ -7,6 +7,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::MediaKind;
 
 use super::media::{self, Input as _, Media, Record};
 use crate::{
@@ -17,6 +18,7 @@ use crate::{
         date_field::DateField,
         game_form::{COVER_WIDTH, date_input},
         playthrough_fields::{RatingPicker, playthrough_dates},
+        sequels,
     },
     widgets::{dialog_title, field, form_footer, open_form_dialog, poster},
 };
@@ -240,6 +242,9 @@ impl<M: Media> WatchForm<M> {
                         let message = shown.unwrap_or_else(|| M::TEXT.name.into());
                         let message = message.label(M::TEXT.done).rating(rating);
                         toast::finished(message, window, cx);
+                        if M::KIND == MediaKind::Anime {
+                            sequels::offer(id, cx);
+                        }
                     }
                     Some(_) => toast::success("Registro atualizado", window, cx),
                 }

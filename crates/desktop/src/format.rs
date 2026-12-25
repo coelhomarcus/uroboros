@@ -1,6 +1,6 @@
 //! Text shown to the user, in Brazilian Portuguese.
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc, Weekday};
 use uroboros_shared::{
     AccountList, AnimeFormat, AnimeSeason, AnimeStatus, Completion, DatePrecision, FinishedInput,
     GameStatus, MangaFormat, MangaStatus, Medium, Platform, Provider, Relation, Release,
@@ -38,6 +38,34 @@ pub fn until(release: Release, today: NaiveDate) -> String {
         (DatePrecision::Day, days @ 2..=30) => format!("Em {days} dias"),
         _ => self::release(release),
     }
+}
+
+/// The day an episode airs, as it is said in a sentence: "hoje", "sexta", "12 jan".
+pub fn air_day(airs_on: NaiveDate, today: NaiveDate) -> String {
+    match (airs_on - today).num_days() {
+        ..=0 => "hoje".into(),
+        1 => "amanhã".into(),
+        2..=6 => match airs_on.weekday() {
+            Weekday::Mon => "segunda",
+            Weekday::Tue => "terça",
+            Weekday::Wed => "quarta",
+            Weekday::Thu => "quinta",
+            Weekday::Fri => "sexta",
+            Weekday::Sat => "sábado",
+            Weekday::Sun => "domingo",
+        }
+        .into(),
+        _ => format!("{} {}", airs_on.day(), MONTHS[airs_on.month0() as usize]),
+    }
+}
+
+/// The same with the time: "sexta, 12:30".
+pub fn air_time<Tz: TimeZone<Offset: std::fmt::Display>>(
+    airs_at: DateTime<Tz>,
+    today: NaiveDate,
+) -> String {
+    let day = air_day(airs_at.date_naive(), today);
+    format!("{day}, {}", airs_at.format("%H:%M"))
 }
 
 /// Label for one game.
@@ -689,6 +717,21 @@ mod tests {
         assert!(matches("ABZÛ", "abzu"));
         assert!(matches("心霊物件 | Haunted Property", "心霊"));
         assert!(!matches("Stray", "strays"));
+    }
+
+    #[test]
+    fn names_the_day_an_episode_airs() {
+        // A Thursday.
+        let today = NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        let said = |days| air_day(today + chrono::TimeDelta::days(days), today);
+        assert_eq!(said(0), "hoje");
+        assert_eq!(said(1), "amanhã");
+        assert_eq!(said(2), "sábado");
+        assert_eq!(said(6), "quarta");
+        // The same weekday would be read as today's.
+        assert_eq!(said(7), "31 dez");
+        let airs_at = Utc.with_ymd_and_hms(2026, 12, 25, 15, 5, 0).unwrap();
+        assert_eq!(air_time(airs_at, today), "amanhã, 15:05");
     }
 
     #[test]

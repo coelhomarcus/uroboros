@@ -5,7 +5,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Selectable as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::MediaSource;
+use uroboros_shared::{MediaKind, MediaSource};
 
 use super::media::{self, Input as _, Media, Seen, stand};
 use crate::{
@@ -23,7 +23,7 @@ use crate::{
         edit_media::{self, EditMedia},
         mal, manage,
         media_count::{self, Unit},
-        related,
+        related, sequels,
         watch_form::WatchForm,
     },
     widgets::{
@@ -88,10 +88,16 @@ pub fn render<M: Media>(id: i64, window: &mut Window, cx: &mut App) -> AnyElemen
         },
         gear: gear(&work).into_any_element(),
         synopsis: synopsis::<M>(input),
-        side: [Some(facts::<M>(input)), mal::card(M::KIND, data.mal_id, cx)]
-            .into_iter()
-            .flatten()
-            .collect(),
+        side: [
+            (M::KIND == MediaKind::Anime)
+                .then(|| sequels::next_episode(id, cx))
+                .flatten(),
+            Some(facts::<M>(input)),
+            mal::card(M::KIND, data.mal_id, cx),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         main: [
             Some(history(&work, &entries)),
             Some(related),

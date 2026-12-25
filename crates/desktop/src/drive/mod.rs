@@ -536,18 +536,33 @@ pub fn notice(
     if before.connecting && !now.connecting && now.account.is_some() && now.error.is_none() {
         return Some(Ok("Google Drive conectado"));
     }
-    now.account.as_ref()?;
-    let is_late = |status: &Status| status.failing_since.is_some_and(|since| at - since > LATE);
-    if now.error == Some(Error::Expired) {
-        return (before.error != now.error).then_some(Err(
-            "O acesso ao Google Drive venceu. Conecte de novo em Configurações > Backup.",
-        ));
+    let trouble = trouble(now, at)?;
+    (self::trouble(before, at) != Some(trouble)).then_some(Err(match trouble {
+        Trouble::Expired => {
+            "O acesso ao Google Drive venceu. Conecte de novo em Configurações > Backup."
+        }
+        Trouble::Failing => {
+            "O backup no Google Drive está falhando há dias. Veja em Configurações > Backup."
+        }
+    }))
+}
+
+/// What only the user can fix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    Expired,
+    /// For days: one or two without internet are nothing to interrupt anyone for.
+    Failing,
+}
+
+pub fn trouble(status: &Status, at: DateTime<Utc>) -> Option<Trouble> {
+    status.account.as_ref()?;
+    match status.error.as_ref()? {
+        Error::Expired => Some(Trouble::Expired),
+        _ => (status.failing_since)
+            .is_some_and(|since| at - since > LATE)
+            .then_some(Trouble::Failing),
     }
-    // A day or two without internet is nothing to interrupt anyone for.
-    let had_told = before.error.is_some() && is_late(before);
-    (now.error.is_some() && is_late(now) && !had_told).then_some(Err(
-        "O backup no Google Drive está falhando há dias. Veja em Configurações > Backup.",
-    ))
 }
 
 /// The backup complete, and where what goes beside it is on this computer.

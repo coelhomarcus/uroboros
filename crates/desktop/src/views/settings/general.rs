@@ -10,6 +10,7 @@ use uroboros_backend::sync::BoxPhase;
 use super::{Section, SettingsView, open_folder, section, setting_row};
 use crate::{
     config, format, log,
+    news::Topic,
     state::{AppState, notify_error},
     update,
     widgets::Glassy as _,
@@ -55,27 +56,32 @@ impl SettingsView {
 
 /// What the app tells by itself.
 pub(super) fn notices(cx: &App) -> Section {
-    section("Avisos").child(setting_row(
-        "Lista de desejos",
-        "Avisa quando um jogo desejado entra em promoção ou é lançado. Com o app em segundo plano, \
-         o aviso é do Windows.",
-        Switch::new("wish-news")
-            .checked(!AppState::get(cx).config.quiet_wishes)
-            .on_click(|checked, window, cx| {
-                let quiet_wishes = !*checked;
-                let saved = AppState::global(cx).update(cx, |state, cx| {
-                    state.config.quiet_wishes = quiet_wishes;
-                    if quiet_wishes {
-                        state.dismiss_wish_news(None, cx);
-                    }
-                    cx.notify();
-                    state.config.save()
-                });
-                if let Err(error) = saved {
-                    notify_error(format!("Não foi possível salvar: {error}"), window, cx);
-                }
-            }),
-    ))
+    let config = &AppState::get(cx).config;
+    section("Avisos")
+        .child(setting_row(
+            "Lista de desejos",
+            "Avisa quando um jogo desejado entra em promoção ou é lançado. Com o app em segundo \
+             plano, o aviso é do Windows.",
+            notice_switch("wish-news", Topic::Wishes, !config.quiet_wishes),
+        ))
+        .child(setting_row(
+            "Animes",
+            "Avisa quando sai um episódio do que você está assistindo, quando estreia um que você \
+             quer assistir e quando um que você viu ganha continuação.",
+            notice_switch("anime-news", Topic::Anime, !config.quiet_anime),
+        ))
+}
+
+fn notice_switch(id: &'static str, topic: Topic, is_on: bool) -> Switch {
+    Switch::new(id)
+        .checked(is_on)
+        .on_click(move |checked, window, cx| {
+            let saved =
+                AppState::global(cx).update(cx, |state, cx| state.set_quiet(topic, !*checked, cx));
+            if let Err(error) = saved {
+                notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+            }
+        })
 }
 
 pub(super) fn boxes_switch(cx: &App) -> Switch {

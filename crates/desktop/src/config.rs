@@ -83,6 +83,8 @@ pub struct Config {
     pub manual_updates: bool,
     /// Do not tell when a wish goes on sale or comes out.
     pub quiet_wishes: bool,
+    /// Do not tell when an episode airs or an anime the user watched is continued.
+    pub quiet_anime: bool,
     /// Show covers their source flagged as sexual or violent.
     pub show_explicit_covers: bool,
     /// The page of a game in the colours of the theme only, without those of its art.
