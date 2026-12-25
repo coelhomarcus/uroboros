@@ -10,7 +10,7 @@ use super::{ASSET_BASE, DETAILS_CHUNK, Envelope, NAME, Steam, store::StoreItem};
 use crate::{
     config::SteamCredentials,
     error::{Error, Result},
-    integrations::{AccountGames, fetch_json},
+    integrations::{AccountGames, fetch_json, patience::Patient as _},
 };
 
 /// How errors of the family library are signed, apart from the rest of Steam.
@@ -320,7 +320,7 @@ impl Steam {
                 ("steamid", credentials.steam_id.as_str()),
                 ("appid", app.as_str()),
             ])
-            .send()
+            .send_patiently()
             .await
             .map_err(|e| Error::http(NAME, e))?;
         let unlocked: HashMap<String, i64> = match response.status().as_u16() {

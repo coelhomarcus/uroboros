@@ -9,6 +9,7 @@ mod igdb;
 mod kitsu;
 mod launchbox;
 mod mal;
+mod patience;
 mod playstation;
 mod rawg;
 mod steam;
@@ -908,7 +909,18 @@ async fn fetch_known<T: DeserializeOwned>(
     provider: &'static str,
     request: RequestBuilder,
 ) -> Result<Option<T>> {
-    let response = request.send().await.map_err(|e| Error::http(provider, e))?;
+    fetch_within(provider, request, patience::PATIENCE).await
+}
+
+/// [`fetch_known`], waiting no longer than `patience` when the provider is asked too much.
+async fn fetch_within<T: DeserializeOwned>(
+    provider: &'static str,
+    request: RequestBuilder,
+    patience: Duration,
+) -> Result<Option<T>> {
+    let response = patience::send_within(request, patience)
+        .await
+        .map_err(|e| Error::http(provider, e))?;
     read_known(provider, response).await
 }
 

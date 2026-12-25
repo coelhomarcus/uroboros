@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     error::{Error, Result},
-    integrations::fetch_json,
+    integrations::{fetch_json, patience::Patient as _},
 };
 
 /// What the user reads is in Portuguese, as Steam calls it.
@@ -303,9 +303,12 @@ impl Steam {
         let mut logo_url = None;
         for file in ["logo_2x.png", "logo.png"] {
             let path = format!("steam/apps/{app_id}/{file}");
-            let answer = (self.http.head(format!("{}/{path}", self.files)).send())
-                .await
-                .map_err(|error| Error::http(NAME, error))?;
+            let answer = (self
+                .http
+                .head(format!("{}/{path}", self.files))
+                .send_patiently())
+            .await
+            .map_err(|error| Error::http(NAME, error))?;
             if answer.status().is_success() {
                 logo_url = Some(format!("{ASSET_BASE}/{path}"));
                 break;

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use uroboros_shared::{TimeSource, TimeToBeat};
 
-use super::seconds;
+use super::{patience::Patient as _, seconds};
 use crate::error::{Error, Result};
 
 const NAME: &str = "HowLongToBeat";
@@ -134,7 +134,7 @@ impl Hltb {
                 .header("x-auth-token", &auth.token)
                 .headers(honeypot_headers(&auth))
                 .json(&search_body(&terms, &auth))
-                .send()
+                .send_patiently()
                 .await
                 .map_err(|e| Error::http(NAME, e))?;
             let status = response.status();
@@ -174,7 +174,7 @@ impl Hltb {
             self.http
                 .get(format!("{}{path}/init?t={millis}", self.base)),
         )
-        .send()
+        .send_patiently()
         .await
         .map_err(|e| Error::http(NAME, e))
     }
@@ -206,7 +206,7 @@ impl Hltb {
     async fn text(&self, url: &str) -> Result<String> {
         let response = self
             .site_request(self.http.get(url))
-            .send()
+            .send_patiently()
             .await
             .map_err(|e| Error::http(NAME, e))?;
         if !response.status().is_success() {

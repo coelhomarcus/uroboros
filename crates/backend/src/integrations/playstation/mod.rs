@@ -15,7 +15,7 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 use uroboros_shared::{Platform, PlatformGame};
 
-use super::{AccountGames, Profile, fetch_json};
+use super::{AccountGames, Profile, fetch_json, patience::Patient as _};
 use crate::{
     config::PlayStationCredentials,
     error::{Error, Result},
@@ -204,7 +204,7 @@ impl PlayStation {
                 ("scope", SCOPE),
             ])
             .header(header::COOKIE, format!("npsso={npsso}"))
-            .send()
+            .send_patiently()
             .await
             .map_err(|e| Error::http(NAME, e))?;
         // Sony answers a good and a bad cookie alike with a redirect. Anything else is an outage,

@@ -6,6 +6,7 @@ use reqwest::Client;
 use tokio::sync::{Mutex, OnceCell};
 use uroboros_shared::{BoxArt, BoxImage};
 
+use super::patience::Patient as _;
 use crate::{
     error::{Error, Result},
     matching,
@@ -44,7 +45,7 @@ impl GameTdb {
             .http
             .get(format!("{}/wiitdb.txt?LANG=EN", self.site))
             .timeout(Duration::from_secs(12))
-            .send()
+            .send_patiently()
             .await
             .map_err(failed)?
             .error_for_status()
@@ -68,7 +69,7 @@ impl GameTdb {
             .http
             .head(format!("{}{path}", self.art))
             .timeout(Duration::from_secs(8))
-            .send()
+            .send_patiently()
             .await
             .map_err(|e| Error::http(NAME, e))?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {

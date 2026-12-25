@@ -15,7 +15,7 @@ use super::{Envelope, Library, NAME, Steam, account::OwnedGames};
 use crate::{
     config::SteamCredentials,
     error::{Error, Result},
-    integrations::{Profile, fetch_json},
+    integrations::{Profile, fetch_json, patience::Patient as _},
 };
 
 /// People rarely make friends, and what they are doing is asked apart.
@@ -175,7 +175,7 @@ impl Steam {
                 ("steamid", credentials.steam_id.as_str()),
                 ("relationship", "friend"),
             ])
-            .send()
+            .send_patiently()
             .await
             .map_err(|e| Error::http(NAME, e))?;
         match response.status() {

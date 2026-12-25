@@ -914,3 +914,50 @@ async fn lists_what_a_steam_game_announced() {
     assert_eq!(news[1].title, "Hotfix 2");
     assert_eq!(news[1].image_url, None);
 }
+
+/// A provider asked too much says how long to wait: what it refused is asked again after that, and
+/// neither the user nor the health of the service hears of it.
+#[tokio::test]
+async fn waits_and_asks_again_when_a_provider_is_asked_too_much() {
+    let app = TestApp::new().await;
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "0"))
+        .up_to_n_times(2)
+        .expect(2)
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "Media": { "id": 1, "title": { "romaji": "Cowboy Bebop" } } }
+        })))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    let found: AnimeResult = app
+        .ok(Method::GET, "/api/anime/anilist/1", Value::Null)
+        .await;
+    assert_eq!(found.title, "Cowboy Bebop");
+    let health: Vec<ServiceHealth> = app
+        .ok(Method::GET, "/api/integrations/health", Value::Null)
+        .await;
+    assert!((health.iter()).all(|health| !health.is_failing()));
+}
+
+/// One that asks for longer than anybody would wait has its refusal shown at once.
+#[tokio::test]
+async fn does_not_wait_longer_than_the_user_would() {
+    let app = TestApp::new().await;
+    Mock::given(method("POST"))
+        .and(path("/anilist"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "600"))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    let (status, body) = app
+        .send(Method::GET, "/api/anime/anilist/1", Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(String::from_utf8_lossy(&body).contains("rate limited"));
+}
