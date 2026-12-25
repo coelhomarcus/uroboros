@@ -54,10 +54,13 @@ crates/
     src/sync.rs          Account syncs: on request, and every 2 hours for each configured account.
                          One nobody asked for that changed something says so (`Backend::synced`),
                          and the desktop reads the library again.
-    src/integrations/    One module per provider, each with an overridable base URL.
+    src/integrations/    One module per provider, each with an overridable base URL. A request one refuses
+                         for being asked too much (429) waits as long as it says and is sent again
+                         (`patience.rs`: 20 seconds at most, or a minute for what nobody waits for).
   desktop/   GPUI application.
     src/boxes/           The box of a game in 3D, drawn pixel by pixel on the processor: `case.rs` what
                          it is made of, `solid/` how it looks from any side, `texture.rs` its scans.
+    src/anime_news.rs    What is new among the anime, an episode or a sequel, and what was already told.
     src/api.rs           The calls to the backend, run on a Tokio runtime, awaited from GPUI tasks.
     src/backup.rs        The copies of the catalogue the app makes by itself, and the profile and
                          settings every backup carries beside it (`complete`, `restored`).
@@ -75,24 +78,27 @@ crates/
                          as Steam draws its own: the kit's lines are too small.
     src/nav.rs           The pages, the tab each one belongs to, the sections of the tabs and
                          the history of the arrows.
+    src/news.rs          What `wish_news.rs` and `anime_news.rs` have in common: something told once.
     src/place.rs         Where the main window was left, to open it there again.
     src/profile.rs       Who uses the app: a name and a picture over the accounts.
-    src/shell.rs         The window: the title bar (tabs, and the icons to add a game, open the
-                         friends, the accounts and the settings, what is new in the wishes, and the
-                         activity while something downloads), the sidebar and the page.
+    src/shell.rs         The window: the title bar (tabs, and the icons of what downloads now, to add
+                         a game, of the notices and of the friends, then the picture of the user, whose
+                         menu has the accounts, the settings and reading the catalogue again, also F5)
+                         and the page, beside the sidebar of the settings on theirs.
     src/state/           `AppState` entity: the in-memory copy of the library. `actions.rs` has what
                          the user changes; each other file, one concern (navigation, the page of
-                         a game, prices, matching, friends).
+                         a game, prices, matching, friends, what is coming of the anime).
     src/systems.rs       The systems games are played on, and their icons.
     src/theme.rs         The themes (`Palette`) and typography. Colours come from here, never inline.
     src/toast.rs         The toasts: a `Message` with a title, and a detail, covers or a rating.
     src/update.rs        Updates from the releases on GitHub, installed when the app closes.
     src/widgets/         Covers, stars, chips and other pieces the screens share, one file per kind.
     src/wish_news.rs     What is new among the wishes, a sale or a launch, and what was already told.
-                         `views/wish_news.rs` tells it.
-    src/views/           One module per screen or dialog. `sidebar/` has the bar of the accounts
-                         and of the settings; the diary (`diary.rs`) and the wishes (`wishlist.rs`)
-                         have none and share the head of their walls (`page_head.rs`),
+    src/views/           One module per screen or dialog. `sidebar.rs` has the bar of the settings,
+                         the only page with one; the diary (`diary.rs`) and the wishes (`wishlist.rs`)
+                         share the head of their walls (`page_head.rs`), `platforms.rs` the page of an
+                         account, `notices.rs` the menu of the bell and how news are told,
+                         `record_game.rs` the dialog of "Registrar",
                          `game_page/` the page of a game (`layout.rs` lays it out, `banner.rs` its
                          banner and logo),
                          `friends.rs` a window of its own, `manage.rs` the menu of a game (its gear
@@ -110,7 +116,8 @@ crates/
                          `add_media.rs` the dialog that finds them, `edit_media.rs` the one that
                          changes them, `watch_form.rs` what records one watched or read,
                          `media_count.rs` how far the user got, `media_art.rs` their cover and
-                         banner, and `mal.rs` how MyAnimeList rates one. `anime.rs` and `manga.rs`
+                         banner, `related.rs` what is tied to one, `sequels.rs` what is coming of an
+                         anime, and `mal.rs` how MyAnimeList rates one. `anime.rs` and `manga.rs`
                          only say what each has of its own.
     assets/              `logo.svg` and `logo_24.svg` (pixel art of 16 and 24 pixels) and the
                          `icon.ico` made from them by `examples/render_icon.rs`; `systems/` the icons
@@ -122,6 +129,8 @@ packaging/   `package.ps1` builds the app and packs its installer with Velopack;
              `test-installer.ps1` installs and uninstalls it, only in the CI.
 .github/     `workflows/build.yml`: checks every push to `main` and publishes the tags `vX.Y.Z`.
              Lint and tests use the `ci` profile of `Cargo.toml`; the release build runs beside them.
+             `workflows/audit.yml`: compares the dependencies with the flaws RustSec knows of, when
+             they change and every Monday. `deny.toml` has those that do not reach this app, and why.
 docs/        The owner's source data. Read-only, and never committed: the repository is public.
 ```
 
@@ -134,11 +143,15 @@ backend's to use: the desktop only stores them (Credential Manager) and hands th
 The desktop is divided as Steam is: the tab at the top decides what the page shows. The tabs are
 Perfil, Jogos, Animes and Mangás; the arrow beside each of the last three opens its sections
 (Biblioteca and Galeria, and Lista de desejos in Jogos), and each section, as each tab, returns to the
-page it was left at. The accounts and the settings have a sidebar; every other page takes the whole
-window. A new page goes in `nav::Route`, with its section, or its tab when that has none. The title
-bar has, beside the tabs, a "+" that adds to what is in sight (an anime on Animes, a manga on Mangás,
-a wish on Lista de desejos, else the shelf of the diary open, else the backlog), the friends, the
-accounts and the settings.
+page it was left at. Only the settings have a sidebar; every other page takes the whole window. A new
+page goes in `nav::Route`, with its section, or its tab when that has none. The title bar has, beside
+the tabs, a "+" that adds to what is in sight (an anime on Animes, a manga on Mangás, a wish on Lista de
+desejos, else the shelf of the diary open, else the backlog), the bell of the notices, the friends, and
+the picture of the user, whose menu opens the accounts and the settings.
+
+The bell (`views/notices.rs`) is always there and says how many are not seen yet: what only the user can
+do (install an update, renew the access of PlayStation or of Google Drive), and what is new in the wishes
+and in the anime.
 
 - **Perfil** (`Tab::Profile`): who the user is and what they play, watch and read, on three columns
   (`views/insights/`), as a console lays out its user page: the header, "Jogando agora", "Assistindo
@@ -147,12 +160,15 @@ accounts and the settings.
   each for the games, the anime and the manga. It is the only page of statistics.
 - **Biblioteca** (`Section::Diary`): the catalogue, on one page without a sidebar (`views/diary.rs`), as
   Backloggd shows the games of a profile: a tab for each shelf (`Route::Shelf`) beside "Todos", with
-  "Registrar zerado" at their right, the filters and a wall of covers, which all scroll together.
+  "Registrar" at their right, the filters and a wall of covers, which all scroll together.
   Who the user is, and what it adds up to, is on the profile only. A cover has only the rating
   or where the game stands under it; its name shows under the pointer. "Zerados" is one of the tabs,
   with a cover for each time a game was finished, by year. There is no page for the log. A collection
   shown there keeps the order the user gave it, under its tiers when it is a tier list; both change
-  from the right click on a cover.
+  from the right click on a cover. "Registrar" (`views/record_game.rs`) asks where a game stands, then
+  which one: it starts on the shelf open, and on finished in "Todos", so that recording one takes no
+  more clicks than before. Finished opens the form, which the user still saves; the rest is done at
+  once, with an undo.
 - **Lista de desejos** (`Section::Wishes`): the wishlists of every account and the wishes of the
   catalogue, on one page without a sidebar (`views/wishlist.rs`), laid out as the diary: the tabs
   "Todos", "Em promoção" and "Lançamentos" (`Route::Wishlist`), the filters and a wall of covers. A
@@ -160,7 +176,7 @@ accounts and the settings.
   costs. One of the catalogue opens its page in this tab (`Route::Wished`); any other, the dialog of
   its account (`views/wish_dialog.rs`). The total value of the wishes is at the right of its tabs.
   A wish that goes on sale or comes out is told once: by a toast while the app is in use, by Windows
-  while it is not, and by a bell in the title bar until it is seen. A wish seen for the first time is
+  while it is not, and by the bell of the title bar until it is seen. A wish seen for the first time is
   only noted, never told. **Configurações > Geral** turns it off.
 - **Galeria** (`Section::Gallery`): one in each of Jogos, Animes and Mangás, with only the images the
   user added to what is of that tab, on one page without a sidebar (`views/gallery_page.rs`): the
@@ -172,10 +188,20 @@ accounts and the settings.
   (`views/media_wall.rs`): "Todos" and the shelves Assistindo, Assistidos, Quero assistir, Pausados and
   Abandonados. Each season and each film is an anime of its own, as AniList counts them. Its page
   (`media_page/`) counts the episodes watched; counting the last opens "Registrar assistido", which
-  the user still saves.
+  the user still saves. AniList says when the next episode airs, and what goes on from an anime, which
+  is offered when it is recorded as watched. An episode of one being watched, the first of one the user
+  wants to watch and the sequel of one they watched are told once, as the wishes are, and turned off
+  beside them.
 - **Mangás** (`Tab::Manga`, its library `Section::Manga`): the same for manga, light novels and
   one-shots, on the same screens: Lendo, Lidos, Quero ler, Pausados and Abandonados, and pages that
   count chapters.
+- **Contas** (`Tab::Accounts`, `views/platforms.rs`): a page for each account, opened from the menu of the
+  user, with who they are there and what it adds up to, its lists as tabs and its games, ready to add.
+
+The page of an anime or a manga shows "Obras relacionadas" (`views/related.rs`), as MyAnimeList does: a
+wall of posters with what it was made from, the prequel, the sequel and the rest, each with what it is to
+this one. AniList says it when the page opens and nothing of it is stored. One enters the catalogue only
+with a click.
 
 The cover of an anime or a manga is MyAnimeList's when it has one, as published: AniList crops and
 tints its own, which stay only where MyAnimeList has none or has no Client ID. The tab "Arte" of
@@ -183,7 +209,6 @@ tints its own, which stay only where MyAnimeList has none or has no Client ID. T
 MyAnimeList, Kitsu and AniList, and its banner among those of AniList and Kitsu, or none;
 "Atualizar" keeps what was chosen. **Configurações >
 Catálogo** puts MyAnimeList's cover on every one that still has AniList's.
-- **Contas**: the games of each account, ready to add.
 
 A game opens in the tab it was clicked in. Its page has no button back: the arrows of the title bar
 are the way back.
@@ -229,9 +254,10 @@ size and other languages. The viewer turns to the front, the spine and the back,
 
 A theme is a `Scheme` of the config and its `Palette`, chosen in **Configurações > Aparência** by a
 small picture of the app in it (`theme::swatch`), where the name of the app in the title bar is also
-turned off; "Carbon Dark" is the default. There are twelve, all dark, and a test refuses one whose
-text cannot be read. Text over glass of the primary colour is `theme::STRONG`: how much of that colour
-the glass takes (`glow`) is set by each theme, since white lets the text be read only when faint.
+turned off; "Carbon Dark" is the default. There are thirteen, all dark, and a test refuses one whose
+text cannot be read. A theme may bring the colours of the shelves too (`Shelves`), as "Backloggd" does.
+Text over glass of the primary colour is `theme::STRONG`: how much of that colour the glass takes
+(`glow`) is set by each theme, since white lets the text be read only when faint.
 
 ## Domain rules
 
@@ -307,7 +333,7 @@ the glass takes (`glow`) is set by each theme, since white lets the text be read
 | RAWG          | Alternative heroes: page art and screenshots (no covers, logos or icons) | `RAWG_API_KEY`                |
 | HowLongToBeat | Time to beat when IGDB has none                              | None (private site API, renamed at times) |
 | DeepL         | Descriptions in Portuguese, on request                       | `DEEPL_API_KEY`                           |
-| AniList       | Anime and manga: search, covers, banners, episodes, chapters, authors | None                             |
+| AniList       | Anime and manga: search, covers, banners, episodes, chapters, authors, next episodes, related works | None                             |
 | MyAnimeList   | A second source of anime and manga, their covers as published, the search when AniList fails, score and rank | `MAL_CLIENT_ID` (optional) |
 | Kitsu         | More covers of anime and manga, and banners, found by their id on MyAnimeList or AniList | None |
 
@@ -339,8 +365,8 @@ whether it works: the backend keeps when each service last answered and last fai
   (menus, dialogs, toasts) is `frosted`, which hides what is behind it since GPUI does not blur, and
   what leads or is on is tinted with the colour of the theme (`accent`). No button is left bare: each
   is `.glassy()` (`widgets::Glassy`), but the action a page or a dialog leads with, which is
-  `.accented()`. The icons of the title bar are `.glassy()` too (`widgets::bar_button`); only its arrows
-  are ghosts. Buttons have two sizes: the kit's own in pages, cards and dialogs, and `.small()` only
+  `.accented()`. Only the title bar has bare ones, its arrows and its icons (`widgets::bar_button`), which
+  light up under the pointer and stay lit while what they open is in sight. Buttons have two sizes: the kit's own in pages, cards and dialogs, and `.small()` only
   where room is short (the title bar, toasts, tiles and the window of friends). No `.xsmall()`.
 - A dialog with something to fill in opens with `open_form_dialog`, which knows whether it has
   something not saved and asks before it is lost, and what closes the app goes through `leave_app`,
@@ -419,7 +445,7 @@ UROBOROS_CONFIG_DIR=/tmp/uroboros-dev cargo run -p uroboros-desktop
 - Everything is in `%LOCALAPPDATA%\Uroboros`, beside `images\`: `config.json` (theme, title bar,
   where the windows were left, profiles, whose picture is copied into `profile\`, and the groups of
   games told apart from duplicates); `uroboros.db`, the catalogue; `drive.json`, what was last sent to
-  Google Drive; `wishes.json`, what each wish was like when last seen;
+  Google Drive; `wishes.json` and `anime.json`, what each wish and anime was like when last seen;
   `backups\`, the copies made once a day and around a restore (`backup.rs`, the last 14), never
   of an empty catalogue; and `logs\`, what went wrong, a file a day (`log.rs`, the last 7). The
   files of the launcher it once was (`sessions.json`, `downloads.json`, `icons\`) are left alone and

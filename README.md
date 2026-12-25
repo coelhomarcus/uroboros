@@ -38,16 +38,19 @@ Each tab at the top is a part of the app:
   - **Galeria**: the images you added to your games.
 - **Animes** and **Mangás**: the same for what you watch and read, light novels included. You add each
   by hand, found on AniList or MyAnimeList, count the episodes, chapters or volumes on its page, and
-  record each time you got to the end. Each tab has a gallery of its own.
+  record each time you got to the end. The page of each says when the next episode airs and what is
+  tied to it: what it was made from, the prequel, the sequel and the rest, one click away from your
+  list. Each tab has a gallery of its own.
 
 The page of a game is laid out as in the library of Steam: its banner and logo, which you can change
 and place, its shelf in your diary and the button to record it finished where Steam has "Jogar",
 your achievements, its news and the play time your accounts report. Uroboros is not a launcher: it
 does not start, install or download games.
 
-The title bar has, beside the tabs, a button that adds to the tab in sight, **Amigos**, a small window
-with who is online on Steam and PlayStation and what they are playing, **Contas**, with the games of
-your accounts ready to add, and the settings.
+The title bar has, beside the tabs, a button that adds to the tab in sight, a bell with what is new (a
+wish on sale or out, an episode, a sequel), **Amigos**, a small window with who is online on Steam and
+PlayStation and what they are playing, and your picture, whose menu opens each of your accounts, with
+its games ready to add, and the settings.
 
 ## What it supports
 
@@ -70,7 +73,7 @@ should, not before. Every integration is optional and is set up in **Configuraç
 | SteamGridDB   | Other covers, banners and logos                      | A free key |
 | RAWG          | Other banners: page art and screenshots              | A free key |
 | HowLongToBeat | Time to beat when IGDB has none                      | Nothing    |
-| AniList       | Anime and manga: search, details, covers and banners | Nothing    |
+| AniList       | Anime and manga: search, details, covers, banners, next episodes and related works | Nothing    |
 | MyAnimeList   | The same, with its covers as published, scores and ranks | A free Client ID (optional) |
 | Kitsu         | More covers and banners of anime and manga           | Nothing    |
 | DeepL         | Descriptions in Portuguese, on request               | A key (the free plan is enough) |
