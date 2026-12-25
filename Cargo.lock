@@ -7773,7 +7773,7 @@ dependencies = [
 
 [[package]]
 name = "uroboros-backend"
-version = "0.38.0"
+version = "0.39.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -7797,7 +7797,7 @@ dependencies = [
 
 [[package]]
 name = "uroboros-desktop"
-version = "0.38.0"
+version = "0.39.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7832,7 +7832,7 @@ dependencies = [
 
 [[package]]
 name = "uroboros-shared"
-version = "0.38.0"
+version = "0.39.0"
 dependencies = [
  "chrono",
  "serde",
