@@ -10,7 +10,7 @@ use crate::{
     format, images,
     menu::{Dropdown, Menu, MenuItem},
     state::AppState,
-    widgets::{Glassy as _, bar_activity_button},
+    widgets::bar_activity_button,
 };
 
 /// One line of the menu: what runs, and the icon it goes with.
@@ -99,9 +99,7 @@ pub fn button(cx: &App) -> Option<impl IntoElement + use<>> {
         Dropdown::new(
             "activity",
             |is_open| {
-                bar_activity_button()
-                    .glassy_open(is_open)
-                    .when(!is_open, |button| button.tooltip("Em andamento"))
+                bar_activity_button(is_open).when(!is_open, |button| button.tooltip("Em andamento"))
             },
             |_, cx| {
                 let lines = running(cx);

@@ -13,10 +13,10 @@ use uroboros_shared::GalleryOwner;
 use crate::{
     grow::grow,
     images::{Cache, ImageSize, Picture},
-    shell::game_page_width,
+    shell::page_width,
     theme::{self, TypeScale as _, color},
     views::{captures, tiles::PAGE_PADDING},
-    widgets::{Button, Glassy as _, aspect_ratio, no_art, panel, placeholder, whole_poster},
+    widgets::{Button, Glassy as _, aspect_ratio, no_art, panel, placeholder, texel, whole_poster},
 };
 
 /// Past this the lines of text are too long to follow. Only the banner goes on to the edges.
@@ -60,8 +60,18 @@ pub struct Parts {
     pub main: Vec<Div>,
 }
 
+/// Width of the column that says what the user made of it.
+pub fn main_width(window: &Window) -> Pixels {
+    let page = page_width(window);
+    let inner = page.min(MAX_PAGE) - PAGE_PADDING * 2.;
+    match page >= WIDE_PAGE {
+        true => inner - COVER - COLUMN_GAP,
+        false => inner,
+    }
+}
+
 pub fn layout(parts: Parts, window: &mut Window, cx: &mut App) -> AnyElement {
-    let page = game_page_width(window, cx);
+    let page = page_width(window);
     let is_wide = page >= WIDE_PAGE;
     let scroll = window.use_keyed_state(
         SharedString::from(format!("{}-scroll", parts.key)),
@@ -119,27 +129,10 @@ pub fn layout(parts: Parts, window: &mut Window, cx: &mut App) -> AnyElement {
         .gap_4()
         .child(names)
         .child(synopsis(&parts.key, parts.synopsis, window, cx));
-    // Wide, the cover goes up over the banner and the name stands beside it, under the banner.
-    let head = match is_wide {
-        true => h_flex()
-            .items_start()
-            .gap(COLUMN_GAP)
-            .child(div().flex_none().mt(-OVER_BANNER).child(left))
-            .child(about.pt_6()),
-        false => v_flex()
-            .gap_6()
-            .child(div().mt(-OVER_BANNER).child(left))
-            .child(about),
-    };
     let side = v_flex().flex_none().gap_4().children(parts.side);
     // The images the user added come under what they wrote. They ease in when the first is added.
     let owner = parts.owner;
-    let inner = page.min(MAX_PAGE) - PAGE_PADDING * 2.;
-    let main_width = match is_wide {
-        true => inner - COVER - COLUMN_GAP,
-        false => inner,
-    };
-    let images = captures::section(owner, main_width, cx);
+    let images = captures::section(owner, main_width(window), cx);
     let images = grow(
         SharedString::from(format!("{}-captures", parts.key)),
         div().children(images.map(|images| images.pb(SECTION_GAP))),
@@ -151,13 +144,35 @@ pub fn layout(parts: Parts, window: &mut Window, cx: &mut App) -> AnyElement {
         .min_w_0()
         .children(parts.main)
         .child(images);
+    let left = div().flex_none().mt(-OVER_BANNER).child(left);
+    // Wide, the cover goes up over the banner and the name stands beside it, under the banner. Each
+    // column goes on by itself, so that a short synopsis leaves no hole beside what is under the
+    // cover.
     let body = match is_wide {
         true => h_flex()
             .items_start()
             .gap(COLUMN_GAP)
-            .child(side.w(COVER))
-            .child(main),
-        false => v_flex().gap_6().child(main).child(side),
+            .child(
+                v_flex()
+                    .flex_none()
+                    .gap_6()
+                    .child(left)
+                    .child(side.w(COVER)),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_8()
+                    .child(about.flex_none().pt_6())
+                    .child(main.flex_none()),
+            ),
+        false => v_flex()
+            .gap_6()
+            .child(left)
+            .child(about.flex_none())
+            .child(main.flex_none())
+            .child(side),
     };
     let centered = || {
         div()
@@ -180,12 +195,7 @@ pub fn layout(parts: Parts, window: &mut Window, cx: &mut App) -> AnyElement {
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
-                .child(
-                    v_flex()
-                        .child(banner)
-                        .child(centered().child(head))
-                        .child(centered().pt_8().pb_16().child(body)),
-                ),
+                .child(v_flex().child(banner).child(centered().pb_16().child(body))),
         )
         .vertical_scrollbar(&scroll)
         .into_any_element()
@@ -247,14 +257,15 @@ fn banner(parts: &Parts, width: Pixels, height: Pixels, cx: &mut App) -> Div {
     // As wide as the page, cut at the top and bottom: faces are mostly in the upper part.
     let drawn = (width / aspect_ratio(&image)).max(height);
     let top = ((height - drawn) * 0.35).min(px(0.));
+    let edge = texel(&image, width);
     let shade = color(theme::BACKGROUND);
     frame
         .child(
             img(image)
                 .absolute()
-                .left_0()
+                .left(-edge)
                 .top(top)
-                .w(width)
+                .w(width + edge * 2.)
                 .h(drawn)
                 .object_fit(ObjectFit::Cover),
         )

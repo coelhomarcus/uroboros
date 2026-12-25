@@ -210,14 +210,9 @@ impl Tab {
         Self::Accounts,
     ];
 
-    /// Those named at the top. The accounts are looked at now and then, so they open from an icon
-    /// beside the gear instead.
+    /// Those named at the top. The accounts are looked at now and then, so they open from the
+    /// menu of the user instead.
     pub const NAMED: [Self; 4] = [Self::Profile, Self::Games, Self::Anime, Self::Manga];
-
-    /// The walls of covers have the whole window.
-    pub fn has_sidebar(self) -> bool {
-        self == Self::Accounts
-    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -556,15 +551,12 @@ mod tests {
             Tab::NAMED,
             [Tab::Profile, Tab::Games, Tab::Anime, Tab::Manga]
         );
-        assert!(!Tab::Games.has_sidebar() && !Tab::Anime.has_sidebar());
-        assert!(!Tab::Manga.has_sidebar());
         let mut history = History::default();
         let shelf = Route::Shelf(super::Shelf::Playing);
         history.leave(shelf);
         history.leave(Route::Profile);
         assert_eq!(history.target(Tab::Games, Route::Settings), shelf);
         assert_eq!(history.target(Tab::Profile, shelf), Route::Profile);
-        assert!(!Tab::Profile.has_sidebar());
     }
 
     #[test]

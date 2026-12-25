@@ -43,6 +43,8 @@ pub type Measured = Rc<Cell<Bounds<Pixels>>>;
 pub struct Menu {
     entries: Vec<Entry>,
     min_width: Option<Pixels>,
+    /// Read rather than chosen from, so it takes more of the window.
+    is_tall: bool,
 }
 
 enum Entry {
@@ -64,6 +66,11 @@ impl Menu {
 
     pub fn min_w(mut self, width: Pixels) -> Self {
         self.min_width = Some(width);
+        self
+    }
+
+    pub fn tall(mut self) -> Self {
+        self.is_tall = true;
         self
     }
 
@@ -138,6 +145,10 @@ impl FluentBuilder for Menu {}
 /// A line that does something.
 pub struct MenuItem {
     label: SharedString,
+    /// Under the label, for a line that tells something.
+    detail: Option<SharedString>,
+    /// A dot at its end.
+    is_unread: bool,
     icon: Box<Icon>,
     /// Drawn in place of the icon, such as the icon of a game.
     picture: Option<Picture>,
@@ -149,6 +160,8 @@ impl MenuItem {
     pub fn new(label: impl Into<SharedString>, icon: impl Into<Icon>) -> Self {
         Self {
             label: label.into(),
+            detail: None,
+            is_unread: false,
             icon: Box::new(icon.into()),
             picture: None,
             checked: false,
@@ -156,7 +169,17 @@ impl MenuItem {
         }
     }
 
-    /// Shows a picture of 16 points where the icon would be.
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn unread(mut self, is_unread: bool) -> Self {
+        self.is_unread = is_unread;
+        self
+    }
+
+    /// Shows a picture where the icon would be: of 16 points, or taller beside a detail.
     pub fn picture(mut self, picture: impl Fn(&mut App) -> AnyElement + 'static) -> Self {
         self.picture = Some(Rc::new(picture));
         self
@@ -742,10 +765,17 @@ impl MenuView {
             None => None,
         };
         let row = self.rows[index].clone();
+        let (detail, is_unread) = match entry {
+            Entry::Item(item) => (item.detail.clone(), item.is_unread),
+            _ => (None, false),
+        };
         h_flex()
             .id(index)
             .flex_none()
-            .h(theme::MENU_ROW)
+            .h(match detail {
+                Some(_) => theme::MENU_DETAILED_ROW,
+                None => theme::MENU_ROW,
+            })
             .px_2p5()
             .gap_2p5()
             .rounded(theme::RADIUS_SM)
@@ -791,7 +821,28 @@ impl MenuView {
                     .text_color(color(tint))
                     .into_any_element(),
             })
-            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child(label.clone()))
+                    .children(detail.map(|detail| {
+                        div()
+                            .truncate()
+                            .text_step(theme::CAPTION)
+                            .text_color(color(theme::MUTED))
+                            .child(detail)
+                    })),
+            )
+            .when(is_unread, |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .size(px(7.))
+                        .rounded_full()
+                        .bg(color(theme::ACCENT)),
+                )
+            })
             .when(checked, |row| {
                 row.child(
                     Icon::new(IconName::Check)
@@ -821,6 +872,12 @@ fn menu_height(height: Pixels) -> Pixels {
         .max(theme::MENU_ROW)
 }
 
+fn tall_menu_height(height: Pixels) -> Pixels {
+    theme::MENU_TALL_HEIGHT
+        .min(height * 0.7)
+        .max(theme::MENU_ROW)
+}
+
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let time = crate::motion::duration(cx, crate::motion::FAST);
@@ -843,7 +900,11 @@ impl Render for MenuView {
             .map(|index| self.line(index, cx))
             .collect();
         // A long one scrolls instead of leaving the window.
-        let room = menu_height(window.viewport_size().height);
+        let height = window.viewport_size().height;
+        let room = match self.menu.is_tall {
+            true => tall_menu_height(height),
+            false => menu_height(height),
+        };
         let list = v_flex()
             .id("menu-lines")
             .max_h(room - (PADDING + theme::HAIRLINE) * 2.)

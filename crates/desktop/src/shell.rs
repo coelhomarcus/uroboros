@@ -1,4 +1,4 @@
-//! Window frame: the tabs at the top, the sidebar of the current one and its page.
+//! Window frame: the bar at the top and the page, beside the tabs of the settings on theirs.
 
 use crate::widgets::Button;
 use std::{
@@ -15,11 +15,14 @@ use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Anime, GameStatus, Manga, Platform};
 
 use crate::{
+    format,
+    hint::Hint as _,
     images,
     menu::{Dropdown, Menu, MenuItem},
     nav::{Route, Section, Shelf, Tab},
     place::{self, Place},
-    state::{AppState, Phase, notify_error},
+    profile,
+    state::{AppState, Phase, SettingsTab, notify_error},
     theme::{self, TypeScale as _, color},
     toast, update,
     views::{
@@ -29,15 +32,14 @@ use crate::{
         friends, game_box, game_page, media_page,
         media_wall::{MediaWall, shelf_in_sight},
         page_head,
-        platforms::PlatformView,
+        platforms::{self, PlatformView},
         settings::SettingsView,
-        sidebar::{self, Sidebar},
-        tiles,
+        sidebar, tiles,
         wishlist::WishlistView,
     },
     widgets::{
-        Glassy as _, REFRESH_TURN, Shape, bar_button, bar_icons, bar_reload_button, empty_state,
-        icon_only, pressed, sheen,
+        Glassy as _, REFRESH_TURN, Shape, bar_button, empty_state, icon_only, platform_icon,
+        pressed, profile_picture, sheen,
     },
 };
 
@@ -55,17 +57,9 @@ const BRAND_INSET: Pixels = if cfg!(target_os = "macos") {
 /// memory. One that comes back at once keeps them.
 const UNSEEN_FOR: Duration = Duration::from_secs(10);
 
-/// Width of a screen beside the sidebar. The screens lay themselves out from it.
+/// Width of the page of a game, an anime or a manga, which lays itself out from it: the whole window.
 pub fn page_width(window: &Window) -> Pixels {
-    window.viewport_size().width - sidebar::WIDTH
-}
-
-/// Width of the page of a game, which has the whole window where there is no sidebar.
-pub fn game_page_width(window: &Window, cx: &App) -> Pixels {
-    match AppState::get(cx).route.tab() {
-        Some(tab) if !tab.has_sidebar() => window.viewport_size().width,
-        _ => page_width(window),
-    }
+    window.viewport_size().width
 }
 
 /// Drawn at [`LOGO_SIZE`], one pixel of the logo for each of the screen.
@@ -79,7 +73,6 @@ const LOGO_SIZE: Pixels = px(24.);
 pub struct Shell {
     /// Takes the focus on a click outside any field, so the field lets go of it.
     focus_handle: FocusHandle,
-    sidebar: Entity<Sidebar>,
     diary: Entity<DiaryView>,
     wishlist: Entity<WishlistView>,
     anime: Entity<MediaWall<Anime>>,
@@ -106,7 +99,7 @@ fn navigation_blocked(window: &mut Window, cx: &mut App) -> bool {
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let main = window.window_handle().window_id();
-        let shortcuts = cx.observe_keystrokes(move |_, event, window, cx| {
+        let shortcuts = cx.observe_keystrokes(move |this, event, window, cx| {
             if window.window_handle().window_id() != main || navigation_blocked(window, cx) {
                 return;
             }
@@ -121,6 +114,7 @@ impl Shell {
                 {
                     AppState::back(cx);
                 }
+                "f5" => this.reload(window, cx),
                 "left" if key.modifiers.alt => AppState::back(cx),
                 "right" if key.modifiers.alt => AppState::forward(cx),
                 _ => {}
@@ -137,7 +131,6 @@ impl Shell {
         });
         Self {
             focus_handle: cx.focus_handle(),
-            sidebar: cx.new(|_| Sidebar::default()),
             diary: cx.new(|cx| DiaryView::new(window, cx)),
             wishlist: cx.new(|cx| WishlistView::new(window, cx)),
             anime: cx.new(|cx| MediaWall::new(window, cx)),
@@ -232,18 +225,10 @@ impl Shell {
                 .disabled(!can_go_forward)
                 .on_click(|_, _, cx| AppState::forward(cx)),
             );
-        let settings = bar_button("settings", bar_icons::SETTINGS)
-            .glassy_open(route == Route::Settings)
-            .tooltip("Configurações")
-            .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx));
-        let accounts = bar_button("accounts", bar_icons::ACCOUNTS)
-            .glassy_open(route.tab() == Some(Tab::Accounts))
-            .tooltip("Contas")
-            .on_click(|_, _, cx| AppState::open_tab(Tab::Accounts, cx));
         let add = (state.phase == Phase::Ready).then(|| {
             let wishes = route.section() == Some(Section::Wishes);
             let tab = route.tab();
-            bar_button("add-game", bar_icons::ADD)
+            bar_button("add-game", IconName::Plus, false)
                 .tooltip(match tab {
                     Some(Tab::Anime) => "Adicionar anime",
                     Some(Tab::Manga) => "Adicionar mangá",
@@ -257,9 +242,6 @@ impl Shell {
                     _ => add_game(wishes, window, cx),
                 })
         });
-        let reload = bar_reload_button(self.reloading)
-            .tooltip("Recarregar o catálogo")
-            .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx)));
         TitleBar::new()
             .window_controls(false)
             .h(TITLE_BAR_HEIGHT)
@@ -290,17 +272,93 @@ impl Shell {
                     .occlude()
                     .flex_none()
                     .pr_2()
-                    .gap_2()
+                    .gap_1()
                     .children(update::ready_button(cx))
                     .children(crate::views::activity::button(cx))
-                    .children(crate::views::wish_news::button(cx))
-                    .child(reload)
                     .children(add)
+                    .children(crate::views::wish_news::button(cx))
                     .children(friends::open_button(cx))
-                    .child(accounts)
-                    .child(settings),
+                    .child(self.me(cx)),
             )
             .children(window_buttons(window, cx))
+    }
+
+    /// The picture of the user, over what is theirs and opened now and then: the accounts, the profile
+    /// and the settings.
+    fn me(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let state = AppState::get(cx);
+        let route = state.route;
+        let shown = profile::shown(&profile::current(&state.config), &state.profiles);
+        let picture = profile_picture(&shown, cx);
+        let is_here = route == Route::Settings || route.tab() == Some(Tab::Accounts);
+        let shell = cx.entity().downgrade();
+        Dropdown::new(
+            "me",
+            move |is_open| {
+                let is_lit = is_open || is_here;
+                h_flex()
+                    .id("me")
+                    .h(px(28.))
+                    .pl_1()
+                    .pr_1p5()
+                    .gap_1()
+                    .rounded(theme::RADIUS_SM)
+                    .cursor_pointer()
+                    .text_color(color(if is_lit { theme::STRONG } else { theme::MUTED }))
+                    .when(is_lit, |this| this.bg(sheen()))
+                    .hover(|this| this.bg(sheen()).text_color(color(theme::STRONG)))
+                    .when(!is_open, |this| this.hint("Contas e configurações"))
+                    .child(div().size(px(22.)).flex_none().child(picture))
+                    .child(Icon::new(IconName::ChevronDown).size(px(14.)))
+            },
+            move |_, cx| {
+                let route = AppState::get(cx).route;
+                let accounts = [Platform::Steam, Platform::Playstation, Platform::Vndb];
+                let menu = Menu::new().tall().min_w(px(270.)).header("Contas");
+                let menu = accounts.into_iter().fold(menu, |menu, platform| {
+                    let page = Route::Platform(platform);
+                    let is_expired = platform == Platform::Playstation
+                        && AppState::get(cx).integrations.playstation_expired;
+                    let standing = match is_expired {
+                        true => "O acesso venceu".to_owned(),
+                        false => platforms::standing(platform, AppState::get(cx)),
+                    };
+                    menu.item(
+                        MenuItem::new(format::platform(platform), platform_icon(platform))
+                            .detail(standing)
+                            .unread(is_expired)
+                            .picture(move |cx| {
+                                div()
+                                    .flex_none()
+                                    .size(px(32.))
+                                    .child(platforms::picture(platform, cx))
+                                    .into_any_element()
+                            })
+                            .checked(route == page)
+                            .on_click(move |_, cx| AppState::navigate(page, cx)),
+                    )
+                });
+                let shell = shell.clone();
+                menu.separator()
+                    .item(
+                        MenuItem::new("Editar perfil", IconName::UserPen)
+                            .on_click(|_, cx| AppState::open_settings(SettingsTab::Profile, cx)),
+                    )
+                    .item(
+                        MenuItem::new("Configurações", IconName::Settings)
+                            .checked(route == Route::Settings)
+                            .on_click(|_, cx| AppState::navigate(Route::Settings, cx)),
+                    )
+                    .item(
+                        MenuItem::new("Recarregar o catálogo (F5)", IconName::RefreshCw).on_click(
+                            move |window, cx| {
+                                shell.update(cx, |this, cx| this.reload(window, cx)).ok();
+                            },
+                        ),
+                    )
+            },
+        )
+        .anchor(Anchor::TopRight)
     }
 
     /// Reads the catalogue again because the user asked, and says how it went.
@@ -354,7 +412,10 @@ impl Shell {
                 (_, Some(Section::Wishes)) => {
                     page_head::skeleton(Shape::Tall, window).into_any_element()
                 }
-                _ => tiles::skeleton(window).into_any_element(),
+                (Some(Tab::Accounts), _) if let Route::Platform(platform) = route => {
+                    platforms::skeleton(platform, window).into_any_element()
+                }
+                _ => page_head::skeleton(Shape::Portrait, window).into_any_element(),
             },
             Phase::Failed(message) => {
                 empty_state(IconName::ServerOff, "Catálogo indisponível", message)
@@ -535,7 +596,9 @@ impl Render for Shell {
                     .items_start()
                     .relative()
                     .overflow_hidden()
-                    .child(self.sidebar.clone())
+                    .when(route == Route::Settings, |this| {
+                        this.child(sidebar::settings(cx))
+                    })
                     .child(
                         div()
                             .flex_1()

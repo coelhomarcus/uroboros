@@ -13,11 +13,11 @@ use super::layout::{Room, centered};
 use crate::{
     api::Subject,
     images::{Cache, ImageSize, Picture},
-    shell::game_page_width,
+    shell::page_width,
     state::{AppState, Loaded, save_logo_place},
     theme::{self, TypeScale as _, color},
     views::{manage, tiles::PAGE_PADDING},
-    widgets::{Glassy as _, aspect_ratio, no_art, placeholder},
+    widgets::{Glassy as _, aspect_ratio, no_art, placeholder, texel},
 };
 
 /// Height over width of the banners Steam and SteamGridDB have.
@@ -135,8 +135,8 @@ enum Backdrop {
 }
 
 /// Only the window decides it. Taken from the image, the page would jump down as soon as it loaded.
-pub(crate) fn height(window: &Window, cx: &App) -> Pixels {
-    (game_page_width(window, cx) * SHAPE)
+pub(crate) fn height(window: &Window) -> Pixels {
+    (page_width(window) * SHAPE)
         .min(window.viewport_size().height * SHARE)
         .max(MIN_HEIGHT)
         .round()
@@ -151,8 +151,8 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    let width = game_page_width(window, cx);
-    let height = height(window, cx);
+    let width = page_width(window);
+    let height = height(window);
     let backdrop = art.backdrop(cx);
     let is_loading = matches!(backdrop, Backdrop::Loading);
     let image = match backdrop {
@@ -262,10 +262,10 @@ pub(super) fn render(
                 .when(t < 1., |el| {
                     el.children(
                         crate::images::preview(&image, cx)
-                            .map(|img_data| laid(img(img_data).opacity(1. - t * t), bounds)),
+                            .map(|preview| laid(preview, width, bounds).opacity(1. - t * t)),
                     )
                 })
-                .child(laid(img(image).opacity(t), bounds))
+                .child(laid(image, width, bounds).opacity(t))
         }))
         .when(is_named, |this| {
             let black = color(theme::BACKGROUND);
@@ -297,12 +297,13 @@ fn lay(ratio: f32, width: Pixels, height: Pixels, shift: f32) -> (Pixels, Pixels
     (whole, (height - whole) * shift)
 }
 
-fn laid(image: Img, (whole, top): (Pixels, Pixels)) -> Img {
-    image
+fn laid(image: Arc<RenderImage>, width: Pixels, (whole, top): (Pixels, Pixels)) -> Img {
+    let edge = texel(&image, width);
+    img(image)
         .absolute()
         .top(top)
-        .left_0()
-        .w_full()
+        .left(-edge)
+        .w(width + edge * 2.)
         .h(whole)
         .object_fit(ObjectFit::Cover)
 }
@@ -473,13 +474,10 @@ pub(super) fn glow(art: &Art, bar: Pixels, window: &Window, cx: &mut App) -> Opt
         Backdrop::Blur(image) => (image, BLUR_SHIFT),
         Backdrop::Loading | Backdrop::None => return None,
     };
-    let height = height(window, cx);
-    let (whole, top) = lay(
-        aspect_ratio(&image),
-        game_page_width(window, cx),
-        height,
-        shift,
-    );
+    let height = height(window);
+    let width = page_width(window);
+    let (whole, top) = lay(aspect_ratio(&image), width, height, shift);
+    let edge = texel(&image, width);
     let strip = height * STRIP;
     let stretch = (bar + GLOW) / strip;
     let black = color(theme::BACKGROUND);
@@ -495,8 +493,8 @@ pub(super) fn glow(art: &Art, bar: Pixels, window: &Window, cx: &mut App) -> Opt
                 img(image)
                     .absolute()
                     .top((top - (height - strip)) * stretch)
-                    .left_0()
-                    .w_full()
+                    .left(-edge)
+                    .w(width + edge * 2.)
                     .h(whole * stretch)
                     .object_fit(ObjectFit::Fill),
             )

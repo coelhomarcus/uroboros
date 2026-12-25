@@ -21,6 +21,7 @@ use crate::{
     profile,
     state::AppState,
     theme::{self, TypeScale as _, color},
+    views::tiles::PAGE_PADDING,
     widgets::{self, Button, Glassy as _, panel, section_title},
 };
 use stats::Stats;
@@ -34,7 +35,6 @@ fn detail(s: impl Into<SharedString>) -> Div {
 }
 
 const GUTTER: Pixels = px(16.);
-const MARGIN: Pixels = px(32.);
 /// Wider than this the columns stop growing and the page is centred: a card of a third of a wide
 /// screen would only spread its few lines out.
 const MAX_WIDTH: Pixels = px(1600.);
@@ -50,7 +50,7 @@ struct Grid {
 
 impl Grid {
     fn new(w: &Window) -> Self {
-        let width = (w.viewport_size().width - MARGIN * 2.).min(MAX_WIDTH);
+        let width = (w.viewport_size().width - PAGE_PADDING * 2.).min(MAX_WIDTH);
         Self {
             column: (width - GUTTER * 2.) / 3.,
         }
@@ -95,7 +95,11 @@ fn page(grid: Grid) -> Div {
 }
 
 fn centred(page: Div) -> Div {
-    v_flex().w_full().items_center().px(MARGIN).child(page)
+    v_flex()
+        .w_full()
+        .items_center()
+        .px(PAGE_PADDING)
+        .child(page)
 }
 
 pub fn loading(w: &mut Window, cx: &mut App) -> Div {

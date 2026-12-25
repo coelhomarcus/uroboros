@@ -78,7 +78,7 @@ pub(super) struct WallLayout<'a> {
     tiles: &'a [Tile],
     lines: &'a [(Line, Pixels)],
     heights: &'a [Size<Pixels>],
-    width: Pixels,
+    columns: Columns,
     grid: bool,
 }
 
@@ -167,8 +167,8 @@ impl WallLayout<'_> {
                         let tile = &self.tiles[i];
                         let (origin, width) = if self.grid {
                             (
-                                point(PAGE_PADDING + (self.width + WALL_GAP) * column as f32, y),
-                                self.width,
+                                point(PAGE_PADDING + self.columns.left(column), y),
+                                self.columns.width,
                             )
                         } else {
                             let width = row_picture(tile.shape);
@@ -322,31 +322,63 @@ pub struct Head<V> {
     pub draw: Box<dyn Fn(&mut V, &mut Context<V>) -> AnyElement>,
 }
 
+/// How the covers of a [`wall`] stand side by side.
+#[derive(Clone, Copy)]
+pub(super) struct Columns {
+    pub(super) count: usize,
+    /// Of each cover, in whole pixels.
+    pub(super) width: Pixels,
+    room: Pixels,
+}
+
+impl Columns {
+    /// Where a column begins. What the whole width of the covers leaves over goes between them, a
+    /// pixel here and there, so that the last ends where the head of the wall does.
+    pub(super) fn left(self, column: usize) -> Pixels {
+        match self.count {
+            0 | 1 => px(0.),
+            count => ((self.room - self.width) * (column as f32 / (count - 1) as f32)).round(),
+        }
+    }
+
+    /// From the end of the column before, to where one begins.
+    pub(super) fn gap(self, column: usize) -> Pixels {
+        match column {
+            0 => px(0.),
+            _ => self.left(column) - self.left(column - 1) - self.width,
+        }
+    }
+}
+
 /// How many covers of a [`wall`] fit side by side, and how wide. They grow with the window, so that
 /// a large screen shows larger ones and not only more.
-pub(super) fn wall_columns(window: &Window) -> (usize, Pixels) {
+pub(super) fn wall_columns(window: &Window) -> Columns {
     let room = window.viewport_size().width - PAGE_PADDING * 2.;
     let narrowest = (room * 0.105).clamp(px(128.), px(168.));
     let columns = ((room + WALL_GAP) / (narrowest + WALL_GAP)).floor().max(1.);
     let width = (room + WALL_GAP) / columns - WALL_GAP;
-    (columns as usize, width.floor())
+    Columns {
+        count: columns as usize,
+        width: width.floor(),
+        room,
+    }
 }
 
 /// The covers of a [`wall`] while they load.
 pub fn waiting_wall(shape: Shape, window: &Window) -> Div {
-    let (columns, width) = wall_columns(window);
+    let columns = wall_columns(window);
+    let width = columns.width;
     let height = shape.height(width);
-    h_flex()
-        .flex_wrap()
-        .gap_x(WALL_GAP)
-        .gap_y(WALL_LINE_GAP)
-        .children((0..columns * 4).map(|_| {
+    v_flex().gap(WALL_LINE_GAP).children((0..4).map(|_| {
+        h_flex().children((0..columns.count).map(|column| {
             v_flex()
                 .flex_none()
+                .ml(columns.gap(column))
                 .gap(WALL_NOTE_GAP)
                 .child(placeholder().w(width).h(height).rounded(theme::RADIUS))
                 .child(waiting_text(CARD_DETAILS, width * 0.5, px(10.)))
         }))
+    }))
 }
 
 /// Groups of tiles, however many: only those in sight are built. It takes the whole window, with the
@@ -365,9 +397,10 @@ pub fn wall<V: Render>(
         .collect();
     let tiles: Vec<Tile> = groups.into_iter().flat_map(|group| group.tiles).collect();
     let shape = shape_of(&tiles);
-    let (columns, width) = wall_columns(window);
+    let columns = wall_columns(window);
+    let width = columns.width;
     let is_grid = AppState::get(cx).config.layout == Layout::Grid;
-    let mut lines = lines(&counts, is_grid.then_some(columns));
+    let mut lines = lines(&counts, is_grid.then_some(columns.count));
     lines.insert(0, (Line::Head, head.gap));
     let heights = lines.iter().map(|(line, gap)| {
         let height = match line {
@@ -386,7 +419,7 @@ pub fn wall<V: Render>(
         tiles: &tiles,
         lines: &lines,
         heights: &heights,
-        width,
+        columns,
         grid: is_grid,
     };
     let flow = layout.reflow(scroll, window, cx);
@@ -404,11 +437,16 @@ pub fn wall<V: Render>(
                     Line::Columns(first) => frame.child(list_heading(&tiles[*first].details)),
                     Line::Cards(range) => {
                         let cards: Vec<_> = (tiles[range.clone()].iter())
-                            .map(|tile| {
-                                flow.place(tile, bare_cover(tile.clone(), width, &head.query, cx))
+                            .enumerate()
+                            .map(|(column, tile)| {
+                                let cover = bare_cover(tile.clone(), width, &head.query, cx);
+                                div()
+                                    .flex_none()
+                                    .ml(columns.gap(column))
+                                    .child(flow.place(tile, cover))
                             })
                             .collect();
-                        frame.child(h_flex().items_start().gap(WALL_GAP).children(cards))
+                        frame.child(h_flex().items_start().children(cards))
                     }
                     Line::Row(index) => frame.child(
                         flow.place(&tiles[*index], row(tiles[*index].clone(), &head.query, cx)),
@@ -432,23 +470,4 @@ pub fn wall<V: Render>(
 /// A line of text of `height` while it loads: a block of `width`, as tall as `text` is.
 pub(super) fn waiting_text(height: Pixels, width: Pixels, text: Pixels) -> Div {
     h_flex().h(height).child(placeholder().w(width).h(text))
-}
-
-/// A card while it loads.
-pub(super) fn waiting_card(shape: Shape, width: Pixels) -> Div {
-    v_flex()
-        .flex_none()
-        .w(width)
-        .gap(CARD_GAP)
-        .child(
-            placeholder()
-                .w(width)
-                .h(shape.height(width))
-                .rounded(theme::RADIUS),
-        )
-        .child(
-            v_flex()
-                .child(waiting_text(CARD_NAME, width * 0.7, px(12.)))
-                .child(waiting_text(CARD_DETAILS, width * 0.4, px(10.))),
-        )
 }

@@ -90,7 +90,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .as_ref()
         .and_then(|showcase| showcase.reviews.clone());
     let facts = facts_of(&game, &finished, &accounts, cx);
-    let room = Room::of(window, cx);
+    let room = Room::of(window);
     let data = &game.data;
 
     // "Ler mais" opens the text where it is, so it eases open.

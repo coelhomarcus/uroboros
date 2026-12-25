@@ -10,7 +10,7 @@ use crate::{
     format,
     menu::{Menu, MenuItem, context_menu},
     state::{AppState, add_to_catalogue, change, change_game, set_hidden},
-    views::{collections, game_page::status_icon, manage, media},
+    views::{collections, game_page::status_icon, link::LinkDialog, manage, media},
 };
 
 /// What a tile stands for, by id. The menu reads the rest from the state when it opens, so that
@@ -23,6 +23,8 @@ pub struct TileMenu {
     playthrough: Option<i64>,
     /// The account game the tile shows, which the menu hides.
     account: Option<(Platform, String)>,
+    /// The tile is on the page of its account, where the user says which game of the catalogue it is.
+    can_link: bool,
     /// The same game in other accounts, to hide there too.
     others: Vec<(Platform, String)>,
     /// The collection the tile is shown in, whose order and tiers the menu changes.
@@ -60,6 +62,16 @@ impl TileMenu {
             game,
             account: copies.next(),
             others: copies.collect(),
+            ..Self::default()
+        }
+    }
+
+    /// A game on the page of its account, and the one of the catalogue it is.
+    pub fn account(game: Option<i64>, account: (Platform, String)) -> Self {
+        Self {
+            game,
+            account: Some(account),
+            can_link: true,
             ..Self::default()
         }
     }
@@ -138,21 +150,34 @@ impl TileMenu {
         } else if let Some(account) = account.clone() {
             // Not in the catalogue yet: a status is what it enters with.
             menu = menu.submenu(IconName::Plus, "Adicionar ao catálogo", {
-                let menu = Menu::new();
-                GameStatus::ALL.into_iter().fold(menu, |menu, status| {
+                let item = |status: Option<GameStatus>| {
                     let request = AddPlatformGame {
                         platform: account.platform,
                         external_id: account.external_id.clone(),
                         game_id: None,
-                        status: Some(status),
+                        status,
                     };
-                    menu.item(
-                        MenuItem::new(format::status(status), status_icon(status)).on_click(
-                            move |window, cx| add_to_catalogue(request.clone(), window, cx),
-                        ),
+                    MenuItem::new(
+                        status.map_or("Sem situação", format::status),
+                        status.map_or(IconName::CircleDashed, status_icon),
                     )
-                })
+                    .on_click(move |window, cx| add_to_catalogue(request.clone(), window, cx))
+                };
+                (GameStatus::ALL.into_iter())
+                    .fold(Menu::new(), |menu, status| menu.item(item(Some(status))))
+                    .separator()
+                    .item(item(None))
             });
+        }
+        if let Some(account) = account.clone().filter(|_| self.can_link) {
+            let label = match account.game_id {
+                Some(_) => "Mudar o vínculo…",
+                None => "Já está na Biblioteca…",
+            };
+            menu = menu.item(
+                MenuItem::new(label, IconName::Link)
+                    .on_click(move |window, cx| LinkDialog::open(account.clone(), window, cx)),
+            );
         }
 
         // A rating belongs to a playthrough, so only the tile of one offers it. It changes that

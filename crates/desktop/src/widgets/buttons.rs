@@ -4,7 +4,9 @@ use crate::widgets::Button;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, Size};
+use gpui_kit::component::{
+    Disableable as _, Icon, Selectable as _, Sizable as _, Size, button::ButtonVariants as _,
+};
 use gpui_kit::{prelude::*, *};
 
 use crate::{theme, widgets::Glassy as _};
@@ -83,62 +85,44 @@ fn turn(pending: bool, w: &mut Window, cx: &mut App) -> f32 {
     })
 }
 
-/// The symbols of the title bar, drawn for it on a grid of the size they are shown at,
-/// [`BAR_ICON`]. The button around them is the square of glass they sit in.
-pub mod bar_icons {
-    pub const ADD: &[u8] = include_bytes!("../../assets/title_bar/add.svg");
-    pub const RELOAD: &[u8] = include_bytes!("../../assets/title_bar/reload.svg");
-    pub const FRIENDS: &[u8] = include_bytes!("../../assets/title_bar/friends.svg");
-    pub const ACCOUNTS: &[u8] = include_bytes!("../../assets/title_bar/accounts.svg");
-    pub const SETTINGS: &[u8] = include_bytes!("../../assets/title_bar/settings.svg");
-    pub const NEWS: &[u8] = include_bytes!("../../assets/title_bar/news.svg");
-    pub const ACTIVITY: &[u8] = include_bytes!("../../assets/title_bar/activity.svg");
-}
+/// Size of the buttons of the title bar, and of the icons in them.
+const BAR_BUTTON: gpui_kit::Size<Pixels> = size(px(32.), px(28.));
+const BAR_ICON: Pixels = px(17.);
 
-/// Side of the icons of [`bar_icons`]. They are heavier than those of the kit, so they are a little
-/// larger than in [`icon_only`] for the button to hold the same.
-const BAR_ICON: Pixels = px(15.);
-
-/// A button of the title bar with one of [`bar_icons`].
-pub fn bar_button(id: impl Into<ElementId>, icon: &'static [u8]) -> Button {
-    let turn = if icon == bar_icons::SETTINGS {
-        0.08
-    } else if icon == bar_icons::ADD {
-        0.035
-    } else {
-        0.
+/// A button of the title bar. Bare, as the tabs and the arrows beside it are: it lights up under the
+/// pointer, and stays lit while `is_on`, for what it opens is in sight.
+pub fn bar_button(id: impl Into<ElementId>, icon: IconName, is_on: bool) -> Button {
+    let turn = match icon {
+        IconName::Plus => 0.025,
+        _ => 0.,
     };
-    bar_button_with(id).glyph(Icon::empty().data(icon).size(BAR_ICON), turn, 0.)
+    bar_button_with(id, is_on).glyph(Icon::new(icon).size(BAR_ICON), turn, 0.)
 }
 
-/// The button of the title bar that reads the catalogue again. Its square cannot turn as the ↻ of
-/// [`refresh_button`] does, so it breathes while `pending`.
-pub fn bar_reload_button(pending: bool) -> Button {
-    bar_button_with("reload").child(crate::motion::draw(move |w, cx| {
-        let phase = turn(pending, w, cx);
-        div()
-            .opacity(1. - 0.6 * (phase * std::f32::consts::PI).sin())
-            .child(Icon::empty().data(bar_icons::RELOAD).size(BAR_ICON))
+/// The button of the title bar that says something is being downloaded or looked up, for as long as it
+/// is there.
+pub fn bar_activity_button(is_on: bool) -> Button {
+    bar_button_with("activity", is_on).child(crate::motion::draw(move |w, cx| {
+        let angle = turn(true, w, cx);
+        Icon::new(IconName::LoaderCircle)
+            .size(BAR_ICON)
+            .transform(Transformation::rotate(percentage(angle)))
     }))
 }
 
-/// The button of the title bar that says something is being downloaded or looked up. It breathes,
-/// as the reload button does, for as long as it is there.
-pub fn bar_activity_button() -> Button {
-    bar_button_with("activity").child(crate::motion::draw(move |w, cx| {
-        let phase = turn(true, w, cx);
-        div()
-            .opacity(1. - 0.5 * (phase * std::f32::consts::PI).sin())
-            .child(Icon::empty().data(bar_icons::ACTIVITY).size(BAR_ICON))
-    }))
-}
-
-fn bar_button_with(id: impl Into<ElementId>) -> Button {
+fn bar_button_with(id: impl Into<ElementId>, is_on: bool) -> Button {
     Button::new(id)
-        .glassy()
-        .size(px(ICON_BUTTON))
+        .ghost()
+        .selected(is_on)
+        .w(BAR_BUTTON.width)
+        .h(BAR_BUTTON.height)
         .rounded(theme::RADIUS_SM)
         .p_0()
+        .text_color(theme::color(if is_on {
+            theme::STRONG
+        } else {
+            theme::MUTED
+        }))
 }
 
 fn sized_icon_button(button: Button, side: f32) -> Button {

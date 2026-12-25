@@ -72,6 +72,9 @@ pub fn tab_bar(active: Option<usize>, tabs: impl IntoIterator<Item = impl IntoEl
         .map(|row| indicator(row, "tabs", active, true))
 }
 
+/// From the edge of a tab to its name.
+pub const TAB_INSET: Pixels = px(12.);
+
 /// One of a [`tab_bar`]: its icon before its name, as everywhere else, and what it counts after,
 /// quieter. The chosen one is underlined in the colour of the theme.
 pub fn tab(
@@ -90,7 +93,7 @@ pub fn tab(
         .id(id)
         .flex_none()
         .h(px(40.))
-        .px_3()
+        .px(TAB_INSET)
         .gap_2()
         // Over the line of the bar, which the underline replaces.
         .mb(-theme::HAIRLINE)
@@ -280,20 +283,6 @@ pub fn sort_menu<S: Copy + PartialEq + 'static>(
         },
     )
     .anchor(Anchor::TopRight)
-}
-
-/// What to look at on the left. What narrows it down and how to see it on the right, or below when
-/// both do not fit side by side.
-pub fn toolbar(choices: impl IntoElement, options: impl IntoElement) -> Div {
-    h_flex()
-        .flex_none()
-        .flex_wrap()
-        .items_start()
-        .justify_between()
-        .gap_x_4()
-        .gap_y_3()
-        .child(div().flex_none().max_w_full().child(choices))
-        .child(options)
 }
 
 /// Use the measured bounds instead of assuming equal labels or a single row.

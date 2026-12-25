@@ -4,6 +4,12 @@ use std::time::Duration;
 
 use super::*;
 
+/// The name of a column that has none, but keeps its place.
+const BLANK: &str = " ";
+/// Odd, as its icon is: the strokes of "+" fall on one column of pixels, with as much on each side.
+const JOIN_BUTTON: Pixels = px(29.);
+const JOIN_ICON: Pixels = px(17.);
+
 /// A cover of a [`wall`]: the name is for the pointer, and under it only what the user made of it.
 pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElement {
     let menu = tile.menu.clone();
@@ -16,7 +22,11 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
         cx,
     );
     let badge = match &tile.details {
-        Details::Finished { time, .. } | Details::Done { time, .. } => replay(*time),
+        Details::Finished { time, .. } | Details::Done { time, .. } => (*time > 1).then(|| {
+            over_art()
+                .text_color(color(theme::ACCENT))
+                .child(format!("{time}ª vez"))
+        }),
         Details::Standing { .. } | Details::Media { .. } => None,
         _ => tile.discount.map(discount_badge),
     };
@@ -47,15 +57,28 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
         } => (was.as_ref().map(|was| format!("Antes {was}")))
             .or_else(|| price.clone().filter(|_| release.is_some()))
             .or_else(|| since.map(|since| format!("Desde {}", format::date(since)))),
+        Details::Account { more, .. } => more.clone(),
         _ => None,
     };
     // The drawing of its system, or its name for one without a drawing.
     let launch = Launch::new(&tile, cx);
     let system = tile.system.map(|system| match system_icon(&system) {
         Some(icon) => icon.flex_none().into_any_element(),
+        None if more.is_some() => div()
+            .flex_none()
+            .child(format!("{system} ·"))
+            .into_any_element(),
         None => div().flex_none().child(system).into_any_element(),
     });
     let note = note(&tile.details);
+    let join = match &tile.details {
+        Details::Account {
+            join: Some(join),
+            id,
+            ..
+        } => Some((*join, id.clone())),
+        _ => None,
+    };
     // Stars and shelves sit under the middle of the cover; the line of a wish is read from the left.
     let is_centered = !matches!(tile.details, Details::Wished { .. });
     let (owned, plus) = match &tile.details {
@@ -85,6 +108,7 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
             menu.on(tile.key.clone(), move |is_open| {
                 let amount = if is_open || focused { 1. } else { hover };
                 let caption = if searching { 1. } else { amount };
+                let lift = unit * (press * 2. - amount * 3.);
                 let zoom = if unit == px(0.) {
                     0.
                 } else {
@@ -98,8 +122,6 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
                             keyboard.open(w, cx);
                         }
                     })
-                    .relative()
-                    .top(unit * (press * 2. - amount * 3.))
                     .flex_none()
                     .w(width)
                     .gap(WALL_NOTE_GAP)
@@ -111,12 +133,14 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
                             .w(width)
                             .h(height)
                             // Zoom the rounded frame, art and outline together. A rectangular
-                            // overflow clip would leave square slivers around the outline.
+                            // overflow clip would leave square slivers around the outline. Only
+                            // this moves: were the tile to rise with it, its lower edge would leave
+                            // the pointer that is on it, fall back under it, and never settle.
                             .child(
                                 div()
                                     .absolute()
                                     .left(width * (-zoom / 2.))
-                                    .top(height * (-zoom / 2.))
+                                    .top(height * (-zoom / 2.) + lift)
                                     .w(width * (1. + zoom))
                                     .h(height * (1. + zoom))
                                     .rounded(theme::RADIUS)
@@ -155,14 +179,11 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
                                             .map(|on| owned_badge(on).absolute().top_2().right_2()),
                                     )
                                     .child(
-                                        v_flex()
+                                        div()
                                             // Without an id GPUI never repaints it when the pointer leaves.
-                                            .id("name")
+                                            .id("shade")
                                             .absolute()
                                             .inset_0()
-                                            .justify_end()
-                                            .px_2p5()
-                                            .py_2()
                                             .rounded(theme::RADIUS)
                                             .border_2()
                                             .border_color(accent_outline().opacity(amount))
@@ -171,32 +192,50 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
                                                 linear_color_stop(shade.opacity(0.1), 0.3),
                                                 linear_color_stop(shade.opacity(0.95), 0.85),
                                             ))
-                                            .opacity(caption)
-                                            .child(
-                                                div()
-                                                    .text_step(theme::CAPTION)
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(color(theme::STRONG))
-                                                    .line_clamp(3)
-                                                    .relative()
-                                                    .top(unit * (5. * (1. - caption)))
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .min_w_0()
-                                                    .gap_1p5()
-                                                    .text_step(theme::LABEL)
-                                                    .text_color(color(theme::TEXT))
-                                                    .children(system)
-                                                    .children(
-                                                        more.map(|more| {
-                                                            div().truncate().child(more)
-                                                        }),
-                                                    ),
+                                            .opacity(caption),
+                                    ),
+                            )
+                            // Outside the frame that grows: in it, the lines of the name would be
+                            // broken again at every width on the way, and its words jump between
+                            // them. It only fades, since text moves by whole pixels.
+                            .child(
+                                v_flex()
+                                    .id("name")
+                                    .absolute()
+                                    .inset_0()
+                                    .justify_end()
+                                    .px_2p5()
+                                    .py_2()
+                                    .opacity(caption)
+                                    .child(
+                                        div()
+                                            .text_step(theme::CAPTION)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(color(theme::STRONG))
+                                            .line_clamp(3)
+                                            .text_ellipsis()
+                                            .child(title),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .min_w_0()
+                                            .gap_1p5()
+                                            .text_step(theme::LABEL)
+                                            .text_color(color(theme::TEXT))
+                                            .children(system)
+                                            .children(
+                                                more.map(|more| div().truncate().child(more)),
                                             ),
                                     ),
-                            ),
+                            )
+                            .children(join.filter(|_| amount > 0.).map(|(join, id)| {
+                                // As far from the edges of the frame that grew as a badge is.
+                                join_button(join, id)
+                                    .absolute()
+                                    .top((px(8.) + lift - height * (zoom / 2.)).round())
+                                    .right((px(8.) - width * (zoom / 2.)).round())
+                                    .opacity(amount)
+                            })),
                     )
                     .child(
                         h_flex()
@@ -238,6 +277,11 @@ pub(super) fn note(details: &Details) -> Option<Div> {
                 .or_else(|| shelf.map(Shelf::badge))
         }
         Details::ToPlay { time, .. } => time.clone().map(time_note),
+        Details::Account {
+            state,
+            is_in_catalogue,
+            ..
+        } => Some(account_note(state.clone(), *is_in_catalogue)),
         Details::Standing {
             status,
             finish,
@@ -267,6 +311,46 @@ pub(super) fn note(details: &Details) -> Option<Div> {
     }
 }
 
+/// What the account says of a game, ticked once the catalogue has it.
+pub(super) fn account_note(state: String, is_in_catalogue: bool) -> Div {
+    h_flex()
+        .min_w_0()
+        .gap_1p5()
+        .when(is_in_catalogue, |this| {
+            this.child(
+                Icon::new(IconName::CircleCheck)
+                    .size_3()
+                    .flex_none()
+                    .text_color(color(theme::SUCCESS)),
+            )
+        })
+        .child(div().truncate().child(state))
+}
+
+/// Over any art, so it is not of glass. What it is on keeps its own click.
+pub(super) fn join_button(join: Join, (platform, id): (Platform, String)) -> Stateful<Div> {
+    div()
+        .id("join")
+        .flex()
+        .flex_none()
+        .size(JOIN_BUTTON)
+        .items_center()
+        .justify_center()
+        .rounded(theme::RADIUS_SM)
+        .cursor_pointer()
+        .bg(color(theme::BACKGROUND).opacity(0.88))
+        .text_color(color(theme::STRONG))
+        .hover(|this| {
+            this.bg(color(theme::BACKGROUND).blend(color(theme::PRIMARY).opacity(theme::glow())))
+        })
+        .hint(join.label())
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            join.run(platform, &id, window, cx);
+        })
+        .child(Icon::new(join.icon()).size(JOIN_ICON))
+}
+
 /// The stars it got, or when it was finished for one without any.
 pub(super) fn finish_note(on: Option<NaiveDate>, rating: Option<u8>) -> Div {
     match rating {
@@ -287,9 +371,11 @@ pub(super) fn done_badge(text: String) -> Div {
     h_flex()
         .flex_none()
         .gap_1p5()
+        .text_step(theme::LABEL)
+        .text_color(color(theme::TEXT))
         .child(
             Icon::new(IconName::CircleCheck)
-                .size_3()
+                .size(px(14.))
                 .text_color(color(theme::SUCCESS)),
         )
         .child(text)
@@ -313,9 +399,11 @@ pub(super) fn finished_badge(text: String) -> Div {
     h_flex()
         .flex_none()
         .gap_1p5()
+        .text_step(theme::LABEL)
+        .text_color(color(theme::TEXT))
         .child(
             Icon::new(IconName::Trophy)
-                .size_3()
+                .size(px(14.))
                 .text_color(color(theme::GOLD)),
         )
         .child(text)
@@ -333,11 +421,9 @@ pub(super) fn replay(time: usize) -> Option<Div> {
     (time > 1).then(|| tag(format!("{time}ª vez")).text_color(color(theme::ACCENT)))
 }
 
-/// The wishlists a game is on. Two names do not fit in a column: then only the logos say it.
-/// That the user already has a wished game, and where, said where the eye goes first.
-pub(super) fn owned_badge(on: String) -> Stateful<Div> {
+/// A mark that stands on a cover, dark enough to be read over any art.
+fn over_art() -> Div {
     h_flex()
-        .id(SharedString::from(format!("owned-{on}")))
         .flex_none()
         .gap_1()
         .px_1p5()
@@ -346,12 +432,19 @@ pub(super) fn owned_badge(on: String) -> Stateful<Div> {
         .bg(color(theme::BACKGROUND).opacity(0.88))
         .text_step(theme::LABEL)
         .font_weight(FontWeight::SEMIBOLD)
+}
+
+/// That the user already has a wished game, and where, said where the eye goes first.
+pub(super) fn owned_badge(on: String) -> Stateful<Div> {
+    over_art()
+        .id(SharedString::from(format!("owned-{on}")))
         .text_color(color(theme::SUCCESS))
         .child(Icon::new(IconName::Check).size_3())
         .child("Já tem")
         .hint(format!("Você já tem esse jogo: {on}"))
 }
 
+/// The wishlists a game is on. Two names do not fit in a column: then only the logos say it.
 pub(super) fn wished_on(on: &[Platform]) -> Div {
     let is_named = on.len() < 2;
     h_flex()
@@ -380,6 +473,11 @@ pub(super) fn list_heading(details: &Details) -> impl IntoElement + use<> {
         Details::Wished { .. } => ["Lista", "Preço", "Lançamento", "Desejado desde"],
         Details::Media { medium, .. } => ["Formato", "Situação", medium.columns()[0], "Nota"],
         Details::Done { medium, .. } => ["Formato", medium.columns()[1], "Duração", "Nota"],
+        Details::Account { id, .. } => match id.0 {
+            Platform::Steam => [BLANK, "Tempo de jogo", "Data", BLANK],
+            Platform::Playstation => ["Plataforma", "Tempo de jogo", "Data", "Troféus"],
+            Platform::Vndb => [BLANK, "Situação", "Data", "Nota"],
+        },
     };
     let (kind_icon, kind) = match details {
         Details::Media { medium, .. } | Details::Done { medium, .. } => medium.noun(),
@@ -405,6 +503,9 @@ pub(super) fn list_heading(details: &Details) -> impl IntoElement + use<> {
                 .into_iter()
                 .filter(|name| !name.is_empty())
                 .map(|name| {
+                    if name == BLANK {
+                        return div().flex_none().w(COLUMN);
+                    }
                     let icon = match name {
                         "Nota" => IconName::Star,
                         "Situação" | "Lista" => IconName::Layers,
@@ -412,7 +513,8 @@ pub(super) fn list_heading(details: &Details) -> impl IntoElement + use<> {
                         // That of what the list is of: a TV for anime, a book for manga.
                         "Formato" => kind_icon,
                         "Episódios" | "Capítulos" => IconName::ListOrdered,
-                        "Duração" | "Tempo para zerar" => IconName::Clock,
+                        "Duração" | "Tempo para zerar" | "Tempo de jogo" => IconName::Clock,
+                        "Troféus" => IconName::Trophy,
                         "Preço" => IconName::Gift,
                         _ => IconName::Calendar,
                     };
@@ -424,6 +526,9 @@ pub(super) fn list_heading(details: &Details) -> impl IntoElement + use<> {
                         .child(name)
                 }),
         )
+        .when(matches!(details, Details::Account { .. }), |this| {
+            this.child(div().flex_none().w(JOIN_BUTTON))
+        })
 }
 
 pub(super) fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + use<> {
@@ -456,11 +561,8 @@ pub(super) fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + u
                 .clone();
             let focused = focus.is_focused(w);
             let keyboard = launch.clone();
-            let offset = motion::distance(cx, 1.5) * (hover - press);
             menu.on(tile.key.clone(), move |is_open| {
                 motion::track(h_flex().id(tile.key), pointer)
-                    .relative()
-                    .left(offset)
                     .track_focus(&focus)
                     .on_key_down(move |event, w, cx| {
                         if event.keystroke.key == "enter" {
@@ -559,6 +661,10 @@ pub(super) fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + u
                             let standing = (shelf.map(Shelf::badge))
                                 .or_else(|| done.map(|_| done_badge(medium.done().into())));
                             let count = match total {
+                                // Recording it to its end starts the count over: all of it, then.
+                                Some(total) if shelf.is_none() && done.is_some() => {
+                                    format!("{total}/{total}")
+                                }
                                 Some(total) => format!("{progress}/{total}"),
                                 None if progress > 0 => progress.to_string(),
                                 None => "—".into(),
@@ -590,6 +696,26 @@ pub(super) fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + u
                             )
                             .child(cell().child(list_score(rating)))
                         }
+                        Details::Account {
+                            state,
+                            on,
+                            score,
+                            is_in_catalogue,
+                            join,
+                            id,
+                            ..
+                        } => {
+                            let date = on.map_or_else(|| "—".to_owned(), format::date);
+                            this.child(cell().child(account_note(state, is_in_catalogue)))
+                                .child(cell().child(date))
+                                .child(cell().children(score))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .size(JOIN_BUTTON)
+                                        .children(join.map(|join| join_button(join, id))),
+                                )
+                        }
                         Details::Wished {
                             price,
                             release,
@@ -610,29 +736,4 @@ pub(super) fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + u
             })
         })
     })
-}
-
-/// The shape of a screen of covers while the catalogue loads, so it does not pop in.
-pub fn skeleton(window: &Window) -> Div {
-    let (count, width) = columns(Shape::Portrait, window);
-    let card = move |_| waiting_card(Shape::Portrait, width);
-    v_flex()
-        .size_full()
-        .overflow_hidden()
-        .px(PAGE_PADDING)
-        .pt_6()
-        .gap_5()
-        .child(
-            v_flex()
-                .gap_2()
-                .child(placeholder().w(px(200.)).h(px(30.)))
-                .child(placeholder().w(px(340.))),
-        )
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_x(GRID_GAP)
-                .gap_y(LINE_GAP)
-                .children((0..count * 3).map(card)),
-        )
 }

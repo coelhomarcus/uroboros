@@ -12,7 +12,7 @@ mod titles;
 
 pub use art::{
     Shape, artwork, aspect_ratio, avatar, cover, cover_image, no_art, owner_icon, poster,
-    profile_picture, whole, whole_poster,
+    profile_picture, texel, whole, whole_poster,
 };
 pub use badges::{
     account_logo, discount_badge, live_star, meter, platform_icon, platform_logo, platform_tag,
@@ -20,11 +20,9 @@ pub use badges::{
 };
 pub use buttons::{
     ICON_BUTTON, ICON_BUTTON_XS, REFRESH_TURN, action_button, bar_activity_button, bar_button,
-    bar_icons, bar_reload_button, icon_only, refresh_button,
+    icon_only, refresh_button,
 };
-pub use controls::{
-    choice, choices, layout_toggle, logo_choice, sort_menu, tab, tab_bar, toggle, toolbar,
-};
+pub use controls::{choice, choices, layout_toggle, logo_choice, sort_menu, tab, tab_bar, toggle};
 pub use dialogs::{
     confirm_removal, dialog_body_height, dialog_title, field, form_footer, leave_app, open_dialog,
     open_form_dialog,
@@ -34,8 +32,8 @@ pub use glass::{
     prepare as prepare_glass, pressed, sheen, tinted,
 };
 pub use titles::{
-    block_title, empty_state, fact_card, group_heading, page_header, platform_header,
-    section_heading, section_row, section_title,
+    block_title, empty_state, fact_card, group_heading, page_header, section_heading, section_row,
+    section_title,
 };
 
 use gpui_kit::component::{skeleton::Skeleton, v_flex};

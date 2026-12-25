@@ -16,8 +16,8 @@ use crate::{
     state::{AppState, Friends, Loaded, Phase, SettingsTab, in_main_window},
     theme::{self, TypeScale as _, color},
     widgets::{
-        Glassy as _, avatar, bar_button, bar_icons, fact_card, placeholder, platform_icon,
-        profile_picture, sheen,
+        Glassy as _, avatar, bar_button, fact_card, placeholder, platform_icon, profile_picture,
+        sheen,
     },
 };
 
@@ -52,7 +52,7 @@ pub fn open_button(cx: &App) -> Option<Button> {
         _ => format!("Amigos · {online} online"),
     };
     Some(
-        bar_button("open-friends", bar_icons::FRIENDS)
+        bar_button("open-friends", IconName::Users, false)
             .tooltip(label)
             // The main window is being updated, and its place is needed to open the other.
             .on_click(|_, _, cx| cx.defer(open)),

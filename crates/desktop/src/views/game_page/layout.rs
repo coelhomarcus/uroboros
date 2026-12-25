@@ -19,7 +19,7 @@ use crate::{
     grow::grow,
     hint::Hint as _,
     menu::Menu,
-    shell::game_page_width,
+    shell::page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
     views::{captures, game_box::GameBox, manage, tiles::PAGE_PADDING},
@@ -53,8 +53,8 @@ pub(super) struct Room {
 }
 
 impl Room {
-    pub(super) fn of(window: &Window, cx: &App) -> Self {
-        let page = game_page_width(window, cx).min(MAX_PAGE);
+    pub(super) fn of(window: &Window) -> Self {
+        let page = page_width(window).min(MAX_PAGE);
         let inner = page - PAGE_PADDING * 2.;
         let is_wide = page >= WIDE_PAGE;
         let side = match is_wide {
@@ -106,7 +106,7 @@ impl Page {
             });
         let scroll = scroll.read(cx).clone();
         let scrolled = -scroll.offset().y;
-        let threshold = banner::height(window, cx) + (BAR - PINNED) / 2.;
+        let threshold = banner::height(window) + (BAR - PINNED) / 2.;
         let pin = if cx.reduce_motion() {
             u8::from(scrolled > threshold) as f32
         } else {

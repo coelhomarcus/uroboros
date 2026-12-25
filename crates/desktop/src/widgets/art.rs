@@ -69,15 +69,6 @@ impl Shape {
             Self::Wide => px(98.),
         }
     }
-
-    /// Narrowest a card of this shape gets in a grid.
-    pub fn min_card_width(self) -> Pixels {
-        match self {
-            Self::Portrait | Self::Poster | Self::Tall => px(152.),
-            Self::Square => px(184.),
-            Self::Wide => px(220.),
-        }
-    }
 }
 
 pub fn cover(game: &GameInput, width: Pixels, cx: &mut App) -> Div {
@@ -220,11 +211,17 @@ fn framed(
         _ => None,
     };
     if let Some(Picture::Ready(image)) = picture {
-        let fits = match shape {
-            // The volumes of manga are of every size, and what a poster says goes to its very edges.
-            Shape::Poster => (0.96..=1.04).contains(&(aspect_ratio(&image) * height / width)),
-            _ => is_small || fits(&image, width / height),
+        // The volumes of manga are of every size, and what a poster says goes to its very edges: one
+        // almost of the shape of the frame is drawn that little wider or narrower instead of cut,
+        // since the sliver it would leave at its sides looks like a mistake.
+        let off = aspect_ratio(&image) * height / width;
+        let fill = match shape {
+            Shape::Poster if (0.96..=1.04).contains(&off) => Some(ObjectFit::Cover),
+            Shape::Poster if (0.92..=1.08).contains(&off) => Some(ObjectFit::Fill),
+            Shape::Poster => None,
+            _ => (is_small || fits(&image, width / height)).then_some(ObjectFit::Cover),
         };
+        let fits = fill.is_some();
         // Cropping art of another shape would cut its title off, so show it whole over a
         // blurred copy of itself.
         let backdrop = url
@@ -273,11 +270,7 @@ fn framed(
                         .inset_0()
                         .size_full()
                         .when(fits, |this| this.rounded(radius))
-                        .object_fit(if fits {
-                            ObjectFit::Cover
-                        } else {
-                            ObjectFit::Contain
-                        })
+                        .object_fit(fill.unwrap_or(ObjectFit::Contain))
                         .opacity(t),
                 )
         }));
@@ -321,6 +314,7 @@ fn framed(
                 .text_step(theme::CAPTION)
                 .font_weight(FontWeight::SEMIBOLD)
                 .line_clamp(4)
+                .text_ellipsis()
                 .child(title.to_owned()),
         )
 }
@@ -365,6 +359,13 @@ fn fits(image: &RenderImage, frame: f32) -> bool {
 pub fn aspect_ratio(image: &RenderImage) -> f32 {
     let size = image.size(0);
     size.width.0.max(1) as f32 / size.height.0.max(1) as f32
+}
+
+/// One pixel of the image drawn this wide. A blurred one has so few of them that its very edge, where
+/// it is mixed with what lies beside it in the memory of the graphics card, shows as a stripe: it is
+/// drawn this much past the sides of its frame.
+pub fn texel(image: &RenderImage, width: Pixels) -> Pixels {
+    width / image.size(0).width.0.max(1) as f32
 }
 
 /// An image of any shape, whole inside a frame that is `relative`, this far from its edges.

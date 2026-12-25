@@ -71,7 +71,7 @@ pub fn flight(old: Option<crate::nav::Route>, t: f32, w: &Window, cx: &mut App) 
         return None;
     }
     let url = flight.url.clone();
-    let height = crate::views::game_page::banner::height(w, cx);
+    let height = crate::views::game_page::banner::height(w);
     let target = point(
         (w.viewport_size().width - rect.size.width) / 2.,
         (height - rect.size.height) / 2.,

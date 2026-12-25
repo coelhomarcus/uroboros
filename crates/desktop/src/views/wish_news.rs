@@ -10,7 +10,7 @@ use crate::{
     nav::{Route, Wishes},
     state::{AppState, in_main_window},
     toast,
-    widgets::{Glassy as _, bar_button, bar_icons},
+    widgets::bar_button,
     wish_news::{News, What, headline, message},
 };
 
@@ -37,8 +37,7 @@ pub fn button(cx: &App) -> Option<impl IntoElement + use<>> {
         Dropdown::new(
             "wish-news",
             move |is_open| {
-                bar_button("wish-news", bar_icons::NEWS)
-                    .accented()
+                bar_button("wish-news", IconName::Bell, is_open)
                     .when(!is_open, |button| button.tooltip(label))
             },
             |_, cx| {

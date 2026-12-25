@@ -6,11 +6,8 @@ use gpui_kit::{prelude::*, *};
 use uroboros_shared::Platform;
 
 use super::badges::{platform_icon, tag};
-use super::{panel, sheen};
-use crate::{
-    format,
-    theme::{self, TypeScale as _, color},
-};
+use super::panel;
+use crate::theme::{self, TypeScale as _, color};
 
 pub fn page_header(title: impl Into<SharedString>, subtitle: impl Into<SharedString>) -> Div {
     h_flex().flex_none().justify_between().gap_4().child(
@@ -25,28 +22,6 @@ pub fn page_header(title: impl Into<SharedString>, subtitle: impl Into<SharedStr
             )
             .child(div().text_color(color(theme::MUTED)).child(subtitle.into())),
     )
-}
-
-/// The header of a page about one account or store, after its logo.
-pub fn platform_header(platform: Platform, subtitle: impl Into<SharedString>) -> Div {
-    h_flex()
-        .flex_none()
-        .gap_4()
-        .child(
-            h_flex()
-                .flex_none()
-                .size(px(48.))
-                .justify_center()
-                .rounded(theme::RADIUS_LG)
-                .bg(sheen())
-                .text_color(color(theme::STRONG))
-                .child(platform_icon(platform).size(px(28.))),
-        )
-        .child(
-            page_header(format::platform(platform), subtitle)
-                .flex_1()
-                .min_w_0(),
-        )
 }
 
 /// The title of a section of a page. Of the three steps of titles, the middle one: under the name of

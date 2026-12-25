@@ -2,13 +2,15 @@
 
 use std::{collections::HashMap, ops::Range, rc::Rc, time::Instant};
 
-use chrono::{Local, NaiveDate};
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, VirtualListScrollHandle, h_flex, scroll::ScrollableElement as _, v_flex, v_virtual_list,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{FinishedEntry, Game, GameStatus, MediaKind, Platform, PlatformGame};
+use uroboros_shared::{
+    AccountList, FinishedEntry, Game, GameStatus, MediaKind, Platform, PlatformGame,
+};
 
 use crate::{
     config::Layout,
@@ -16,11 +18,11 @@ use crate::{
     hint::Hint as _,
     motion,
     nav::{MediaShelf, Route},
-    shell::page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
     views::{
         media::{self, Input as _, Media},
+        platforms::Join,
         tile_menu::TileMenu,
         wish_dialog,
         wishlist::Wish,
@@ -35,7 +37,6 @@ mod cover;
 mod flight;
 mod wall;
 
-pub use cover::skeleton;
 pub use flight::flight;
 pub use wall::{Group, Head, waiting_wall, wall};
 // What the parts of the wall share.
@@ -44,18 +45,13 @@ use flight::*;
 use wall::*;
 
 /// Space on each side of a screen.
-pub const PAGE_PADDING: Pixels = px(32.);
-pub const GRID_GAP: Pixels = px(18.);
-/// Between two lines of cards, which end in text.
-const LINE_GAP: Pixels = px(22.);
+pub const PAGE_PADDING: Pixels = px(24.);
 /// Between the title of a group and its tiles, and between two groups.
 const TITLE_GAP: Pixels = px(16.);
 const GROUP_GAP: Pixels = px(32.);
-/// The text under a cover: the name, the details, and the space over them. These heights are fixed
-/// because a page has to know where each line is without building it.
-const CARD_NAME: Pixels = px(22.);
+/// What is said under a cover. The height is fixed because a page has to know where each line is without
+/// building it.
 const CARD_DETAILS: Pixels = px(20.);
-const CARD_GAP: Pixels = px(8.);
 /// Between the covers of a [`wall`], and from a cover to what is said under it.
 const WALL_GAP: Pixels = px(14.);
 const WALL_LINE_GAP: Pixels = px(16.);
@@ -168,6 +164,20 @@ enum Details {
         done: Option<(Option<NaiveDate>, Option<u8>)>,
         /// The shelf it is on is not the one on screen, so its cover says which.
         is_named: bool,
+    },
+    /// A game of an account, on its page.
+    Account {
+        /// What the account says of it: "10 h", "Lendo".
+        state: String,
+        /// The one thing more there is room for over the cover.
+        more: Option<String>,
+        /// When it was last played, or finished, or put there.
+        on: Option<NaiveDate>,
+        /// "64%", "8/10".
+        score: Option<String>,
+        is_in_catalogue: bool,
+        join: Option<Join>,
+        id: (Platform, String),
     },
     /// One time an anime or a manga was seen to its end.
     Done {
@@ -344,6 +354,53 @@ impl Tile {
 }
 
 impl Tile {
+    /// A game of an account, with how it joins the catalogue at once.
+    pub fn of_account(game: &PlatformGame, join: Option<Join>) -> Self {
+        let id = (game.platform, game.external_id.clone());
+        let day = |at: DateTime<Utc>| at.with_timezone(&Local).date_naive();
+        let is_wished = game.list == AccountList::Wishlist;
+        let state = match game.list {
+            AccountList::Wishlist => "Desejado".to_owned(),
+            AccountList::Playing => "Lendo".to_owned(),
+            AccountList::Finished => "Terminado".to_owned(),
+            AccountList::Paused => "Pausado".to_owned(),
+            AccountList::Dropped => "Largado".to_owned(),
+            AccountList::Library if game.platform == Platform::Vndb => "Na lista".to_owned(),
+            AccountList::Library => format::playtime(game.playtime_minutes),
+        };
+        let (on, more) = match (game.last_played_at, game.finished_on, game.added_at) {
+            (Some(at), ..) if !is_wished => (Some(day(at)), "Jogado em"),
+            (_, Some(on), _) => (Some(on), "Fim em"),
+            (.., Some(at)) => (Some(day(at)), "Desde"),
+            _ => (None, ""),
+        };
+        let trophies = game.trophy_progress.map(|progress| format!("{progress}%"));
+        Self {
+            key: SharedString::from(format!("account-{}-{}", id.0.as_str(), id.1)).into(),
+            opens: match game.game_id {
+                Some(id) => Opens::Game(id),
+                None => Opens::Wish(Box::new(game.clone())),
+            },
+            shape: Shape::of(game.platform),
+            title: game.name.clone(),
+            developer: game.shared.then(|| "Família Steam".to_owned()),
+            cover_url: game.cover().map(str::to_owned),
+            cover_explicit: game.cover_explicit(),
+            system: (game.system.clone()).filter(|_| game.platform == Platform::Playstation),
+            discount: None,
+            details: Details::Account {
+                state,
+                more: on.map(|on| format!("{more} {}", format::date(on))),
+                on,
+                score: trophies.or_else(|| game.rating.map(|rating| format!("{rating}/10"))),
+                is_in_catalogue: game.game_id.is_some(),
+                join,
+                id: id.clone(),
+            },
+            menu: TileMenu::account(game.game_id, id),
+        }
+    }
+
     /// An anime or a manga of the catalogue, with the last time it was seen to its end. `is_named`:
     /// its cover says where the user stands with it.
     pub fn media<M: Media>(work: &M, latest: Option<&M::Entry>, is_named: bool) -> Self {
@@ -415,21 +472,6 @@ fn done(
         rating,
         time,
     }
-}
-
-/// Width of a screen without its padding.
-pub fn content_width(window: &Window) -> Pixels {
-    page_width(window) - PAGE_PADDING * 2.
-}
-
-/// How many cards fit side by side, and how wide they get to fill the line.
-pub fn columns(shape: Shape, window: &Window) -> (usize, Pixels) {
-    let available = content_width(window);
-    let count = ((available + GRID_GAP) / (shape.min_card_width() + GRID_GAP))
-        .floor()
-        .max(1.);
-    let width = (available + GRID_GAP) / count - GRID_GAP;
-    (count as usize, width.floor())
 }
 
 #[cfg(test)]
