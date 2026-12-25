@@ -31,7 +31,7 @@ tokio = { workspace = true, features = ["fs", "io-util", "sync"] }
 # The same version as the `vpk` of `packaging/package.ps1`, which makes what this reads.
 velopack = "=1.2.161"
 # A backup with the images of the gallery is a zip of the JSON and the files.
-zip = { version = "8", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 # The app is made for Windows. Without these it also runs elsewhere, for working on it.
 [target.'cfg(windows)'.dependencies]

@@ -1,0 +1,23 @@
+# What `cargo deny check advisories` compares Cargo.lock with: the flaws the RustSec database knows of.
+# Run by .github/workflows/audit.yml. An advisory is ignored only with the reason it does not reach
+# this app, and leaves the list when the dependency that brings it is updated.
+
+[advisories]
+version = 2
+yanked = "warn"
+# Nobody maintaining a crate is worth knowing of the ones chosen here, not of what they bring.
+unmaintained = "workspace"
+unsound = "workspace"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, with no flaw known. Used everywhere, sqlx included." },
+    # velopack still asks for zip 8. Its own code writes the files of an update, which it reads by
+    # index: `extract`, `ZipStreamReader`, AES and the legacy methods are not called or not compiled.
+    { id = "RUSTSEC-2026-0367", reason = "zip 8 of velopack: only in `extract`" },
+    { id = "RUSTSEC-2026-0368", reason = "zip 8 of velopack: only in `extract`" },
+    { id = "RUSTSEC-2026-0369", reason = "zip 8 of velopack: only in `extract`" },
+    { id = "RUSTSEC-2026-0429", reason = "zip 8 of velopack: only in `extract`" },
+    { id = "RUSTSEC-2026-0545", reason = "zip 8 of velopack: only with the feature `aes-crypto`" },
+    { id = "RUSTSEC-2026-0546", reason = "zip 8 of velopack: only in `extract`" },
+    { id = "RUSTSEC-2026-0547", reason = "zip 8 of velopack: only with the feature `legacy-zip`" },
+    { id = "RUSTSEC-2026-0548", reason = "zip 8 of velopack: only in `ZipStreamReader`" },
+]

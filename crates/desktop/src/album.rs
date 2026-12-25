@@ -254,7 +254,10 @@ fn read_zip_into(dir: &Path, pictures: &Path, source: &Path) -> Result<String> {
     let mut json = None;
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index)?;
-        let name = entry.name().to_owned();
+        // One that is no text is none of ours.
+        let Ok(name) = entry.name().map(|name| name.into_owned()) else {
+            continue;
+        };
         if name == ZIP_JSON {
             let mut text = String::new();
             entry
