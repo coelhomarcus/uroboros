@@ -210,7 +210,7 @@ async fn anime_round_trip_through_a_backup() {
         )
         .await;
     let backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
-    assert_eq!(backup.version, 7);
+    assert_eq!(backup.version, 8);
     assert_eq!((backup.anime.len(), backup.watched.len()), (2, 1));
 
     let other = TestApp::new().await;

@@ -42,11 +42,22 @@ impl RecordGame {
             search,
         });
         crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
+            let chosen = view.clone();
+            // One the catalogue does not have is added where it stands in one go.
+            let footer = elsewhere_footer("jogo", move |window, cx| {
+                let this = chosen.read(cx);
+                let (standing, name) = (this.standing, this.search.read(cx).value());
+                window.close_dialog(cx);
+                match standing {
+                    Standing::Finished => AddGame::open_finished(&name, window, cx),
+                    Standing::On(status) => AddGame::open_named(&name, status, window, cx),
+                }
+            });
             dialog
                 .title(dialog_title("Registrar jogo", None))
                 .w(theme::DIALOG_SM)
                 .centered()
-                .footer(footer(&view))
+                .footer(footer)
                 .child(view.clone())
         });
         // The dialog takes the focus when it opens.
@@ -56,9 +67,8 @@ impl RecordGame {
     }
 }
 
-/// A game the catalogue does not have is added where it stands in one go.
-fn footer(view: &Entity<RecordGame>) -> impl IntoElement + use<> {
-    let view = view.clone();
+/// The way on for a game, or another `thing`, the catalogue does not have.
+pub fn elsewhere_footer(thing: &str, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Div {
     h_flex()
         .w_full()
         .justify_between()
@@ -66,22 +76,14 @@ fn footer(view: &Entity<RecordGame>) -> impl IntoElement + use<> {
             div()
                 .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
-                .child("O jogo ainda não está no catálogo?"),
+                .child(format!("O {thing} ainda não está no catálogo?")),
         )
         .child(
             Button::new("add-first")
                 .glassy()
                 .icon(IconName::Search)
-                .label("Procurar outro jogo")
-                .on_click(move |_, window, cx| {
-                    let this = view.read(cx);
-                    let (standing, name) = (this.standing, this.search.read(cx).value());
-                    window.close_dialog(cx);
-                    match standing {
-                        Standing::Finished => AddGame::open_finished(&name, window, cx),
-                        Standing::On(status) => AddGame::open_named(&name, status, window, cx),
-                    }
-                }),
+                .label(format!("Procurar outro {thing}"))
+                .on_click(move |_, window, cx| on_click(window, cx)),
         )
 }
 

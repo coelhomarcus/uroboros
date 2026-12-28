@@ -50,6 +50,13 @@ impl Db {
         let read: Vec<ReadRow> = sqlx::query_as("SELECT * FROM manga_reads ORDER BY id")
             .fetch_all(&mut *transaction)
             .await?;
+        let comics: Vec<ComicRow> = sqlx::query_as("SELECT * FROM comics ORDER BY id")
+            .fetch_all(&mut *transaction)
+            .await?;
+        let comic_reads: Vec<ComicReadRow> =
+            sqlx::query_as("SELECT * FROM comic_reads ORDER BY id")
+                .fetch_all(&mut *transaction)
+                .await?;
         transaction.commit().await?;
         Ok(Backup {
             desktop: None,
@@ -82,6 +89,8 @@ impl Db {
             watched: watched.into_iter().map(WatchEntry::from).collect(),
             manga: manga.into_iter().map(Manga::from).collect(),
             read: read.into_iter().map(ReadEntry::from).collect(),
+            comics: comics.into_iter().map(Comic::from).collect(),
+            comic_reads: comic_reads.into_iter().map(ComicReadEntry::from).collect(),
         })
     }
 
@@ -91,6 +100,8 @@ impl Db {
         let mut transaction = self.write().await?;
         for delete in [
             "DELETE FROM gallery_images",
+            "DELETE FROM comic_reads",
+            "DELETE FROM comics",
             "DELETE FROM manga_reads",
             "DELETE FROM manga",
             "DELETE FROM anime_watches",
@@ -202,6 +213,8 @@ impl Db {
         insert_watches(&mut transaction, &backup.watched).await?;
         insert_manga(&mut transaction, &backup.manga).await?;
         insert_reads(&mut transaction, &backup.read).await?;
+        insert_comics(&mut transaction, &backup.comics).await?;
+        insert_comic_reads(&mut transaction, &backup.comic_reads).await?;
 
         // After all it may be of, and in the order of the backup, which is that of each gallery.
         insert_gallery(&mut transaction, &backup.gallery).await?;
@@ -286,14 +299,15 @@ pub(super) async fn insert_gallery(
     let images: Vec<(usize, &GalleryImage)> = images.iter().enumerate().collect();
     for chunk in images.chunks(INSERT_CHUNK) {
         let mut insert = QueryBuilder::new(
-            "INSERT INTO gallery_images (id, game_id, anime_id, manga_id, hash, format, position,
-                 added_at, note) ",
+            "INSERT INTO gallery_images (id, game_id, anime_id, manga_id, comic_id, hash, format,
+                 position, added_at, note) ",
         );
         insert.push_values(chunk, |mut row, (position, image)| {
             row.push_bind(image.id)
                 .push_bind(image.owner.game())
                 .push_bind(image.owner.anime())
                 .push_bind(image.owner.manga())
+                .push_bind(image.owner.comic())
                 .push_bind(&image.hash)
                 .push_bind(&image.format)
                 .push_bind(*position as i64 + 1)

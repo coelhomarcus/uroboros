@@ -6,8 +6,8 @@
 use std::cmp::Reverse;
 
 use uroboros_shared::{
-    Anime, ChosenArtwork, Collection, FinishedEntry, GalleryImage, GalleryOwner, Game, Library,
-    Manga, Platform, PlatformGame, ReadEntry, WatchEntry,
+    Anime, ChosenArtwork, Collection, Comic, ComicReadEntry, FinishedEntry, GalleryImage,
+    GalleryOwner, Game, Library, Manga, Platform, PlatformGame, ReadEntry, WatchEntry,
 };
 
 #[derive(Debug, Clone)]
@@ -53,6 +53,13 @@ pub enum Edit {
     /// A new read: the server also takes its manga off its shelf and starts its count over.
     ReadCreated(ReadEntry),
     ReadRemoved(i64),
+    Comic(Box<Comic>),
+    /// Its reads and images go with it.
+    ComicRemoved(i64),
+    ComicRead(ComicReadEntry),
+    /// A new read: the server also takes its comic off its shelf and starts its count over.
+    ComicReadCreated(ComicReadEntry),
+    ComicReadRemoved(i64),
 }
 
 impl Edit {
@@ -66,6 +73,18 @@ impl Edit {
                 | Self::WatchCreated(_)
                 | Self::WatchRemoved(_)
         )
+    }
+}
+
+impl From<Comic> for Edit {
+    fn from(comic: Comic) -> Self {
+        Self::Comic(Box::new(comic))
+    }
+}
+
+impl From<ComicReadEntry> for Edit {
+    fn from(entry: ComicReadEntry) -> Self {
+        Self::ComicRead(entry)
     }
 }
 
@@ -280,7 +299,33 @@ pub fn apply(library: &mut Library, edit: Edit) {
             put_read(library, entry);
         }
         Edit::ReadRemoved(id) => library.read.retain(|entry| entry.id != id),
+        Edit::Comic(comic) => put_comic(library, *comic),
+        Edit::ComicRemoved(id) => {
+            library.comics.retain(|comic| comic.id != id);
+            (library.comic_reads).retain(|entry| entry.data.comic_id != id);
+            (library.gallery).retain(|image| image.owner != GalleryOwner::Comic(id));
+        }
+        Edit::ComicRead(entry) => put_comic_read(library, entry),
+        Edit::ComicReadCreated(entry) => {
+            if let Some(comic) = (library.comics.iter_mut()).find(|c| c.id == entry.data.comic_id) {
+                comic.data.status = None;
+                comic.data.started_on = None;
+                comic.data.progress = 0;
+            }
+            put_comic_read(library, entry);
+        }
+        Edit::ComicReadRemoved(id) => library.comic_reads.retain(|entry| entry.id != id),
     }
+}
+
+/// The server orders the comics by title.
+fn put_comic(library: &mut Library, comic: Comic) {
+    let all = &mut library.comics;
+    all.retain(|other| other.id != comic.id);
+    let key = |comic: &Comic| (comic.data.title.to_lowercase(), comic.id);
+    let new = key(&comic);
+    let at = all.partition_point(|other| key(other) < new);
+    all.insert(at, comic);
 }
 
 /// The server orders the manga by title.
@@ -296,6 +341,20 @@ fn put_manga(library: &mut Library, manga: Manga) {
 /// The latest read first.
 fn put_read(library: &mut Library, entry: ReadEntry) {
     let read = &mut library.read;
+    read.retain(|other| other.id != entry.id);
+    read.push(entry);
+    read.sort_by_key(|entry| {
+        (
+            Reverse(entry.data.finished_on),
+            Reverse(entry.data.started_on),
+            Reverse(entry.id),
+        )
+    });
+}
+
+/// The latest read first.
+fn put_comic_read(library: &mut Library, entry: ComicReadEntry) {
+    let read = &mut library.comic_reads;
     read.retain(|other| other.id != entry.id);
     read.push(entry);
     read.sort_by_key(|entry| {

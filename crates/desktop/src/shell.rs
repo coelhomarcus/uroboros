@@ -12,7 +12,7 @@ use gpui_kit::component::{
     WindowExt as _, button::ButtonVariants as _, h_flex, v_flex, window_corner_radii,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Anime, GameStatus, Manga, Platform};
+use uroboros_shared::{Anime, Comic, GameStatus, Manga, Platform};
 
 use crate::{
     format,
@@ -57,7 +57,7 @@ const BRAND_INSET: Pixels = if cfg!(target_os = "macos") {
 /// memory. One that comes back at once keeps them.
 const UNSEEN_FOR: Duration = Duration::from_secs(10);
 
-/// Width of the page of a game, an anime or a manga, which lays itself out from it: the whole window.
+/// Width of the page of a game, an anime, a manga or a comic, which lays itself out from it: the whole window.
 pub fn page_width(window: &Window) -> Pixels {
     window.viewport_size().width
 }
@@ -77,6 +77,7 @@ pub struct Shell {
     wishlist: Entity<WishlistView>,
     anime: Entity<MediaWall<Anime>>,
     manga: Entity<MediaWall<Manga>>,
+    comics: Entity<MediaWall<Comic>>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
     vndb: Entity<PlatformView>,
@@ -135,6 +136,7 @@ impl Shell {
             wishlist: cx.new(|cx| WishlistView::new(window, cx)),
             anime: cx.new(|cx| MediaWall::new(window, cx)),
             manga: cx.new(|cx| MediaWall::new(window, cx)),
+            comics: cx.new(|cx| MediaWall::new(window, cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
             playstation: cx.new(|cx| PlatformView::new(Platform::Playstation, window, cx)),
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
@@ -232,6 +234,7 @@ impl Shell {
                 .tooltip(match tab {
                     Some(Tab::Anime) => "Adicionar anime",
                     Some(Tab::Manga) => "Adicionar mangá",
+                    Some(Tab::Comics) => "Adicionar quadrinho",
                     _ if wishes => "Adicionar à Lista de desejos",
                     _ if route == Route::Shelf(Shelf::Finished) => "Registrar jogo zerado",
                     _ => "Adicionar à Biblioteca",
@@ -239,6 +242,7 @@ impl Shell {
                 .on_click(move |_, window, cx| match tab {
                     Some(Tab::Anime) => AddMedia::<Anime>::open(shelf_in_sight(cx), window, cx),
                     Some(Tab::Manga) => AddMedia::<Manga>::open(shelf_in_sight(cx), window, cx),
+                    Some(Tab::Comics) => AddMedia::<Comic>::open(shelf_in_sight(cx), window, cx),
                     _ => add_game(wishes, window, cx),
                 })
         });
@@ -405,7 +409,7 @@ impl Shell {
                 (_, Some(Section::Diary)) => {
                     page_head::skeleton(Shape::Portrait, window).into_any_element()
                 }
-                (_, Some(Section::Anime | Section::Manga)) => {
+                (_, Some(Section::Anime | Section::Manga | Section::Comics)) => {
                     page_head::skeleton(Shape::Poster, window).into_any_element()
                 }
                 (_, Some(Section::Wishes)) => {
@@ -437,6 +441,8 @@ impl Shell {
                 Route::AnimePage(id) => media_page::render::<Anime>(id, window, cx),
                 Route::Manga | Route::MangaShelf(_) => self.manga.clone().into_any_element(),
                 Route::MangaPage(id) => media_page::render::<Manga>(id, window, cx),
+                Route::Comics | Route::ComicShelf(_) => self.comics.clone().into_any_element(),
+                Route::ComicPage(id) => media_page::render::<Comic>(id, window, cx),
                 Route::Catalogue | Route::Shelf(_) => self.diary.clone().into_any_element(),
                 Route::Wishlist(_) => self.wishlist.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),

@@ -1,6 +1,8 @@
-//! Clients for third-party services: of games, and AniList and MyAnimeList for anime and manga.
+//! Clients for third-party services: of games, AniList and MyAnimeList for anime and manga, and Comic
+//! Vine for comics.
 
 mod anilist;
+mod comicvine;
 mod deepl;
 mod gametdb;
 mod health;
@@ -27,10 +29,11 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, AnimeOutlook,
-    AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FoundOffer, FriendOwner,
-    FriendsProblem, IntegrationStatus, MalStats, MangaResult, MediaArt, MediaArtSource, MediaKind,
-    MediaPicture, MediaSource, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer,
-    Provider, RelatedWork, SearchResult, Service, ServiceHealth, Showcase, StorePrice, TimeToBeat,
+    AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, ComicResult, FoundOffer,
+    FriendOwner, FriendsProblem, IntegrationStatus, MalStats, MangaResult, MediaArt,
+    MediaArtSource, MediaKind, MediaPicture, MediaSource, NewsItem, PageArt, Platform,
+    PlatformGame, PlayStationOffer, Provider, RelatedWork, SearchResult, Service, ServiceHealth,
+    Showcase, StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -99,6 +102,7 @@ pub struct Endpoints {
     pub anilist: String,
     pub mal: String,
     pub kitsu: String,
+    pub comicvine: String,
     /// `None` lets the DeepL key pick between the free and the paid API.
     pub deepl: Option<String>,
 }
@@ -126,6 +130,7 @@ impl Default for Endpoints {
             anilist: "https://graphql.anilist.co".into(),
             mal: "https://api.myanimelist.net/v2".into(),
             kitsu: "https://kitsu.io/api/edge".into(),
+            comicvine: "https://comicvine.gamespot.com/api".into(),
             deepl: None,
         }
     }
@@ -155,6 +160,7 @@ impl Endpoints {
             anilist: format!("{base}/anilist"),
             mal: format!("{base}/mal"),
             kitsu: format!("{base}/kitsu"),
+            comicvine: format!("{base}/comicvine"),
             deepl: Some(format!("{base}/deepl")),
         }
     }
@@ -210,6 +216,7 @@ pub struct Integrations {
     anilist: anilist::AniList,
     mal: mal::Mal,
     kitsu: kitsu::Kitsu,
+    comicvine: comicvine::ComicVine,
     deepl: deepl::DeepL,
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
     profiles: Mutex<Option<(Instant, Vec<AccountProfile>)>>,
@@ -267,6 +274,11 @@ impl Integrations {
             anilist: anilist::AniList::new(http.clone(), endpoints.anilist),
             mal: mal::Mal::new(http.clone(), endpoints.mal, credentials.mal_client_id),
             kitsu: kitsu::Kitsu::new(http.clone(), endpoints.kitsu),
+            comicvine: comicvine::ComicVine::new(
+                http.clone(),
+                endpoints.comicvine,
+                credentials.comicvine_key,
+            ),
             deepl: deepl::DeepL::new(http, endpoints.deepl, credentials.deepl_key),
             profiles: Mutex::new(None),
             friends: Mutex::default(),
@@ -319,6 +331,9 @@ impl Integrations {
             Service::Mal => {
                 (self.mal.search_anime(ANIME).await).and_then(|r| found("MyAnimeList", r))
             }
+            Service::ComicVine => {
+                (self.comicvine.search("Batman").await).and_then(|r| found("Comic Vine", r))
+            }
             // Cowboy Bebop, by its id on MyAnimeList.
             Service::Kitsu => {
                 (self.kitsu.art(MediaKind::Anime, Some(1), None).await).and_then(|art| {
@@ -343,6 +358,7 @@ impl Integrations {
             rawg: self.rawg.is_configured(),
             deepl: self.deepl.is_configured(),
             mal: self.mal.is_configured(),
+            comicvine: self.comicvine.is_configured(),
         }
     }
 
@@ -363,6 +379,7 @@ impl Integrations {
     /// can be asked, it answers instead: each result says where it came from.
     pub async fn search_anime(&self, source: MediaSource, query: &str) -> Result<Vec<AnimeResult>> {
         match source {
+            MediaSource::ComicVine => Ok(vec![]),
             MediaSource::Mal => self.noted(Service::Mal, self.mal.search_anime(query).await),
             MediaSource::Anilist => {
                 match self.noted(
@@ -448,6 +465,7 @@ impl Integrations {
     /// answers when AniList fails, as for the anime.
     pub async fn search_manga(&self, source: MediaSource, query: &str) -> Result<Vec<MangaResult>> {
         match source {
+            MediaSource::ComicVine => Ok(vec![]),
             MediaSource::Mal => self.noted(Service::Mal, self.mal.search_manga(query).await),
             MediaSource::Anilist => {
                 match self.noted(
@@ -494,6 +512,35 @@ impl Integrations {
         Ok(found)
     }
 
+    /// The comics that may be the one searched for.
+    pub async fn search_comics(&self, query: &str) -> Result<Vec<ComicResult>> {
+        self.noted(Service::ComicVine, self.comicvine.search(query).await)
+    }
+
+    /// What Comic Vine says of one comic now.
+    pub async fn comic(&self, comicvine_id: i64) -> Result<Option<ComicResult>> {
+        self.noted(Service::ComicVine, self.comicvine.comic(comicvine_id).await)
+    }
+
+    /// The covers to choose from for a comic: its own and those of its issues. Comic Vine has no
+    /// banners.
+    pub async fn comic_art(&self, comicvine_id: i64) -> Result<MediaArt> {
+        let covers = self.noted(
+            Service::ComicVine,
+            self.comicvine.covers(comicvine_id).await,
+        )?;
+        let covers = (covers.into_iter())
+            .map(|url| MediaPicture {
+                url,
+                source: MediaArtSource::ComicVine,
+            })
+            .collect();
+        Ok(MediaArt {
+            covers,
+            banners: vec![],
+        })
+    }
+
     /// The covers and banners the sites have of an anime or a manga of these ids: MyAnimeList's
     /// first, as they were published, then Kitsu's, then AniList's. A site that fails leaves its own
     /// out, and says so in its health.
@@ -510,6 +557,8 @@ impl Integrations {
                     .map(|found| found.map(|anime| (anime.cover_url, anime.banner_url))),
                 MediaKind::Manga => (self.anilist.manga(id).await)
                     .map(|found| found.map(|manga| (manga.cover_url, manga.banner_url))),
+                // AniList has none: see `comic_art`.
+                MediaKind::Comic => return None,
             };
             self.noted(Service::Anilist, found)
                 .inspect_err(|error| tracing::warn!(%error, "no art from AniList"))

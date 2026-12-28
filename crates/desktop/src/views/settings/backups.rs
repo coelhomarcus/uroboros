@@ -165,7 +165,7 @@ impl SettingsView {
             ""
         };
         let description: SharedString = format!(
-            "O catálogo será apagado e trocado pelo backup de {} às {}: {}, {}, {}, {} e {}. \
+            "O catálogo será apagado e trocado pelo backup de {} às {}: {}, {}, {}, {}, {} e {}. \
              Antes, o Uroboros guarda uma cópia do catálogo de agora entre as cópias automáticas, \
              para você poder voltar atrás.{settings}{images}",
             created.format("%d/%m/%Y"),
@@ -179,6 +179,7 @@ impl SettingsView {
             ),
             format::count(backup.anime.len(), "anime", "animes"),
             format::count(backup.manga.len(), "mangá", "mangás"),
+            format::count(backup.comics.len(), "quadrinho", "quadrinhos"),
         )
         .into();
         // Shared, not copied, because the dialog is built again on every frame.

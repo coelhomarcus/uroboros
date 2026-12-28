@@ -18,12 +18,13 @@ use serde::Deserialize;
 use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime,
     AnimeInput, AnimeOutlook, AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource,
-    BACKUP_VERSION, Backup, BoxArt, Collection, CollectionInput, CollectionTier, CoversSwitched,
-    FinishedEntry, FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote,
-    GalleryOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
-    LinkPlatformGame, LogoPlace, MalStats, Manga, MangaInput, MangaResult, MatchReport, MediaArt,
-    MediaKind, MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame,
-    PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput, RelatedWork, RemovedAnime,
+    BACKUP_VERSION, Backup, BoxArt, Collection, CollectionInput, CollectionTier, Comic, ComicInput,
+    ComicReadEntry, ComicReadInput, ComicResult, CoversSwitched, FinishedEntry, FinishedInput,
+    FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, GalleryOwner, Game,
+    GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
+    LogoPlace, MalStats, Manga, MangaInput, MangaResult, MatchReport, MediaArt, MediaKind,
+    MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer,
+    PricePoint, Provider, ReadEntry, ReadInput, RelatedWork, RemovedAnime, RemovedComic,
     RemovedGame, RemovedManga, SearchResult, Service, ServiceHealth, Showcase, StorePrice,
     SyncReport, Translation, TranslationRequest, WatchEntry, WatchInput,
 };
@@ -129,6 +130,7 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/gallery", post(add_game_image))
         .route("/anime/{id}/gallery", post(add_anime_image))
         .route("/manga/{id}/gallery", post(add_manga_image))
+        .route("/comics/{id}/gallery", post(add_comic_image))
         .route(
             "/gallery/{id}",
             put(set_gallery_note).delete(delete_gallery_image),
@@ -159,6 +161,16 @@ pub fn router(state: AppState) -> Router {
         .route("/media/covers/mal", post(switch_to_mal_covers))
         .route("/read", post(create_read))
         .route("/read/{id}", put(update_read).delete(delete_read))
+        .route("/comics", post(create_comic))
+        .route("/comics/{id}", put(update_comic).delete(delete_comic))
+        .route("/comics/restore", post(restore_comic))
+        .route("/comics/search", get(search_comics))
+        .route("/comics/comicvine/{comicvine_id}", get(comicvine_comic))
+        .route("/comic-reads", post(create_comic_read))
+        .route(
+            "/comic-reads/{id}",
+            put(update_comic_read).delete(delete_comic_read),
+        )
         .route("/integrations", get(integrations))
         .route("/integrations/health", get(integration_health))
         .route("/integrations/health/{service}", post(check_integration))
@@ -348,6 +360,14 @@ async fn add_manga_image(
     add_gallery_image(&state, GalleryOwner::Manga(id), input).await
 }
 
+async fn add_comic_image(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<GalleryInput>,
+) -> Result<(StatusCode, Json<GalleryImage>)> {
+    add_gallery_image(&state, GalleryOwner::Comic(id), input).await
+}
+
 async fn add_gallery_image(
     state: &AppState,
     owner: GalleryOwner,
@@ -530,20 +550,22 @@ struct MediaParams {
     kind: MediaKind,
     anilist_id: Option<i64>,
     mal_id: Option<i64>,
+    comicvine_id: Option<i64>,
 }
 
-/// The covers and banners to choose from for an anime or a manga. Nothing is saved: choosing one is
-/// an edit the user makes.
+/// The covers and banners to choose from for an anime, a manga or a comic. Nothing is saved: choosing
+/// one is an edit the user makes.
 async fn media_art(
     State(state): State<AppState>,
     Query(params): Query<MediaParams>,
-) -> Json<MediaArt> {
+) -> Result<Json<MediaArt>> {
     let integrations = state.integrations();
-    Json(
-        integrations
-            .media_art(params.kind, params.anilist_id, params.mal_id)
-            .await,
-    )
+    let art = match (params.kind, params.comicvine_id) {
+        (MediaKind::Comic, Some(id)) => integrations.comic_art(id).await?,
+        (MediaKind::Comic, None) => MediaArt::default(),
+        (kind, _) => (integrations.media_art(kind, params.anilist_id, params.mal_id)).await,
+    };
+    Ok(Json(art))
 }
 
 /// What is tied to an anime or a manga, for its page. Nothing is saved.
@@ -779,6 +801,88 @@ async fn update_read(
 
 async fn delete_read(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
     state.db.delete_read(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn create_comic(
+    State(state): State<AppState>,
+    Json(input): Json<ComicInput>,
+) -> Result<(StatusCode, Json<Comic>)> {
+    let comic = state.db.create_comic(&clean_comic(input)?).await?;
+    Ok((StatusCode::CREATED, Json(comic)))
+}
+
+async fn update_comic(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<ComicInput>,
+) -> Result<Json<Comic>> {
+    Ok(Json(state.db.update_comic(id, &clean_comic(input)?).await?))
+}
+
+async fn delete_comic(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
+    state.db.delete_comic(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes back the removal of a comic, with its reads.
+async fn restore_comic(
+    State(state): State<AppState>,
+    Json(removed): Json<RemovedComic>,
+) -> Result<StatusCode> {
+    state.db.restore_comic(&removed).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct ComicSearch {
+    q: String,
+}
+
+async fn search_comics(
+    State(state): State<AppState>,
+    Query(params): Query<ComicSearch>,
+) -> Result<Json<Vec<ComicResult>>> {
+    let query = params.q.trim();
+    if query.is_empty() {
+        return Ok(Json(vec![]));
+    }
+    Ok(Json(state.integrations().search_comics(query).await?))
+}
+
+/// What Comic Vine says of one comic now. Nothing is saved.
+async fn comicvine_comic(
+    State(state): State<AppState>,
+    Path(comicvine_id): Path<i64>,
+) -> Result<Json<ComicResult>> {
+    match state.integrations().comic(comicvine_id).await? {
+        Some(comic) => Ok(Json(comic)),
+        None => Err(Error::NotFound("Comic Vine comic")),
+    }
+}
+
+async fn create_comic_read(
+    State(state): State<AppState>,
+    Json(input): Json<ComicReadInput>,
+) -> Result<(StatusCode, Json<ComicReadEntry>)> {
+    let entry = (state.db.create_comic_read(&clean_comic_read(input)?)).await?;
+    Ok((StatusCode::CREATED, Json(entry)))
+}
+
+async fn update_comic_read(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<ComicReadInput>,
+) -> Result<Json<ComicReadEntry>> {
+    let entry = (state.db.update_comic_read(id, &clean_comic_read(input)?)).await?;
+    Ok(Json(entry))
+}
+
+async fn delete_comic_read(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode> {
+    state.db.delete_comic_read(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1415,6 +1519,31 @@ fn clean_read(input: ReadInput) -> Result<ReadInput> {
     Ok(input)
 }
 
+fn clean_comic(mut input: ComicInput) -> Result<ComicInput> {
+    input.title = input.title.trim().to_owned();
+    if input.title.is_empty() {
+        return Err(Error::Invalid("title must not be empty".into()));
+    }
+    check_images([&input.cover_url, &input.banner_url].map(Option::as_ref))?;
+    if input.issues == Some(0) {
+        return Err(Error::Invalid("a comic has at least one issue".into()));
+    }
+    if input.total().is_some_and(|total| input.progress > total) {
+        return Err(Error::Invalid(
+            "the issues read are more than there are".into(),
+        ));
+    }
+    input.publisher = clean_text(input.publisher);
+    input.authors = clean_text(input.authors);
+    input.summary = clean_text(input.summary);
+    Ok(input)
+}
+
+fn clean_comic_read(input: ComicReadInput) -> Result<ComicReadInput> {
+    check_record(input.started_on, input.finished_on, input.rating)?;
+    Ok(input)
+}
+
 fn clean_watch(input: WatchInput) -> Result<WatchInput> {
     check_record(input.started_on, input.finished_on, input.rating)?;
     Ok(input)
@@ -1621,6 +1750,33 @@ fn check_backup(backup: &Backup) -> Result<()> {
             return invalid(format!("read {} has an invalid rating", read.id));
         }
     }
+    let (mut comics, mut on_comicvine) = (HashSet::new(), HashSet::new());
+    for one in &backup.comics {
+        if !comics.insert(one.id) {
+            return invalid(format!("comic {} appears twice", one.id));
+        }
+        if one.data.title.trim().is_empty() {
+            return invalid(format!("comic {} has no title", one.id));
+        }
+        if (one.data.comicvine_id).is_some_and(|id| !on_comicvine.insert(id)) {
+            return invalid(format!("comic {} is in the catalogue twice", one.id));
+        }
+        if one.data.issues == Some(0) {
+            return invalid(format!("comic {} has no issues", one.id));
+        }
+    }
+    let mut comic_reads = HashSet::new();
+    for read in &backup.comic_reads {
+        if !comic_reads.insert(read.id) {
+            return invalid(format!("read {} of a comic appears twice", read.id));
+        }
+        if !comics.contains(&read.data.comic_id) {
+            return invalid(format!("read {} has no comic", read.id));
+        }
+        if !valid_rating(read.data.rating) {
+            return invalid(format!("read {} of a comic has an invalid rating", read.id));
+        }
+    }
     let mut images = HashSet::new();
     for image in &backup.gallery {
         if !images.insert(image.id) {
@@ -1630,6 +1786,7 @@ fn check_backup(backup: &Backup) -> Result<()> {
             GalleryOwner::Game(id) => ("game", games.contains(&id)),
             GalleryOwner::Anime(id) => ("anime", anime.contains(&id)),
             GalleryOwner::Manga(id) => ("manga", manga.contains(&id)),
+            GalleryOwner::Comic(id) => ("comic", comics.contains(&id)),
         };
         if !is_there {
             return invalid(format!("gallery image {} has no {kind}", image.id));

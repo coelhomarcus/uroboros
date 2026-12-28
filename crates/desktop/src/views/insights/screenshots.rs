@@ -1,4 +1,4 @@
-//! Every screenshot the user added, of games, anime and manga, on the profile: the latest in a row,
+//! Every screenshot the user added, of games, anime, manga and comics, on the profile: the latest in a row,
 //! each with what it is of and the day it came, and all of them in the viewer.
 
 use gpui_kit::assets::IconName;
@@ -50,8 +50,8 @@ pub fn section(cx: &mut App) -> Div {
                     .text_step(theme::CAPTION)
                     .text_color(color(theme::MUTED))
                     .child(
-                        "Elas entram pela engrenagem da página de um jogo, anime ou mangá, ou \
-                         arrastando imagens até ela.",
+                        "Elas entram pela engrenagem da página de um jogo, anime, mangá ou \
+                         quadrinho, ou arrastando imagens até ela.",
                     ),
             )
             .into_any_element()

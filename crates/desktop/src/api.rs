@@ -16,14 +16,15 @@ use uroboros_backend::{
 use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime, AnimeInput,
     AnimeOutlook, AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt,
-    Collection, CollectionInput, CollectionTier, CoversSwitched, ErrorBody, FinishedEntry,
-    FinishedInput, FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, GalleryOwner,
-    Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MalStats,
-    Manga, MangaInput, MangaResult, MatchReport, MediaArt, MediaKind, MediaSource, MergeGames,
-    NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry,
-    ReadInput, RelatedWork, RemovedAnime, RemovedGame, RemovedManga, SearchResult, Service,
-    ServiceHealth, Showcase, StorePrice, SyncReport, Tier, Translation, TranslationRequest,
-    WatchEntry, WatchInput,
+    Collection, CollectionInput, CollectionTier, Comic, ComicInput, ComicReadEntry, ComicReadInput,
+    ComicResult, CoversSwitched, ErrorBody, FinishedEntry, FinishedInput, FoundOffer, FriendOwner,
+    GalleryImage, GalleryInput, GalleryNote, GalleryOwner, Game, GameInput, HidePlatformGame,
+    IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga, MangaInput, MangaResult,
+    MatchReport, MediaArt, MediaKind, MediaSource, MergeGames, NewsItem, PageArt, Platform,
+    PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput, RelatedWork,
+    RemovedAnime, RemovedComic, RemovedGame, RemovedManga, SearchResult, Service, ServiceHealth,
+    Showcase, StorePrice, SyncReport, Tier, Translation, TranslationRequest, WatchEntry,
+    WatchInput,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -265,15 +266,9 @@ impl Api {
         self.get(&format!("manga/mal/{mal_id}")).await
     }
 
-    /// What AniList says of one manga now.
-    /// The covers and banners the sites have of an anime or a manga, to choose from.
-    pub async fn media_art(
-        self,
-        kind: MediaKind,
-        anilist_id: Option<i64>,
-        mal_id: Option<i64>,
-    ) -> ApiResult<MediaArt> {
-        self.get(&media_path("art", kind, anilist_id, mal_id)).await
+    /// The covers and banners the sites have of an anime, a manga or a comic, to choose from.
+    pub async fn media_art(self, kind: MediaKind, on: OnSites) -> ApiResult<MediaArt> {
+        self.get(&media_path("art", kind, on)).await
     }
 
     /// What is tied to an anime or a manga: what it was made from, what comes before and after it.
@@ -283,8 +278,12 @@ impl Api {
         anilist_id: Option<i64>,
         mal_id: Option<i64>,
     ) -> ApiResult<Vec<RelatedWork>> {
-        self.get(&media_path("relations", kind, anilist_id, mal_id))
-            .await
+        let on = OnSites {
+            anilist_id,
+            mal_id,
+            comicvine_id: None,
+        };
+        self.get(&media_path("relations", kind, on)).await
     }
 
     /// Puts the cover of MyAnimeList on every anime and manga that has AniList's.
@@ -292,6 +291,7 @@ impl Api {
         self.post("media/covers/mal").await
     }
 
+    /// What AniList says of one manga now.
     pub async fn anilist_manga(self, anilist_id: i64) -> ApiResult<MangaResult> {
         self.get(&format!("manga/anilist/{anilist_id}")).await
     }
@@ -307,6 +307,53 @@ impl Api {
 
     pub async fn delete_read(&self, id: i64) -> ApiResult<()> {
         self.delete(&format!("read/{id}")).await
+    }
+
+    pub async fn create_comic(&self, input: ComicInput) -> ApiResult<Comic> {
+        self.with_body(Method::POST, "comics", &input).await
+    }
+
+    pub async fn update_comic(&self, id: i64, input: ComicInput) -> ApiResult<Comic> {
+        self.with_body(Method::PUT, &format!("comics/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_comic(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("comics/{id}")).await
+    }
+
+    /// Takes back the removal of a comic, with its reads.
+    pub async fn restore_comic(&self, removed: &RemovedComic) -> ApiResult<()> {
+        let request = (self.request(Method::POST, "comics/restore")?).json(removed)?;
+        self.send(request).await.map(drop)
+    }
+
+    /// The comics of Comic Vine that may be the one searched for.
+    pub async fn search_comics(self, query: String) -> ApiResult<Vec<ComicResult>> {
+        let request = (self.request(Method::GET, "comics/search")?).query(&[("q", &query)]);
+        self.decode(request).await
+    }
+
+    /// What Comic Vine says of one comic now, with what a search leaves out.
+    pub async fn comicvine_comic(self, comicvine_id: i64) -> ApiResult<ComicResult> {
+        self.get(&format!("comics/comicvine/{comicvine_id}")).await
+    }
+
+    pub async fn create_comic_read(&self, input: ComicReadInput) -> ApiResult<ComicReadEntry> {
+        self.with_body(Method::POST, "comic-reads", &input).await
+    }
+
+    pub async fn update_comic_read(
+        &self,
+        id: i64,
+        input: ComicReadInput,
+    ) -> ApiResult<ComicReadEntry> {
+        self.with_body(Method::PUT, &format!("comic-reads/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_comic_read(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("comic-reads/{id}")).await
     }
 
     pub async fn create_finished(&self, input: FinishedInput) -> ApiResult<FinishedEntry> {
@@ -687,16 +734,28 @@ impl Api {
     }
 }
 
-/// Asks something of an anime or a manga by its ids on the sites.
-fn media_path(what: &str, kind: MediaKind, anilist_id: Option<i64>, mal_id: Option<i64>) -> String {
-    let mut path = format!("media/{what}?kind={}", kind.as_str());
-    if let Some(id) = anilist_id {
-        path.push_str(&format!("&anilist_id={id}"));
-    }
-    if let Some(id) = mal_id {
-        path.push_str(&format!("&mal_id={id}"));
-    }
-    path
+/// What an anime, a manga or a comic is on each site that describes it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OnSites {
+    pub anilist_id: Option<i64>,
+    pub mal_id: Option<i64>,
+    /// Of a comic only, which has no other.
+    pub comicvine_id: Option<i64>,
+}
+
+/// Asks something of an anime, a manga or a comic by its ids on the sites.
+fn media_path(what: &str, kind: MediaKind, on: OnSites) -> String {
+    let ids = [
+        ("anilist_id", on.anilist_id),
+        ("mal_id", on.mal_id),
+        ("comicvine_id", on.comicvine_id),
+    ];
+    (ids.into_iter())
+        .filter_map(|(name, id)| Some((name, id?)))
+        .fold(
+            format!("media/{what}?kind={}", kind.as_str()),
+            |path, (name, id)| format!("{path}&{name}={id}"),
+        )
 }
 
 fn artwork_source(source: ArtworkSource) -> &'static str {

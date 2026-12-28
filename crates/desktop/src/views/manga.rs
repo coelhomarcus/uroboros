@@ -1,4 +1,4 @@
-//! The manga, of what the screens they share with the anime show ([`super::media`]): light novels,
+//! The manga, of what the screens they share with the anime and the comics show ([`super::media`]): light novels,
 //! one-shots, manhwas and manhuas with them. Every one is added by hand; the sites only describe
 //! them.
 
@@ -12,14 +12,21 @@ use uroboros_shared::{
 
 use super::media::{self, Media, Record, Seen, Sorts, Text};
 use crate::{
-    api::{Api, ApiResult},
+    api::{Api, ApiError, ApiResult},
     edit::Edit,
     format,
     nav::{Group, MediaShelf, Route},
     state::{AppState, remove_manga},
 };
 
-media::input!(MangaInput, MangaStatus, Reading);
+media::input!(MangaInput, MangaStatus, Reading, |data| {
+    title_romaji: data.title_romaji.as_ref(),
+    title_native: data.title_native.as_ref(),
+    genres: &data.genres,
+    anilist_id: data.anilist_id,
+    mal_id: data.mal_id,
+    comicvine_id: None,
+});
 
 static TEXT: Text = Text {
     name: "Mangá",
@@ -47,6 +54,8 @@ impl Media for Manga {
     const GROUP: Group = Group::Manga;
     const TEXT: &'static Text = &TEXT;
     const HOME: Route = Route::Manga;
+    // The covers of MyAnimeList are as published.
+    const SOURCES: &'static [MediaSource] = &[MediaSource::Mal, MediaSource::Anilist];
 
     fn id(&self) -> i64 {
         self.id
@@ -108,8 +117,8 @@ impl Media for Manga {
         data.authors.as_ref()
     }
 
-    fn format(data: &MangaInput) -> Option<&'static str> {
-        (data.format).map(|format| format::manga_format(format, data.country.as_deref()))
+    fn format(data: &MangaInput) -> Option<String> {
+        (data.format).map(|format| format::manga_format(format, data.country.as_deref()).to_owned())
     }
 
     fn released_on(data: &MangaInput) -> Option<NaiveDate> {
@@ -120,13 +129,26 @@ impl Media for Manga {
         data.total()
     }
 
+    fn counts(data: &MangaInput) -> Vec<(&'static str, Option<u32>)> {
+        vec![
+            ("Total de capítulos", data.chapters),
+            ("Total de volumes", data.volumes),
+        ]
+    }
+
+    fn set_counts(data: &mut MangaInput, counts: &[Option<u32>]) {
+        if let [chapters, volumes] = *counts {
+            (data.chapters, data.volumes) = (chapters, volumes);
+        }
+    }
+
     fn counts_volumes(data: &MangaInput) -> bool {
         data.counts_volumes()
     }
 
     fn details(data: &MangaInput) -> Vec<String> {
         [
-            Self::format(data).map(str::to_owned),
+            Self::format(data),
             data.published_on.map(|on| on.format("%Y").to_string()),
             chapters(data).or(volumes(data)),
             data.authors.clone(),
@@ -138,7 +160,7 @@ impl Media for Manga {
 
     fn facts(data: &MangaInput) -> Vec<(&'static str, String)> {
         [
-            ("Formato", Self::format(data).map(str::to_owned)),
+            ("Formato", Self::format(data)),
             ("Capítulos", chapters(data)),
             ("Volumes", volumes(data)),
             ("Publicação", data.published_on.map(format::date)),
@@ -171,6 +193,7 @@ impl Media for Manga {
         let found = match source {
             MediaSource::Anilist => api.anilist_manga(id).await,
             MediaSource::Mal => api.mal_manga(id).await,
+            MediaSource::ComicVine => Err(ApiError::NotFound),
         };
         found.as_ref().map(MangaResult::input).map_err(Clone::clone)
     }

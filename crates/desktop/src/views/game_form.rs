@@ -414,7 +414,7 @@ impl GameForm {
                     false => AppState::open_game(id, cx),
                 }
             });
-        Some(namesake_warning(button))
+        Some(namesake_warning("jogo", button))
     }
 
     fn stand(
@@ -542,11 +542,16 @@ pub fn form_body(game: &GameInput, fields: Div, cx: &mut App) -> Div {
         .into_iter()
         .chain(game.developer.clone())
         .collect();
+    beside_cover(cover(game, COVER_WIDTH, cx), details, fields)
+}
+
+/// The `fields` of a form about something, beside its `cover` and what tells it from another.
+pub fn beside_cover(cover: Div, details: Vec<String>, fields: Div) -> Div {
     let side = v_flex()
         .flex_none()
         .w(COVER_WIDTH)
         .gap_3()
-        .child(cover(game, COVER_WIDTH, cx))
+        .child(cover)
         .when(!details.is_empty(), |this| {
             this.child(
                 div()
@@ -583,7 +588,6 @@ pub fn about(game: &GameInput) -> Option<Div> {
         .then(|| v_flex().gap_3().children(summary).children(genres))
 }
 
-/// One of the shelves, in the colour it has everywhere.
 /// Where a game can stand in the diary. "Zerado" is no status: it records a playthrough.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Standing {
@@ -619,7 +623,8 @@ pub fn standings(
     h_flex().gap_2().children(cards)
 }
 
-fn standing_card(
+/// One of the shelves, in the colour it has everywhere.
+pub fn standing_card(
     id: &'static str,
     icon: IconName,
     label: &'static str,
@@ -686,8 +691,9 @@ pub fn namesake(title: &str, cx: &App) -> Option<i64> {
         .map(|game| game.id)
 }
 
-/// Says the catalogue has a game of the same title, beside the `button` that turns to that one.
-pub fn namesake_warning(button: Button) -> Div {
+/// Says the catalogue has a game, or another `thing`, of the same title, beside the `button` that turns
+/// to that one.
+pub fn namesake_warning(thing: &str, button: Button) -> Div {
     h_flex()
         .justify_between()
         .gap_3()
@@ -697,7 +703,7 @@ pub fn namesake_warning(button: Button) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .child("Já existe um jogo com esse título no catálogo."),
+                .child(format!("Já existe um {thing} com esse título no catálogo.")),
         )
         .child(button)
 }

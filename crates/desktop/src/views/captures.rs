@@ -1,4 +1,4 @@
-//! "Capturas": the user's own screenshots and images of a game, an anime or a manga, on its page. They
+//! "Capturas": the user's own screenshots and images of a game, an anime, a manga or a comic, on its page. They
 //! come from a file picker or are dropped on the page from the file manager, and open in the same
 //! viewer as the screenshots. The files are kept by [`crate::album`].
 

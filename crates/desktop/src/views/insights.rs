@@ -26,6 +26,7 @@ use crate::{
 };
 use stats::Stats;
 use std::rc::Rc;
+use uroboros_shared::{Anime, Comic, Manga, MediaKind};
 
 fn detail(s: impl Into<SharedString>) -> Div {
     div()
@@ -59,11 +60,6 @@ impl Grid {
     /// The width of a card over `n` columns, the gutters between them included.
     fn span(self, n: u8) -> Pixels {
         self.column * f32::from(n) + GUTTER * f32::from(n.saturating_sub(1))
-    }
-
-    /// The width of each of two cards that share a row: covers need more room than a column has.
-    fn half(self) -> Pixels {
-        ((self.span(3) - GUTTER) / 2.).floor()
     }
 }
 
@@ -118,8 +114,9 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
             .child(showcase::header(&me, None, cx))
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(row([
-                block(grid.half(), super::up_next::SECTION_HEIGHT),
-                block(grid.half(), super::up_next::SECTION_HEIGHT),
+                block(grid.span(1), super::up_next::SECTION_HEIGHT),
+                block(grid.span(1), super::up_next::SECTION_HEIGHT),
+                block(grid.span(1), super::up_next::SECTION_HEIGHT),
             ]))
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
@@ -138,7 +135,8 @@ fn years(library: &uroboros_shared::Library, today: i32) -> std::ops::RangeInclu
     let played = (library.finished.iter()).filter_map(|entry| entry.data.finished_on);
     let watched = (library.watched.iter()).filter_map(|entry| entry.data.finished_on);
     let read = (library.read.iter()).filter_map(|entry| entry.data.finished_on);
-    let dated = played.chain(watched).chain(read);
+    let comics = (library.comic_reads.iter()).filter_map(|entry| entry.data.finished_on);
+    let dated = played.chain(watched).chain(read).chain(comics);
     let (first, last) = dated.fold((today, today), |(first, last), date| {
         (first.min(date.year()), last.max(date.year()))
     });
@@ -195,6 +193,57 @@ fn year_tabs(shown: Entity<Group>, current: Group, stats: &Stats) -> Div {
     widgets::tab_bar(active, tabs).h(TABS)
 }
 
+/// The two rows that tell the year of one kind.
+fn year_cards(group: Group, s: &Stats, grid: Grid, cx: &App) -> [Div; 2] {
+    let one = grid.span(1);
+    let told = s.year(group);
+    let kind = match group {
+        Group::Games => {
+            return [
+                row([
+                    charts::ratings(told, one),
+                    genres::genres(group, told, one),
+                    charts::backlog(s, one),
+                ]),
+                row([
+                    charts::kinds(group, told, one),
+                    charts::makers(group, told, one),
+                    charts::completion(s, one),
+                ]),
+            ];
+        }
+        Group::Comics => {
+            // Comic Vine tells no genres: how much was read takes the room of them.
+            return [
+                row([
+                    charts::ratings(told, one),
+                    charts::kinds(group, told, one),
+                    charts::wanted(group, &s.issues, one),
+                ]),
+                row([
+                    charts::makers(group, told, one),
+                    charts::amount(group, &s.issues, told, grid.span(2), cx),
+                ]),
+            ];
+        }
+        Group::Anime => MediaKind::Anime,
+        Group::Manga => MediaKind::Manga,
+    };
+    let counted = s.counted(kind);
+    [
+        row([
+            charts::ratings(told, one),
+            genres::genres(group, told, one),
+            charts::wanted(group, counted, one),
+        ]),
+        row([
+            charts::kinds(group, told, one),
+            charts::makers(group, told, one),
+            charts::amount(group, counted, told, one, cx),
+        ]),
+    ]
+}
+
 pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
     let today = Local::now().year();
     let selected = w.use_keyed_state("stats-year", cx, |_, _| today);
@@ -219,8 +268,9 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
         .child(showcase::header(&me, Some(&s), cx))
         .child(showcase::now_playing(&s, cx).w(grid.span(3)))
         .child(row([
-            current::watching(&s, cx).w(grid.half()),
-            current::reading(&s, cx).w(grid.half()),
+            current::going_on::<Anime>(&s, cx).w(one),
+            current::going_on::<Manga>(&s, cx).w(one),
+            current::going_on::<Comic>(&s, cx).w(one),
         ]))
         .child(super::up_next::section(cx).w(grid.span(3)))
         .child(awaited::section(cx).w(grid.span(3)))
@@ -228,24 +278,7 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
         .child(divider("Meu ano").child(year_selector(selected, year, years)))
         .child(row([charts::monthly(&s, grid.span(3))]))
         .child(year_tabs(shown, group, &s))
-        .child(row([
-            charts::ratings(told, one),
-            genres::genres(group, told, one),
-            match group {
-                Group::Games => charts::backlog(&s, one),
-                Group::Anime => charts::wanted(group, &s.watch, one),
-                Group::Manga => charts::wanted(group, &s.reading, one),
-            },
-        ]))
-        .child(row([
-            charts::kinds(group, told, one),
-            charts::makers(group, told, one),
-            match group {
-                Group::Games => charts::completion(&s, one),
-                Group::Anime => charts::amount(group, &s.watch, told, one, cx),
-                Group::Manga => charts::amount(group, &s.reading, told, one, cx),
-            },
-        ]))
+        .children(year_cards(group, &s, grid, cx))
         .when(told.undated > 0, |el| {
             el.child(detail(format!(
                 "Fora das estatísticas anuais · {} sem data de conclusão",

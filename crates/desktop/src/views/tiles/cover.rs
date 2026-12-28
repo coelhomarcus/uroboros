@@ -45,6 +45,7 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
                 Medium::Anime => format::episodes(*progress, *total),
                 Medium::Manga if *by_volume => format::volumes(*progress, *total),
                 Medium::Manga => format::chapters(*progress, *total),
+                Medium::Comic => format::issues(*progress, *total),
             })
             .or_else(|| done.and_then(|(on, _)| on).map(format::date)),
         // What there is no room for under the cover.

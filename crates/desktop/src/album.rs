@@ -1,4 +1,4 @@
-//! The user's own screenshots and images of their games, anime and manga, kept in `gallery\` beside the catalogue.
+//! The user's own screenshots and images of their games, anime, manga and comics, kept in `gallery\` beside the catalogue.
 //!
 //! Each file is named by the SHA-256 of its bytes and never changes once written, so the same image is
 //! kept once however many of them have it, and every automatic copy of the catalogue still finds the

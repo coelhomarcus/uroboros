@@ -18,6 +18,7 @@ pub struct ProviderSettings {
     pub deepl: KeySettings,
     /// MyAnimeList takes the Client ID of an app the user registers, in place of a key.
     pub mal: KeySettings,
+    pub comicvine: KeySettings,
 }
 
 impl ProviderSettings {
@@ -39,6 +40,7 @@ impl ProviderSettings {
             (Service::Rawg, self.rawg != other.rawg),
             (Service::Deepl, self.deepl != other.deepl),
             (Service::Mal, self.mal != other.mal),
+            (Service::ComicVine, self.comicvine != other.comicvine),
         ]
         .into_iter()
         .filter_map(|(service, changed)| changed.then_some(service))
@@ -106,12 +108,13 @@ impl ProviderSettings {
             rawg_key: value(&self.rawg.api_key),
             deepl_key: value(&self.deepl.api_key),
             mal_client_id: value(&self.mal.api_key),
+            comicvine_key: value(&self.comicvine.api_key),
             steam_country: value(&self.steam.country).map(|country| country.to_lowercase()),
         }
     }
 
     /// Every field the user types, by a name of its own (that of the variable the old server read).
-    pub fn fields_mut(&mut self) -> [(&'static str, &mut String); 13] {
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut String); 14] {
         [
             ("IGDB_CLIENT_ID", &mut self.igdb.client_id),
             ("IGDB_CLIENT_SECRET", &mut self.igdb.client_secret),
@@ -126,6 +129,7 @@ impl ProviderSettings {
             ("RAWG_API_KEY", &mut self.rawg.api_key),
             ("DEEPL_API_KEY", &mut self.deepl.api_key),
             ("MAL_CLIENT_ID", &mut self.mal.api_key),
+            ("COMICVINE_API_KEY", &mut self.comicvine.api_key),
         ]
     }
 
@@ -159,6 +163,7 @@ pub struct Credentials {
     pub rawg_key: Option<String>,
     pub deepl_key: Option<String>,
     pub mal_client_id: Option<String>,
+    pub comicvine_key: Option<String>,
     /// Store country for Steam prices, such as `br`. Not a secret, but it travels with the rest
     /// of the provider settings.
     pub steam_country: Option<String>,

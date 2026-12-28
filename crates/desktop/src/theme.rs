@@ -701,7 +701,7 @@ pub fn color(tone: Tone) -> Hsla {
     rgb(tone.0(&palette())).into()
 }
 
-/// What tells the games, the anime and the manga apart in a chart. The same in every theme: they were
+/// What tells the games, the anime, the manga and the comics apart in a chart. The same in every theme: they were
 /// chosen together, so that each is told from the others by who does not see every colour too.
 pub fn group_color(group: crate::nav::Group) -> Hsla {
     use crate::nav::Group;
@@ -709,6 +709,7 @@ pub fn group_color(group: crate::nav::Group) -> Hsla {
         Group::Games => 0x2fb36d,
         Group::Anime => 0x3987e5,
         Group::Manga => 0xd95926,
+        Group::Comics => 0xd040c0,
     })
     .into()
 }
@@ -778,7 +779,7 @@ pub fn status_color(status: GameStatus) -> Hsla {
     })
 }
 
-/// The colours of the shelves of the anime and the manga, those of the games that mean the same.
+/// The colours of the shelves of the anime, the manga and the comics, those of the games that mean the same.
 pub fn media_shelf_color(shelf: MediaShelf) -> Hsla {
     match shelf {
         MediaShelf::Current => status_color(GameStatus::Playing),

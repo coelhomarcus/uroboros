@@ -2,8 +2,9 @@
 
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc, Weekday};
 use uroboros_shared::{
-    AccountList, AnimeFormat, AnimeSeason, AnimeStatus, Completion, DatePrecision, FinishedInput,
-    GameStatus, MangaFormat, MangaStatus, Medium, Platform, Provider, Relation, Release,
+    AccountList, AnimeFormat, AnimeSeason, AnimeStatus, ComicStatus, Completion, DatePrecision,
+    FinishedInput, GameStatus, MangaFormat, MangaStatus, Medium, Platform, Provider, Relation,
+    Release,
 };
 
 use crate::config::Scheme;
@@ -135,6 +136,15 @@ pub fn manga_status(status: MangaStatus) -> &'static str {
     }
 }
 
+pub fn comic_status(status: ComicStatus) -> &'static str {
+    match status {
+        ComicStatus::Reading => "Lendo",
+        ComicStatus::Planning => "Quero ler",
+        ComicStatus::Paused => "Pausado",
+        ComicStatus::Dropped => "Abandonado",
+    }
+}
+
 /// What a manga is, with the name its country gives it: a Korean one is a manhwa.
 pub fn manga_format(format: MangaFormat, country: Option<&str>) -> &'static str {
     match (format, country) {
@@ -198,6 +208,17 @@ pub fn volumes(progress: u32, total: Option<u32>) -> String {
             count(total as usize, "volume", "volumes")
         ),
         None => count(progress as usize, "volume", "volumes"),
+    }
+}
+
+/// How far into a comic the user is: "3 de 12 edições", or of an unknown count.
+pub fn issues(progress: u32, total: Option<u32>) -> String {
+    match total {
+        Some(total) => format!(
+            "{progress} de {}",
+            count(total as usize, "edição", "edições")
+        ),
+        None => count(progress as usize, "edição", "edições"),
     }
 }
 

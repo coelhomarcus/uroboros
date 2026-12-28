@@ -3,14 +3,16 @@
 use gpui_kit::{App, Window};
 use uroboros_shared::{
     AddPlatformGame, GalleryOwner, GameInput, GameLink, HidePlatformGame, LogoPlace, MediaKind,
-    Platform, PlatformGame, RemovedAnime, RemovedGame, RemovedManga,
+    Platform, PlatformGame, RemovedAnime, RemovedComic, RemovedGame, RemovedManga,
 };
 
 use super::{AppState, flatten, notify_error};
 use crate::{
     api::{Api, ApiError, ApiResult, Subject},
     edit::{Edit, IntoEdits},
-    format, toast,
+    format,
+    nav::Route,
+    toast,
 };
 
 /// Sends a request, then runs `done` in the window. Failures become a notification.
@@ -42,7 +44,7 @@ pub fn submit<T, F>(
         .detach();
 }
 
-/// [`submit`] for a change to an anime or a manga, one at a time: one sent while another is on its
+/// [`submit`] for a change to an anime, a manga or a comic, one at a time: one sent while another is on its
 /// way would be built from what it was before that one, and undo it. A second one is dropped.
 pub fn save_media<T, F>(
     kind: MediaKind,
@@ -213,7 +215,7 @@ pub fn remove_anime(id: i64, window: &mut Window, cx: &mut App) {
             if result.is_err() {
                 return;
             }
-            AppState::leave_anime(id, cx);
+            AppState::leave_media(Route::AnimePage(id), cx);
             AppState::global(cx).update(cx, |state, cx| {
                 state.apply(vec![Edit::AnimeRemoved(id)], cx)
             });
@@ -262,7 +264,7 @@ pub fn remove_manga(id: i64, window: &mut Window, cx: &mut App) {
             if result.is_err() {
                 return;
             }
-            AppState::leave_manga(id, cx);
+            AppState::leave_media(Route::MangaPage(id), cx);
             AppState::global(cx).update(cx, |state, cx| {
                 state.apply(vec![Edit::MangaRemoved(id)], cx)
             });
@@ -277,6 +279,55 @@ pub fn remove_manga(id: i64, window: &mut Window, cx: &mut App) {
                         let read = removed.read.into_iter().map(Edit::Read);
                         let gallery = removed.gallery.into_iter().map(Edit::from);
                         Ok(std::iter::once(Edit::from(removed.manga))
+                            .chain(read)
+                            .chain(gallery)
+                            .collect::<Vec<_>>())
+                    },
+                );
+            };
+            toast::success_with_undo(told, undo, window, cx);
+        },
+    );
+}
+
+/// Removes a comic from the catalogue, and lets the user take it back while the toast is there, with its
+/// reads and images.
+pub fn remove_comic(id: i64, window: &mut Window, cx: &mut App) {
+    let state = AppState::get(cx);
+    let Some(comic) = state.comic(id).cloned() else {
+        return;
+    };
+    let read = state.comic_reads_of(id).cloned().collect();
+    let gallery = state.images_of(GalleryOwner::Comic(id));
+    let told = toast::Message::about(comic.data.title.clone(), "Quadrinho removido");
+    let removed = RemovedComic {
+        comic,
+        read,
+        gallery,
+    };
+    submit(
+        window,
+        cx,
+        move |api| async move { api.delete_comic(id).await },
+        move |result, window, cx| {
+            if result.is_err() {
+                return;
+            }
+            AppState::leave_media(Route::ComicPage(id), cx);
+            AppState::global(cx).update(cx, |state, cx| {
+                state.apply(vec![Edit::ComicRemoved(id)], cx)
+            });
+            let undo = move |window: &mut Window, cx: &mut App| {
+                let removed = removed.clone();
+                change(
+                    window,
+                    cx,
+                    "Quadrinho de volta ao catálogo",
+                    move |api| async move {
+                        api.restore_comic(&removed).await?;
+                        let read = removed.read.into_iter().map(Edit::ComicRead);
+                        let gallery = removed.gallery.into_iter().map(Edit::from);
+                        Ok(std::iter::once(Edit::from(removed.comic))
                             .chain(read)
                             .chain(gallery)
                             .collect::<Vec<_>>())

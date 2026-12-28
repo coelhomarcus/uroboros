@@ -5,11 +5,12 @@
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
-    Anime, Manga, MediaKind, MediaSource, MediaStage, RelatedWork, Relation, Release, WorkFormat,
+    MediaKind, MediaSource, MediaStage, RelatedWork, Relation, Release, WorkFormat,
 };
 
-use super::media::{self, Input as _, Media, stand};
+use super::media::{self, Input as _, Media, of_kind, stand};
 use crate::{
+    api::OnSites,
     format,
     nav::MediaShelf,
     state::{AppState, Loaded, RelationsOf, submit},
@@ -128,7 +129,7 @@ fn failed(why: SharedString, ask: impl Fn(&mut App) + 'static) -> Div {
 /// The one of the catalogue it is, by its id, and where the user stands with it.
 fn in_catalogue(work: &RelatedWork, state: &AppState) -> Option<(i64, Shelf)> {
     fn of<M: Media>(work: &RelatedWork, state: &AppState) -> Option<(i64, Shelf)> {
-        let mine = media::known::<M>(state, work.anilist_id, work.mal_id)?;
+        let mine = media::known::<M>(state, on_sites(work.anilist_id, work.mal_id))?;
         let shelf = match mine.data().shelf() {
             // On no shelf since it was seen.
             MediaShelf::NoStatus if !M::entries_of(state, mine.id()).is_empty() => MediaShelf::Done,
@@ -136,9 +137,14 @@ fn in_catalogue(work: &RelatedWork, state: &AppState) -> Option<(i64, Shelf)> {
         };
         Some((mine.id(), stand::<M>(shelf)))
     }
-    match work.work.kind() {
-        MediaKind::Anime => of::<Anime>(work, state),
-        MediaKind::Manga => of::<Manga>(work, state),
+    of_kind!(work.work.kind(), M => of::<M>(work, state))
+}
+
+fn on_sites(anilist_id: i64, mal_id: Option<i64>) -> OnSites {
+    OnSites {
+        anilist_id: Some(anilist_id),
+        mal_id,
+        ..OnSites::default()
     }
 }
 
@@ -165,7 +171,7 @@ pub fn stands(kind: MediaKind, stage: Option<MediaStage>, starts: Option<Release
         (Some(MediaStage::Announced), None) => "Anunciado, sem data".into(),
         (Some(MediaStage::Airing), _) => match kind {
             MediaKind::Anime => "No ar".into(),
-            MediaKind::Manga => "Em publicação".into(),
+            MediaKind::Manga | MediaKind::Comic => "Em publicação".into(),
         },
         (Some(MediaStage::Finished), starts) => (starts.and_then(|starts| starts.date))
             .map_or_else(
@@ -183,17 +189,14 @@ pub fn add_one(
     window: &mut Window,
     cx: &mut App,
 ) {
-    match kind {
-        MediaKind::Anime => add::<Anime>(anilist_id, mal_id, window, cx),
-        MediaKind::Manga => add::<Manga>(anilist_id, mal_id, window, cx),
-    }
+    of_kind!(kind, M => add::<M>(anilist_id, mal_id, window, cx));
 }
 
 /// Puts a work among those the user means to watch or read, as AniList describes it.
 pub fn add<M: Media>(anilist_id: i64, mal_id: Option<i64>, window: &mut Window, cx: &mut App) {
     let started = AppState::global(cx).update(cx, |state, cx| {
         cx.notify();
-        media::known::<M>(state, anilist_id, mal_id).is_none()
+        media::known::<M>(state, on_sites(anilist_id, mal_id)).is_none()
             && state.adding_media.insert(anilist_id)
     });
     if !started {

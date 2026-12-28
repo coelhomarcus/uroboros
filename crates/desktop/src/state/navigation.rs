@@ -60,6 +60,7 @@ impl AppState {
             GalleryOwner::Game(id) => Self::open_game(id, cx),
             GalleryOwner::Anime(id) => Self::navigate(Route::AnimePage(id), cx),
             GalleryOwner::Manga(id) => Self::navigate(Route::MangaPage(id), cx),
+            GalleryOwner::Comic(id) => Self::navigate(Route::ComicPage(id), cx),
         }
     }
 
@@ -86,26 +87,13 @@ impl AppState {
         });
     }
 
-    /// Leaves the page of an anime being removed, for good.
-    pub fn leave_anime(id: i64, cx: &mut App) {
+    /// Leaves the page of an anime, a manga or a comic being removed, for good.
+    pub fn leave_media(page: Route, cx: &mut App) {
         Self::global(cx).update(cx, |state, cx| {
-            let page = Route::AnimePage(id);
             state.history.forget(page, state.route);
             if state.route == page {
-                let previous = state.history.back(page).unwrap_or(Route::Anime);
-                state.history.forget(page, previous);
-                state.show(previous, cx);
-            }
-        });
-    }
-
-    /// Leaves the page of a manga being removed, for good.
-    pub fn leave_manga(id: i64, cx: &mut App) {
-        Self::global(cx).update(cx, |state, cx| {
-            let page = Route::MangaPage(id);
-            state.history.forget(page, state.route);
-            if state.route == page {
-                let previous = state.history.back(page).unwrap_or(Route::Manga);
+                let fallback = page.home().unwrap_or(Route::Catalogue);
+                let previous = state.history.back(page).unwrap_or(fallback);
                 state.history.forget(page, previous);
                 state.show(previous, cx);
             }

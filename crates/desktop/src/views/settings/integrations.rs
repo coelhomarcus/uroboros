@@ -110,7 +110,7 @@ impl SettingsView {
                 "De onde vêm as capas, os banners, as descrições e os tempos para zerar.",
             ),
             Group::Media => (
-                "Animes e mangás",
+                "Animes, mangás e quadrinhos",
                 "Onde a busca encontra o que você adiciona. Nenhuma conta é lida.",
             ),
             Group::Boxes => (
@@ -387,7 +387,7 @@ pub(super) enum Group {
     Accounts,
     /// Covers, banners, descriptions and times of the catalogue.
     Metadata,
-    /// Where the anime and the manga are looked up.
+    /// Where the anime, the manga and the comics are looked up.
     Media,
     Boxes,
 }
@@ -452,7 +452,7 @@ impl ProviderField {
     }
 }
 
-pub(super) const INTEGRATIONS: [Integration; 12] = [
+pub(super) const INTEGRATIONS: [Integration; 13] = [
     Integration {
         name: "Steam",
         logo: Some(Logo::Steam),
@@ -599,6 +599,18 @@ pub(super) const INTEGRATIONS: [Integration; 12] = [
         link: Some(("Abrir o Kitsu", "https://kitsu.app")),
         service: Some(Service::Kitsu),
         fields: &[],
+    },
+    Integration {
+        name: "Comic Vine",
+        logo: None,
+        group: Group::Media,
+        is_recommended: false,
+        purpose: "Os quadrinhos: capas de cada edição, editoras, autores e resumos.",
+        setup: "Crie uma conta no Comic Vine e copie a chave na página da API. É gratuita, para uso \
+                pessoal. Sem ela, um quadrinho só entra à mão.",
+        link: Some(("Página da API", "https://comicvine.gamespot.com/api/")),
+        service: Some(Service::ComicVine),
+        fields: &[ProviderField::secret("COMICVINE_API_KEY", "Chave da API")],
     },
     Integration {
         name: "GameTDB",
@@ -767,6 +779,7 @@ fn status_of(name: &str, status: &IntegrationStatus) -> (bool, bool) {
         "RAWG" => (status.rawg, false),
         "DeepL" => (status.deepl, false),
         "MyAnimeList" => (status.mal, false),
+        "Comic Vine" => (status.comicvine, false),
         _ => (true, false),
     }
 }

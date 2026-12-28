@@ -49,7 +49,7 @@ pub enum Source {
 pub enum Album {
     /// Every one, the latest first.
     All,
-    /// Those of every game, anime or manga, the latest first.
+    /// Those of every game, anime, manga or comic, the latest first.
     Of(Group),
     /// Those of one of them, in the order they were added.
     One(GalleryOwner),
@@ -74,6 +74,7 @@ impl Source {
             Self::Album(Album::Of(Group::Games)) => "Capturas de jogos",
             Self::Album(Album::Of(Group::Anime)) => "Capturas de animes",
             Self::Album(Album::Of(Group::Manga)) => "Capturas de mangás",
+            Self::Album(Album::Of(Group::Comics)) => "Capturas de quadrinhos",
         }
     }
 

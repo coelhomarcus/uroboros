@@ -644,7 +644,7 @@ fn season(value: &str) -> Option<AnimeSeason> {
 }
 
 /// The description as text. Even without HTML, AniList leaves line breaks and emphasis as tags.
-fn plain(description: &str) -> String {
+pub(super) fn plain(description: &str) -> String {
     let with_breaks = without_spoilers(description)
         .replace("<br>", "\n")
         .replace("<br/>", "\n")

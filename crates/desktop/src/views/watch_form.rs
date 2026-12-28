@@ -1,8 +1,10 @@
-//! Dialog to record or edit one time an anime was watched, or a manga read, to its end. Only the user
-//! writes these.
+//! Dialog to record or edit one time an anime was watched, or a manga or a comic read, to its end, laid
+//! out as that of a finished game. Only the user writes these.
+
+use std::marker::PhantomData;
 
 use gpui_kit::component::{
-    WindowExt as _, h_flex,
+    WindowExt as _,
     input::{Textarea, TextareaState},
     v_flex,
 };
@@ -12,30 +14,23 @@ use uroboros_shared::MediaKind;
 use super::media::{self, Input as _, Media, Record};
 use crate::{
     state::{AppState, notify_error, submit},
-    theme::{self, TypeScale as _, color},
-    toast,
+    theme, toast,
     views::{
         date_field::DateField,
-        game_form::{COVER_WIDTH, date_input},
+        game_form::date_input,
+        media_form::form_body,
         playthrough_fields::{RatingPicker, playthrough_dates},
         sequels,
     },
-    widgets::{dialog_title, field, form_footer, open_form_dialog, poster},
+    widgets::{dialog_title, field, form_footer, open_form_dialog},
 };
 
 /// Everything the user can change in the form.
 type Fields = ([SharedString; 3], Option<u8>);
 
-/// What was seen to its end: one of the catalogue, or one added with this record, which saving the
-/// form creates first. Until then nothing is in the catalogue, so giving up leaves nothing behind.
-#[derive(Clone)]
-enum Work<I> {
-    Known(i64),
-    New(Box<I>),
-}
-
 pub struct WatchForm<M: Media> {
-    work: Work<M::Input>,
+    /// What was seen, by its id in the catalogue.
+    work: i64,
     entry_id: Option<i64>,
     started_on: Entity<DateField>,
     finished_on: Entity<DateField>,
@@ -44,6 +39,7 @@ pub struct WatchForm<M: Media> {
     saving: bool,
     /// The fields as the form opened, to tell whether anything was changed.
     opened: Option<Fields>,
+    _of: PhantomData<M>,
 }
 
 impl<M: Media> WatchForm<M> {
@@ -56,14 +52,7 @@ impl<M: Media> WatchForm<M> {
             ..Record::default()
         };
         let title = data.title.clone();
-        Self::open(Work::Known(work.id()), title, None, record, window, cx);
-    }
-
-    /// Adds one the user has seen already, with the record of it, in one go.
-    pub fn open_to_add(input: M::Input, window: &mut Window, cx: &mut App) {
-        let title = input.fields().title.clone();
-        let work = Work::New(Box::new(input));
-        Self::open(work, title, None, Record::default(), window, cx);
+        Self::open(work.id(), title, None, record, window, cx);
     }
 
     /// Changes `record`, the time `entry` that `work` was seen.
@@ -72,19 +61,11 @@ impl<M: Media> WatchForm<M> {
             return;
         };
         let title = found.data().fields().title.clone();
-        Self::open(Work::Known(work), title, Some(entry), record, window, cx);
-    }
-
-    /// What was seen, as the catalogue has it now.
-    fn shown<'a>(&'a self, cx: &'a App) -> Option<&'a M::Input> {
-        match &self.work {
-            Work::New(input) => Some(input),
-            Work::Known(id) => M::find(AppState::get(cx), *id).map(M::data),
-        }
+        Self::open(work, title, Some(entry), record, window, cx);
     }
 
     fn open(
-        work: Work<M::Input>,
+        work: i64,
         title: String,
         entry_id: Option<i64>,
         record: Record,
@@ -94,7 +75,10 @@ impl<M: Media> WatchForm<M> {
         let name: SharedString = title.into();
         let action: SharedString = match entry_id {
             Some(_) => "Editar registro".into(),
-            None => format!("Registrar {}", M::GROUP.done().0).into(),
+            None => {
+                let (one, _) = M::GROUP.names();
+                format!("Registrar {one} {}", M::GROUP.done().0).into()
+            }
         };
         let form = cx.new(|cx| Self::new(work, entry_id, record, window, cx));
         let edited = form.clone();
@@ -115,7 +99,7 @@ impl<M: Media> WatchForm<M> {
     }
 
     fn new(
-        work: Work<M::Input>,
+        work: i64,
         entry_id: Option<i64>,
         record: Record,
         window: &mut Window,
@@ -135,6 +119,7 @@ impl<M: Media> WatchForm<M> {
             rating: cx.new(|_| RatingPicker::new(record.rating)),
             saving: false,
             opened: None,
+            _of: PhantomData,
         };
         form.opened = Some(form.fields(cx));
         form
@@ -178,78 +163,26 @@ impl<M: Media> WatchForm<M> {
             rating: self.rating.read(cx).rating,
         };
         let rating = record.rating;
-        let (entry_id, work) = (self.entry_id, self.work.clone());
+        let (entry_id, work) = (self.entry_id, self.work);
         self.saving = true;
         cx.notify();
         let form = cx.entity().downgrade();
         submit(
             window,
             cx,
-            move |api| async move {
-                // What is new is added first, then its record: the one is no use without the other.
-                let mut edits = Vec::new();
-                let mut opened = None;
-                let id = match work {
-                    Work::Known(id) => id,
-                    Work::New(input) => {
-                        let added = M::create(api.clone(), *input).await?;
-                        let id = added.id();
-                        opened = Some(M::page(id));
-                        edits.push(added.into());
-                        id
-                    }
-                };
-                let recorded = M::record(api, entry_id, id, record).await;
-                // Added but not recorded: what was added is kept, and the form stays open on it
-                // with the error, to be saved again.
-                let failed = match recorded {
-                    Ok(edit) => {
-                        edits.push(edit);
-                        None
-                    }
-                    Err(error) if edits.is_empty() => return Err(error),
-                    Err(error) => Some((error, id)),
-                };
-                Ok((edits, id, opened, failed))
-            },
+            move |api| M::record(api, entry_id, work, record),
             move |result, window, cx| {
                 form.update(cx, |form, cx| {
                     form.saving = false;
                     cx.notify();
                 })
                 .ok();
-                let Ok((edits, id, opened, failed)) = result else {
-                    return;
-                };
-                AppState::global(cx).update(cx, |state, cx| state.apply(edits, cx));
-                let work = M::find(AppState::get(cx), id);
-                let shown = work.map(|work| {
-                    let fields = work.data().fields();
-                    toast::Message::new(fields.title.clone()).covers([media::toast_cover(&fields)])
-                });
-                if let Some((error, added)) = failed {
-                    notify_error(error.to_string(), window, cx);
-                    form.update(cx, |form, cx| {
-                        form.work = Work::Known(added);
-                        cx.notify();
-                    })
-                    .ok();
-                    return;
-                }
+                let Ok(edit) = result else { return };
+                AppState::global(cx).update(cx, |state, cx| state.apply(vec![edit], cx));
                 window.close_dialog(cx);
                 match entry_id {
-                    None => {
-                        let message = shown.unwrap_or_else(|| M::TEXT.name.into());
-                        let message = message.label(M::TEXT.done).rating(rating);
-                        toast::finished(message, window, cx);
-                        if M::KIND == MediaKind::Anime {
-                            sequels::offer(id, cx);
-                        }
-                    }
+                    None => tell_done::<M>(work, rating, window, cx),
                     Some(_) => toast::success("Registro atualizado", window, cx),
-                }
-                if let Some(route) = opened {
-                    AppState::navigate(route, cx);
                 }
             },
         );
@@ -269,24 +202,24 @@ impl<M: Media> WatchForm<M> {
     }
 }
 
+/// Celebrates the one just seen to its end, and offers what goes on from it.
+pub fn tell_done<M: Media>(id: i64, rating: Option<u8>, window: &mut Window, cx: &mut App) {
+    let Some(work) = M::find(AppState::get(cx), id) else {
+        return;
+    };
+    let fields = work.data().fields();
+    let message = toast::Message::new(fields.title.clone())
+        .label(M::TEXT.done)
+        .covers([media::toast_cover(&fields)])
+        .rating(rating);
+    toast::finished(message, window, cx);
+    if M::KIND == MediaKind::Anime {
+        sequels::offer(id, cx);
+    }
+}
+
 impl<M: Media> Render for WatchForm<M> {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.shown(cx).cloned();
-        let subject = v_flex()
-            .flex_none()
-            .w(COVER_WIDTH)
-            .gap_3()
-            .children(shown.as_ref().map(|input| {
-                let data = input.fields();
-                let cover = data.cover_url.map(String::as_str);
-                poster(data.title, cover, data.cover_explicit, COVER_WIDTH, cx)
-            }))
-            .children(shown.as_ref().and_then(M::by).cloned().map(|by| {
-                div()
-                    .text_step(theme::CAPTION)
-                    .text_color(color(theme::MUTED))
-                    .child(by)
-            }));
         let controls = v_flex()
             .flex_1()
             .min_w_0()
@@ -294,11 +227,10 @@ impl<M: Media> Render for WatchForm<M> {
             .child(self.rating.clone())
             .child(playthrough_dates(&self.started_on, &self.finished_on))
             .child(field("Avaliação", Textarea::new(&self.notes)));
-        h_flex()
-            .pt_2()
-            .items_start()
-            .gap_6()
-            .child(subject)
-            .child(controls)
+        let shown = M::find(AppState::get(cx), self.work).map(|work| work.data().clone());
+        match shown {
+            Some(input) => form_body::<M>(&input, controls, cx),
+            None => div().child(controls),
+        }
     }
 }

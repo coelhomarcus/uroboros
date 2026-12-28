@@ -180,7 +180,7 @@ impl Personalize {
 }
 
 /// A kind of image of the art: its name over the one in use, what it is for, and the buttons that
-/// change it or take it back. The art of anime and manga is laid out with it too.
+/// change it or take it back. The art of anime, manga and comics is laid out with it too.
 pub(crate) fn row(
     id: usize,
     label: &'static str,

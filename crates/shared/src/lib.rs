@@ -812,12 +812,13 @@ pub struct WatchEntry {
     pub data: WatchInput,
 }
 
-/// An anime or a manga, where something is the same for both but for which one it is.
+/// An anime, a manga or a comic, where something is the same for all but for which one it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaKind {
     Anime,
     Manga,
+    Comic,
 }
 
 impl MediaKind {
@@ -826,17 +827,19 @@ impl MediaKind {
         match self {
             Self::Anime => "anime",
             Self::Manga => "manga",
+            Self::Comic => "comic",
         }
     }
 }
 
-/// Where a picture of an anime or a manga comes from.
+/// Where a picture of an anime, a manga or a comic comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaArtSource {
     Anilist,
     Mal,
     Kitsu,
+    ComicVine,
 }
 
 /// A cover or a banner one of the sites has for an anime or a manga.
@@ -860,7 +863,7 @@ pub struct CoversSwitched {
     pub changed: usize,
 }
 
-/// Where what describes an anime or a manga came from.
+/// Where what describes an anime, a manga or a comic came from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaSource {
@@ -868,16 +871,18 @@ pub enum MediaSource {
     Anilist,
     /// MyAnimeList, by its official API.
     Mal,
+    /// Comic Vine, of the comics alone, which are nowhere else.
+    ComicVine,
 }
 
 impl MediaSource {
-    /// MyAnimeList first: the one a search starts on when it can, whose covers are as published.
-    pub const ALL: [Self; 2] = [Self::Mal, Self::Anilist];
+    pub const ALL: [Self; 3] = [Self::Mal, Self::Anilist, Self::ComicVine];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Anilist => "anilist",
             Self::Mal => "mal",
+            Self::ComicVine => "comic_vine",
         }
     }
 
@@ -1277,6 +1282,153 @@ impl MangaResult {
     }
 }
 
+/// Where a comic stands. As with [`MangaStatus`], reading one to its end is recorded by hand as a
+/// [`ComicReadEntry`], never derived from a status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComicStatus {
+    Reading,
+    /// Meant to be read one day.
+    Planning,
+    Paused,
+    Dropped,
+}
+
+impl ComicStatus {
+    pub const ALL: [Self; 4] = [Self::Reading, Self::Planning, Self::Paused, Self::Dropped];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reading => "reading",
+            Self::Planning => "planning",
+            Self::Paused => "paused",
+            Self::Dropped => "dropped",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == value)
+    }
+}
+
+/// The editable part of a comic: one series, or one book, as Comic Vine counts its volumes. "Batman"
+/// of 2016 and "Absolute Batman" are two. Updates replace every field.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ComicInput {
+    pub title: String,
+    #[serde(default)]
+    pub status: Option<ComicStatus>,
+    /// How many came out until now. `None` when nobody knows.
+    #[serde(default)]
+    pub issues: Option<u32>,
+    /// More are coming, so the issues there are now are not all there will be.
+    #[serde(default)]
+    pub is_ongoing: bool,
+    /// The issues the user read this time, counted by hand.
+    #[serde(default)]
+    pub progress: u32,
+    #[serde(default)]
+    pub started_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub cover_explicit: bool,
+    #[serde(default)]
+    pub banner_url: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// The year its first issue came out, which tells it from another of the same name.
+    #[serde(default)]
+    pub start_year: Option<i32>,
+    /// When its first issue came out.
+    #[serde(default)]
+    pub published_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub publisher: Option<String>,
+    /// Who wrote and drew its first issue, as one line.
+    #[serde(default)]
+    pub authors: Option<String>,
+    #[serde(default)]
+    pub comicvine_id: Option<i64>,
+}
+
+impl ComicInput {
+    /// How many there are in all, when that is known: not while more are coming.
+    pub fn total(&self) -> Option<u32> {
+        self.issues.filter(|_| !self.is_ongoing)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Comic {
+    pub id: i64,
+    #[serde(flatten)]
+    pub data: ComicInput,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// One time a comic was read to its end. Recorded only by the user.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ComicReadInput {
+    pub comic_id: i64,
+    #[serde(default)]
+    pub started_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub finished_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub notes: String,
+    /// 1 to 10, half stars.
+    #[serde(default)]
+    pub rating: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ComicReadEntry {
+    pub id: i64,
+    #[serde(flatten)]
+    pub data: ComicReadInput,
+}
+
+/// A comic as Comic Vine describes it, to add or to bring up to date. Nothing of it is saved until
+/// the user adds it. A search leaves out what takes more than one question: who made it, the day it
+/// came out and whether it goes on.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ComicResult {
+    pub comicvine_id: i64,
+    pub title: String,
+    pub issues: Option<u32>,
+    #[serde(default)]
+    pub is_ongoing: bool,
+    pub start_year: Option<i32>,
+    pub published_on: Option<NaiveDate>,
+    pub publisher: Option<String>,
+    pub authors: Option<String>,
+    pub summary: Option<String>,
+    pub cover_url: Option<String>,
+}
+
+impl ComicResult {
+    /// What adding it saves, before the user says where it stands.
+    pub fn input(&self) -> ComicInput {
+        ComicInput {
+            title: self.title.clone(),
+            issues: self.issues,
+            is_ongoing: self.is_ongoing,
+            cover_url: self.cover_url.clone(),
+            summary: self.summary.clone(),
+            start_year: self.start_year,
+            published_on: self.published_on,
+            publisher: self.publisher.clone(),
+            authors: self.authors.clone(),
+            comicvine_id: Some(self.comicvine_id),
+            ..ComicInput::default()
+        }
+    }
+}
+
 /// Everything the desktop app needs, fetched in one request.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Library {
@@ -1288,8 +1440,8 @@ pub struct Library {
     /// The games the user means to start next, the first first.
     #[serde(default)]
     pub up_next: Vec<i64>,
-    /// The user's own images: those of the games, of the anime and of the manga, each gallery in the
-    /// order they were added.
+    /// The user's own images: those of the games, of the anime, of the manga and of the comics, each
+    /// gallery in the order they were added.
     #[serde(default)]
     pub gallery: Vec<GalleryImage>,
     #[serde(default)]
@@ -1302,6 +1454,11 @@ pub struct Library {
     /// Each time a manga was read to its end, the latest first.
     #[serde(default)]
     pub read: Vec<ReadEntry>,
+    #[serde(default)]
+    pub comics: Vec<Comic>,
+    /// Each time a comic was read to its end, the latest first.
+    #[serde(default)]
+    pub comic_reads: Vec<ComicReadEntry>,
 }
 
 /// The kinds of file a gallery takes, by the extension its files are saved with.
@@ -1316,6 +1473,8 @@ pub enum GalleryOwner {
     Anime(i64),
     #[serde(rename = "manga_id")]
     Manga(i64),
+    #[serde(rename = "comic_id")]
+    Comic(i64),
 }
 
 impl GalleryOwner {
@@ -1325,6 +1484,7 @@ impl GalleryOwner {
             Self::Game(id) => ("games", id),
             Self::Anime(id) => ("anime", id),
             Self::Manga(id) => ("manga", id),
+            Self::Comic(id) => ("comics", id),
         };
         format!("{kind}/{id}/gallery")
     }
@@ -1349,14 +1509,22 @@ impl GalleryOwner {
             _ => None,
         }
     }
+
+    pub fn comic(self) -> Option<i64> {
+        match self {
+            Self::Comic(id) => Some(id),
+            _ => None,
+        }
+    }
 }
 
-/// A screenshot or image the user added of a game, an anime or a manga. The catalogue only names it: the file is kept by
+/// A screenshot or image the user added of a game, an anime, a manga or a comic. The catalogue only names it: the file is kept by
 /// the desktop, named by `hash`, the SHA-256 of its bytes in lower-case hex, and `format`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GalleryImage {
     pub id: i64,
-    /// Written as `game_id`, `anime_id` or `manga_id`: before version 7 there was only the first.
+    /// Written as `game_id`, `anime_id`, `manga_id` or `comic_id`: before version 7 there was only
+    /// the first.
     #[serde(flatten)]
     pub owner: GalleryOwner,
     pub hash: String,
@@ -1743,6 +1911,15 @@ pub struct RemovedManga {
     pub gallery: Vec<GalleryImage>,
 }
 
+/// A comic just removed from the catalogue, with its reads and images.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemovedComic {
+    pub comic: Comic,
+    pub read: Vec<ComicReadEntry>,
+    #[serde(default)]
+    pub gallery: Vec<GalleryImage>,
+}
+
 /// An account game that stood for a game of the catalogue.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameLink {
@@ -1918,6 +2095,9 @@ pub struct IntegrationStatus {
     /// MyAnimeList, a second source of anime and manga. AniList needs no configuration.
     #[serde(default)]
     pub mal: bool,
+    /// Where the comics are looked up.
+    #[serde(default)]
+    pub comicvine: bool,
 }
 
 /// A service whose answers are kept apart, to tell whether it works and not only whether it has
@@ -1936,10 +2116,11 @@ pub enum Service {
     Anilist,
     Mal,
     Kitsu,
+    ComicVine,
 }
 
 impl Service {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Igdb,
         Self::Vndb,
         Self::Steam,
@@ -1951,6 +2132,7 @@ impl Service {
         Self::Anilist,
         Self::Mal,
         Self::Kitsu,
+        Self::ComicVine,
     ];
 
     /// As it goes in a path of the API.
@@ -1967,6 +2149,7 @@ impl Service {
             Self::Anilist => "anilist",
             Self::Mal => "mal",
             Self::Kitsu => "kitsu",
+            Self::ComicVine => "comic_vine",
         }
     }
 }
@@ -2021,8 +2204,8 @@ pub struct MatchReport {
 /// Version of [`Backup`] this build writes. Raise it when a change would make an older
 /// server read a backup wrongly; a server refuses backups newer than it knows. 6 brought the anime
 /// and the manga, which an older one would leave out without a word; 7, the images of both, which an
-/// older one cannot read.
-pub const BACKUP_VERSION: u32 = 7;
+/// older one cannot read; 8, the comics.
+pub const BACKUP_VERSION: u32 = 8;
 
 /// Everything the database holds, as `GET /api/backup` returns it and `POST /api/restore`
 /// takes it back. Ids are kept, so the links between games, playthroughs and account games
@@ -2060,6 +2243,11 @@ pub struct Backup {
     pub manga: Vec<Manga>,
     #[serde(default)]
     pub read: Vec<ReadEntry>,
+    /// Missing from backups older than version 8.
+    #[serde(default)]
+    pub comics: Vec<Comic>,
+    #[serde(default)]
+    pub comic_reads: Vec<ComicReadEntry>,
     /// What the desktop keeps beside the catalogue: the profile and the settings, never a key. The
     /// backend neither writes nor reads it, so it is missing from what `GET /api/backup` returns
     /// and from backups older than it, which restore the catalogue alone.
@@ -2117,6 +2305,8 @@ impl Backup {
             && self.watched.is_empty()
             && self.manga.is_empty()
             && self.read.is_empty()
+            && self.comics.is_empty()
+            && self.comic_reads.is_empty()
     }
 }
 
@@ -2137,7 +2327,7 @@ pub struct ErrorBody {
 mod tests {
     use super::*;
 
-    /// A catalogue of anime or manga alone is not empty: the automatic backups skip an empty one.
+    /// A catalogue of anime, manga or comics alone is not empty: the automatic backups skip an empty one.
     #[test]
     fn a_backup_of_anime_or_manga_alone_is_not_empty() {
         let empty = r#"{ "version": 6, "created_at": "2026-12-21T00:00:00Z", "games": [],
@@ -2167,6 +2357,17 @@ mod tests {
             updated_at: now,
         });
         assert!(!manga.is_empty());
+        let mut comics = empty.clone();
+        comics.comics.push(Comic {
+            id: 1,
+            data: ComicInput {
+                title: "Absolute Batman".into(),
+                ..ComicInput::default()
+            },
+            created_at: now,
+            updated_at: now,
+        });
+        assert!(!comics.is_empty());
     }
 
     /// The images of games are written as they always were, so that older backups still read.
@@ -2181,6 +2382,7 @@ mod tests {
             ("game_id", GalleryOwner::Game(7)),
             ("anime_id", GalleryOwner::Anime(7)),
             ("manga_id", GalleryOwner::Manga(7)),
+            ("comic_id", GalleryOwner::Comic(7)),
         ] {
             let image: GalleryImage = serde_json::from_str(&written(id)).unwrap();
             assert_eq!(image.owner, owner);
@@ -2209,6 +2411,21 @@ mod tests {
             ..novel
         };
         assert_eq!(manga.total(), None);
+    }
+
+    #[test]
+    fn a_comic_has_no_total_while_more_issues_are_coming() {
+        let ongoing = ComicInput {
+            issues: Some(15),
+            is_ongoing: true,
+            ..ComicInput::default()
+        };
+        assert_eq!(ongoing.total(), None);
+        let ended = ComicInput {
+            is_ongoing: false,
+            ..ongoing
+        };
+        assert_eq!(ended.total(), Some(15));
     }
 
     #[test]

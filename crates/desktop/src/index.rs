@@ -7,7 +7,8 @@
 use std::collections::HashMap;
 
 use uroboros_shared::{
-    Anime, FinishedEntry, Game, Library, Manga, PlatformGame, ReadEntry, WatchEntry,
+    Anime, Comic, ComicReadEntry, FinishedEntry, Game, Library, Manga, PlatformGame, ReadEntry,
+    WatchEntry,
 };
 
 /// Positions in the lists of one library. Worked out again whenever that library changes.
@@ -18,10 +19,12 @@ pub struct Index {
     accounts: HashMap<i64, Vec<usize>>,
     finished: HashMap<i64, Vec<usize>>,
     anime: HashMap<i64, usize>,
-    /// The watches by their anime, and the reads by their manga, in the order of the library.
+    /// The watches by their anime, and the reads by their manga or comic, in the order of the library.
     watched: HashMap<i64, Vec<usize>>,
     manga: HashMap<i64, usize>,
     read: HashMap<i64, Vec<usize>>,
+    comics: HashMap<i64, usize>,
+    comic_reads: HashMap<i64, Vec<usize>>,
 }
 
 impl Index {
@@ -31,6 +34,7 @@ impl Index {
         let finished = (library.finished.iter()).map(|entry| Some(entry.data.game_id));
         let watched = (library.watched.iter()).map(|entry| Some(entry.data.anime_id));
         let read = (library.read.iter()).map(|entry| Some(entry.data.manga_id));
+        let comic_reads = (library.comic_reads.iter()).map(|entry| Some(entry.data.comic_id));
         Self {
             games: games.map(|(position, game)| (game.id, position)).collect(),
             accounts: by_game(accounts),
@@ -43,6 +47,10 @@ impl Index {
                 .map(|(position, manga)| (manga.id, position))
                 .collect(),
             read: by_game(read),
+            comics: (library.comics.iter().enumerate())
+                .map(|(position, comic)| (comic.id, position))
+                .collect(),
+            comic_reads: by_game(comic_reads),
         }
     }
 
@@ -72,6 +80,18 @@ impl Index {
         manga_id: i64,
     ) -> impl Iterator<Item = &'a ReadEntry> + use<'a, '_> {
         pick(&self.read, &library.read, manga_id)
+    }
+
+    pub fn comic<'a>(&self, library: &'a Library, id: i64) -> Option<&'a Comic> {
+        library.comics.get(*self.comics.get(&id)?)
+    }
+
+    pub fn comic_reads_of<'a>(
+        &self,
+        library: &'a Library,
+        comic_id: i64,
+    ) -> impl Iterator<Item = &'a ComicReadEntry> + use<'a, '_> {
+        pick(&self.comic_reads, &library.comic_reads, comic_id)
     }
 
     pub fn accounts_of<'a>(

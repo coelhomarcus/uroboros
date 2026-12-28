@@ -1,5 +1,5 @@
-//! "Assistindo" and "Lendo": the anime and the manga going on now, side by side under the games, each
-//! a row of covers with how far the user is, the latest touched first.
+//! "Assistindo", "Lendo mangás" and "Lendo quadrinhos": what is going on now, side by side under the
+//! games, each a row of covers with how far the user is, the latest touched first.
 use super::{Stats, detail};
 use crate::{
     format,
@@ -8,6 +8,8 @@ use crate::{
     state::AppState,
     theme::{self, TypeScale as _, color},
     views::{
+        media::{Input as _, Media},
+        media_count::Unit,
         sequels::{self, Episode},
         up_next::{COVER, GAP},
         wishlist::today,
@@ -15,9 +17,10 @@ use crate::{
     widgets::{self, Button, Glassy as _, Shape, frosted, section_title},
 };
 use chrono::Local;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::Anime;
+use uroboros_shared::{Anime, MediaKind};
 
 /// What a cover of the row shows.
 struct Shown {
@@ -68,58 +71,43 @@ fn next(anime: &Anime, state: &AppState) -> Option<Next> {
     })
 }
 
-pub(super) fn watching(stats: &Stats, cx: &mut App) -> Div {
+/// Those of one kind being watched or read now.
+pub(super) fn going_on<M: Media>(stats: &Stats, cx: &mut App) -> Div {
     let state = AppState::get(cx);
-    let shown = (stats.watch.current.iter())
+    let (one, _) = M::GROUP.names();
+    let shown = (stats.counted(M::KIND).current.iter())
         .filter_map(|&id| {
-            let data = &state.anime(id)?.data;
+            let input = M::find(state, id)?.data();
+            let data = input.fields();
+            let total = M::total(input);
             Some(Shown {
                 id,
                 title: data.title.clone(),
-                cover_url: data.cover_url.clone(),
+                cover_url: data.cover_url.cloned(),
                 explicit: data.cover_explicit,
-                progress: progress(data.progress, data.episodes),
-                said: format::episodes(data.progress, data.episodes),
-                next: next(state.anime(id)?, state),
-                opens: Route::AnimePage(id),
+                progress: progress(data.progress, total),
+                said: Unit::of::<M>(input).progress(data.progress, total),
+                next: (M::KIND == MediaKind::Anime)
+                    .then(|| next(state.anime(id)?, state))
+                    .flatten(),
+                opens: M::page(id),
             })
         })
         .collect();
+    let title = match M::KIND {
+        MediaKind::Anime => "Assistindo",
+        // Two of the three are read: each says which.
+        MediaKind::Manga => "Lendo mangás",
+        MediaKind::Comic => "Lendo quadrinhos",
+    };
     section(
-        Group::Anime,
-        "Assistindo agora",
-        "Um anime entra aqui ao ir para “Assistindo”.",
-        Route::AnimeShelf(MediaShelf::Current),
-        shown,
-        cx,
-    )
-}
-
-pub(super) fn reading(stats: &Stats, cx: &mut App) -> Div {
-    let state = AppState::get(cx);
-    let shown = (stats.reading.current.iter())
-        .filter_map(|&id| {
-            let data = &state.manga(id)?.data;
-            Some(Shown {
-                id,
-                title: data.title.clone(),
-                cover_url: data.cover_url.clone(),
-                explicit: data.cover_explicit,
-                progress: progress(data.progress, data.total()),
-                said: match data.counts_volumes() {
-                    true => format::volumes(data.progress, data.total()),
-                    false => format::chapters(data.progress, data.total()),
-                },
-                next: None,
-                opens: Route::MangaPage(id),
-            })
-        })
-        .collect();
-    section(
-        Group::Manga,
-        "Lendo agora",
-        "Um mangá entra aqui ao ir para “Lendo”.",
-        Route::MangaShelf(MediaShelf::Current),
+        M::GROUP,
+        title,
+        format!(
+            "Um {one} entra aqui ao ir para “{}”.",
+            MediaShelf::Current.title(M::KIND)
+        ),
+        M::on_shelf(MediaShelf::Current),
         shown,
         cx,
     )
@@ -128,7 +116,7 @@ pub(super) fn reading(stats: &Stats, cx: &mut App) -> Div {
 fn section(
     group: Group,
     title: &'static str,
-    empty: &'static str,
+    empty: String,
     shelf: Route,
     shown: Vec<Shown>,
     cx: &mut App,
@@ -146,9 +134,9 @@ fn section(
         .child(div().flex_1())
         .when(count > 0, |el| {
             el.child(
-                Button::new(title)
-                    .glassy()
-                    .label("Ver todos")
+                // Three share the row: its name would not fit beside the title in a small window.
+                widgets::icon_only(Button::new(title).glassy(), IconName::ArrowRight, 28.)
+                    .tooltip("Ver todos")
                     .on_click(move |_, _, cx| AppState::navigate(shelf, cx)),
             )
         });
@@ -160,7 +148,7 @@ fn section(
             .gap_2()
             .child(icon(px(30.)))
             .child(widgets::block_title("Nada em andamento"))
-            .child(detail(empty))
+            .child(detail(empty).text_center())
             .into_any_element()
     } else {
         let covers: Vec<AnyElement> = (shown.into_iter())

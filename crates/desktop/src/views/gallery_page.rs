@@ -1,4 +1,4 @@
-//! The galleries: every image the user added to the games, the anime or the manga, each in its own
+//! The galleries: every image the user added to the games, the anime, the manga or the comics, each in its own
 //! tab, or to all of them, opened from the profile. The latest first and by month, as large as the
 //! window lets them be. One opens in the viewer, as large as it goes; they are narrowed down to those
 //! of one title, and that of everything to one of the groups too.
@@ -58,7 +58,7 @@ pub fn render(group: Option<Group>, w: &mut Window, cx: &mut App) -> AnyElement 
                 "Nenhuma captura ainda",
                 format!(
                     "Elas entram pela engrenagem da página de um {}, ou arrastando imagens até ela.",
-                    group.map_or("jogo, anime ou mangá", |group| group.names().0)
+                    group.map_or("jogo, anime, mangá ou quadrinho", |group| group.names().0)
                 ),
             ))
             .into_any_element();
@@ -330,8 +330,13 @@ mod tests {
         assert_eq!(of_what(&[game(1)]), "1 jogo");
         assert_eq!(of_what(&[game(1), anime(1), anime(2)]), "1 jogo e 2 animes");
         assert_eq!(
-            of_what(&[game(1), anime(1), GalleryOwner::Manga(1)]),
-            "1 jogo, 1 anime e 1 mangá"
+            of_what(&[
+                game(1),
+                anime(1),
+                GalleryOwner::Manga(1),
+                GalleryOwner::Comic(1)
+            ]),
+            "1 jogo, 1 anime, 1 mangá e 1 quadrinho"
         );
     }
 }

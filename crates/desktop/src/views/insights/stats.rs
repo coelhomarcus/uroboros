@@ -1,12 +1,16 @@
-//! What the profile counts: what each year finished, and where the games, the anime and the manga
-//! stand now, whatever the year.
+//! What the profile counts: what each year finished, and where the games, the anime, the manga and the
+//! comics stand now, whatever the year.
 use super::year::{Done, Year};
-use crate::{format, nav::Group};
-use chrono::Datelike as _;
-use std::collections::{HashMap, HashSet};
-use uroboros_shared::{
-    AnimeInput, AnimeStatus, Completion, GameInput, GameStatus, Library, MangaInput, MangaStatus,
+use crate::{
+    nav::{Group, MediaShelf},
+    views::media::{Input as _, Media, Seen},
 };
+use chrono::Datelike as _;
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
+use uroboros_shared::{Anime, Comic, Completion, GameInput, GameStatus, Library, Manga, MediaKind};
 
 #[derive(Default)]
 pub(super) struct Stats {
@@ -16,6 +20,7 @@ pub(super) struct Stats {
     pub games: Year,
     pub anime: Year,
     pub manga: Year,
+    pub comics: Year,
     /// The playthroughs of the year by how far they went, in the order of [`Completion::ALL`].
     pub completion: [usize; 3],
     pub backlog: usize,
@@ -23,9 +28,10 @@ pub(super) struct Stats {
     pub seconds: u64,
     pub watch: Counted,
     pub reading: Counted,
+    pub issues: Counted,
 }
 
-/// What the anime or the manga add up to in what they are counted by.
+/// What the anime, the manga or the comics add up to in what they are counted by.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Counted {
     /// Those seen or begun: what is only wanted is not of the collection yet.
@@ -40,10 +46,10 @@ pub(super) struct Counted {
     pub longest: Option<(i64, u32)>,
 }
 
-/// How long some anime or manga are together.
+/// How long some anime, manga or comics are together.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(super) struct Length {
-    /// Episodes or chapters.
+    /// Episodes, chapters or issues.
     pub parts: u64,
     /// Of the light novels, whose chapters nobody counts.
     pub volumes: u64,
@@ -70,8 +76,9 @@ impl Stats {
     pub fn new(library: &Library, year: i32) -> Self {
         let mut stats = Self::default();
         stats.count_games(library, year);
-        stats.count_anime(library, year);
-        stats.count_manga(library, year);
+        (stats.anime, stats.watch) = Self::count_media::<Anime>(library, year);
+        (stats.manga, stats.reading) = Self::count_media::<Manga>(library, year);
+        (stats.comics, stats.issues) = Self::count_media::<Comic>(library, year);
         stats
     }
 
@@ -80,6 +87,16 @@ impl Stats {
             Group::Games => &self.games,
             Group::Anime => &self.anime,
             Group::Manga => &self.manga,
+            Group::Comics => &self.comics,
+        }
+    }
+
+    /// Of the kinds that are watched or read.
+    pub fn counted(&self, kind: MediaKind) -> &Counted {
+        match kind {
+            MediaKind::Anime => &self.watch,
+            MediaKind::Manga => &self.reading,
+            MediaKind::Comic => &self.issues,
         }
     }
 
@@ -131,7 +148,8 @@ impl Stats {
                 genres: game.map_or(&[], |g| &g.genres),
                 kind: (f.played_on.as_deref())
                     .or(f.platform.as_deref())
-                    .or_else(|| game.and_then(|g| g.platform.as_deref())),
+                    .or_else(|| game.and_then(|g| g.platform.as_deref()))
+                    .map(Cow::Borrowed),
                 makers: (game.and_then(|g| g.developer.as_deref()))
                     .into_iter()
                     .collect(),
@@ -140,90 +158,58 @@ impl Stats {
         self.games = Year::of(done, year);
     }
 
-    fn count_anime(&mut self, library: &Library, year: i32) {
-        let anime: HashMap<i64, &AnimeInput> =
-            (library.anime.iter()).map(|a| (a.id, &a.data)).collect();
-        let watched: HashSet<i64> = (library.watched.iter())
-            .map(|entry| entry.data.anime_id)
+    /// What those of one kind add up to: what the year finished, and where they stand now.
+    fn count_media<M: Media>(library: &Library, year: i32) -> (Year, Counted) {
+        let works: HashMap<i64, &M> = (M::all(library).iter())
+            .map(|work| (work.id(), work))
             .collect();
+        let seen: Vec<Seen> = M::entries(library).iter().map(M::seen).collect();
+        let ids: HashSet<i64> = seen.iter().map(|seen| seen.work).collect();
+        let mut counted = Counted::default();
         let mut current = Vec::new();
-        for one in &library.anime {
-            match one.data.status {
-                Some(AnimeStatus::Watching) => current.push((one.updated_at, one.id)),
-                Some(AnimeStatus::Planning) => {
-                    self.watch.wanted += 1;
-                    self.watch.wanted_length.add(one.data.episodes, false);
+        for work in M::all(library) {
+            let data = work.data();
+            let shelf = data.shelf();
+            match shelf {
+                MediaShelf::Current => current.push((work.updated_at(), work.id())),
+                MediaShelf::Planning => {
+                    counted.wanted += 1;
+                    (counted.wanted_length).add(M::total(data), M::counts_volumes(data));
                 }
                 _ => {}
             }
-            if one.data.status != Some(AnimeStatus::Planning) || watched.contains(&one.id) {
-                self.watch.collection += 1;
+            if shelf != MediaShelf::Planning || ids.contains(&work.id()) {
+                counted.collection += 1;
             }
         }
-        self.watch.current = latest_first(current);
-        let done = library.watched.iter().filter_map(|entry| {
-            let data = anime.get(&entry.data.anime_id)?;
+        counted.current = latest_first(current);
+        for seen in &seen {
+            if seen.finished_on.is_some_and(|on| on.year() == year)
+                && let Some(work) = works.get(&seen.work)
+            {
+                let data = work.data();
+                counted.finish(seen.work, M::total(data), M::counts_volumes(data));
+            }
+        }
+        let done = seen.iter().filter_map(|seen| {
+            let data = works.get(&seen.work)?.data();
+            let by = M::by(data).map(String::as_str);
             Some(Done {
-                title: entry.data.anime_id,
-                on: entry.data.finished_on,
-                rating: entry.data.rating,
-                genres: &data.genres,
-                kind: data.format.map(format::anime_format),
-                makers: data.studio.as_deref().into_iter().collect(),
+                title: seen.work,
+                on: seen.finished_on,
+                rating: seen.rating,
+                genres: data.fields().genres,
+                kind: M::format(data).map(Cow::Owned),
+                makers: match M::KIND {
+                    MediaKind::Anime => by.into_iter().collect(),
+                    // Written as one line, whoever wrote and whoever drew it.
+                    MediaKind::Manga | MediaKind::Comic => {
+                        by.map_or_else(Vec::new, |by| by.split(", ").collect())
+                    }
+                },
             })
         });
-        self.anime = Year::of(done, year);
-        for entry in &library.watched {
-            if entry.data.finished_on.is_some_and(|on| on.year() == year)
-                && let Some(data) = anime.get(&entry.data.anime_id)
-            {
-                self.watch.finish(entry.data.anime_id, data.episodes, false);
-            }
-        }
-    }
-
-    fn count_manga(&mut self, library: &Library, year: i32) {
-        let manga: HashMap<i64, &MangaInput> =
-            (library.manga.iter()).map(|m| (m.id, &m.data)).collect();
-        let read: HashSet<i64> = (library.read.iter())
-            .map(|entry| entry.data.manga_id)
-            .collect();
-        let mut current = Vec::new();
-        for one in &library.manga {
-            match one.data.status {
-                Some(MangaStatus::Reading) => current.push((one.updated_at, one.id)),
-                Some(MangaStatus::Planning) => {
-                    self.reading.wanted += 1;
-                    (self.reading.wanted_length).add(one.data.total(), one.data.counts_volumes());
-                }
-                _ => {}
-            }
-            if one.data.status != Some(MangaStatus::Planning) || read.contains(&one.id) {
-                self.reading.collection += 1;
-            }
-        }
-        self.reading.current = latest_first(current);
-        let done = library.read.iter().filter_map(|entry| {
-            let data = manga.get(&entry.data.manga_id)?;
-            Some(Done {
-                title: entry.data.manga_id,
-                on: entry.data.finished_on,
-                rating: entry.data.rating,
-                genres: &data.genres,
-                kind: (data.format).map(|f| format::manga_format(f, data.country.as_deref())),
-                // Written as one line, whoever wrote and whoever drew it.
-                makers: (data.authors.as_deref())
-                    .map_or_else(Vec::new, |a| a.split(", ").collect()),
-            })
-        });
-        self.manga = Year::of(done, year);
-        for entry in &library.read {
-            if entry.data.finished_on.is_some_and(|on| on.year() == year)
-                && let Some(data) = manga.get(&entry.data.manga_id)
-            {
-                (self.reading).finish(entry.data.manga_id, data.total(), data.counts_volumes());
-            }
-        }
+        (Year::of(done, year), counted)
     }
 }
 
@@ -250,8 +236,8 @@ mod tests {
     use super::*;
     use chrono::{DateTime, Duration, NaiveDate, Utc};
     use uroboros_shared::{
-        Anime, FinishedEntry, FinishedInput, Game, Manga, MangaFormat, ReadEntry, ReadInput,
-        WatchEntry, WatchInput,
+        AnimeInput, AnimeStatus, ComicInput, ComicReadEntry, ComicReadInput, FinishedEntry,
+        FinishedInput, Game, MangaFormat, MangaInput, ReadEntry, ReadInput, WatchEntry, WatchInput,
     };
 
     fn at(seconds: i64) -> DateTime<Utc> {
@@ -411,5 +397,41 @@ mod tests {
         let length = stats.reading.year_length;
         assert_eq!((length.parts, length.volumes), (327, 400));
         assert_eq!(stats.reading.longest, Some((1, 327)));
+    }
+
+    #[test]
+    fn comics_count_their_publisher_and_only_those_that_ended_say_how_long_they_are() {
+        let comic = |id, issues, is_ongoing| Comic {
+            id,
+            data: ComicInput {
+                title: format!("Comic {id}"),
+                publisher: Some("DC Comics".into()),
+                authors: Some("Scott Snyder, Nick Dragotta".into()),
+                issues: Some(issues),
+                is_ongoing,
+                ..Default::default()
+            },
+            created_at: at(0),
+            updated_at: at(id),
+        };
+        let read = |id, comic_id| ComicReadEntry {
+            id,
+            data: ComicReadInput {
+                comic_id,
+                finished_on: NaiveDate::from_ymd_opt(2026, 3, 1),
+                ..Default::default()
+            },
+        };
+        let library = Library {
+            comics: vec![comic(1, 12, false), comic(2, 15, true)],
+            comic_reads: vec![read(1, 1), read(2, 2)],
+            ..Default::default()
+        };
+        let stats = Stats::new(&library, 2026);
+        assert_eq!(stats.comics.kinds, [("DC Comics".to_owned(), 2)]);
+        assert_eq!(stats.comics.makers.len(), 2);
+        let length = stats.issues.year_length;
+        assert_eq!((length.parts, length.known, length.unknown), (12, 1, 1));
+        assert_eq!(stats.issues.longest, Some((1, 12)));
     }
 }

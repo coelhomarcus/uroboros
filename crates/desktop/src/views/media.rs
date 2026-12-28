@@ -1,26 +1,26 @@
-//! What the anime and the manga have in common. Their walls, their pages and the dialogs that find
-//! and record them are written once, over [`Media`]; `anime.rs` and `manga.rs` say what each has of
-//! its own.
+//! What the anime, the manga and the comics have in common. Their walls, their pages and the dialogs
+//! that find and record them are written once, over [`Media`]; `anime.rs`, `manga.rs` and `comics.rs`
+//! say what each has of its own.
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::{App, Window, px};
+use gpui_kit::{App, Window};
 use uroboros_shared::{GalleryOwner, Library, MediaKind, MediaSource};
 
 use crate::{
-    api::{Api, ApiResult},
+    api::{Api, ApiResult, OnSites},
     edit::Edit,
     format,
-    menu::{Menu, MenuItem},
+    logos::Logo,
     nav::{Group, MediaShelf, Route},
     state::{AppState, change, save_media},
     theme, toast,
-    views::{media_count, tiles, watch_form::WatchForm},
+    views::tiles,
     widgets::{Shape, confirm_removal},
 };
 
-/// An anime or a manga of the catalogue.
+/// An anime, a manga or a comic of the catalogue.
 pub trait Media: Clone + Send + Into<Edit> + 'static {
     /// What the user keeps of one, and what the sites say of it.
     type Input: Input;
@@ -32,6 +32,8 @@ pub trait Media: Clone + Send + Into<Edit> + 'static {
     const TEXT: &'static Text;
     /// The page of every one of them.
     const HOME: Route;
+    /// The sites that describe them, the one a search starts on first.
+    const SOURCES: &'static [MediaSource];
 
     fn id(&self) -> i64;
     fn data(&self) -> &Self::Input;
@@ -51,12 +53,21 @@ pub trait Media: Clone + Send + Into<Edit> + 'static {
 
     /// Who made it.
     fn by(data: &Self::Input) -> Option<&String>;
-    /// "TV", "Manhwa".
-    fn format(data: &Self::Input) -> Option<&'static str>;
+    /// "TV", "Manhwa", and of a comic who publishes it, which says as much.
+    fn format(data: &Self::Input) -> Option<String>;
     /// When it first came out.
     fn released_on(data: &Self::Input) -> Option<NaiveDate>;
-    /// How many episodes or chapters there are, or volumes when those are what is counted.
+    /// How many episodes, chapters or issues there are, or volumes when those are what is counted.
     fn total(data: &Self::Input) -> Option<u32>;
+    /// How many there are of each thing the user may put right, by its name.
+    fn counts(data: &Self::Input) -> Vec<(&'static str, Option<u32>)>;
+    /// The same, back in their order.
+    fn set_counts(data: &mut Self::Input, counts: &[Option<u32>]);
+    /// Whether more are coming, for what a site does not surely say it of.
+    fn is_ongoing(_: &Self::Input) -> Option<bool> {
+        None
+    }
+    fn set_ongoing(_: &mut Self::Input, _: bool) {}
     fn counts_volumes(_: &Self::Input) -> bool {
         false
     }
@@ -77,6 +88,11 @@ pub trait Media: Clone + Send + Into<Edit> + 'static {
         source: MediaSource,
         query: String,
     ) -> impl Future<Output = ApiResult<Vec<(MediaSource, Self::Input)>>> + Send;
+    /// One a search found, with what the search leaves out, to be saved. What is there already is
+    /// enough when the site does not answer.
+    fn complete(_: Api, found: Self::Input) -> impl Future<Output = Self::Input> + Send {
+        async { found }
+    }
     /// What a site says of one now.
     fn look_up(
         api: Api,
@@ -96,7 +112,7 @@ pub trait Media: Clone + Send + Into<Edit> + 'static {
     fn remove(id: i64, window: &mut Window, cx: &mut App);
 }
 
-/// The fields both kinds have, by the same names.
+/// The fields every kind has, by the same names.
 pub trait Input: Clone + Default + Send + 'static {
     fn fields(&self) -> Fields<'_>;
     fn fields_mut(&mut self) -> FieldsMut<'_>;
@@ -136,6 +152,7 @@ pub struct Fields<'a> {
     pub notes: &'a String,
     pub anilist_id: Option<i64>,
     pub mal_id: Option<i64>,
+    pub comicvine_id: Option<i64>,
 }
 
 impl<'a> Fields<'a> {
@@ -146,20 +163,40 @@ impl<'a> Fields<'a> {
 
     /// Whether a site describes it, not only the name the user typed.
     pub fn is_linked(&self) -> bool {
-        self.anilist_id.is_some() || self.mal_id.is_some()
+        self.source().is_some()
+    }
+
+    pub fn on_sites(&self) -> OnSites {
+        OnSites {
+            anilist_id: self.anilist_id,
+            mal_id: self.mal_id,
+            comicvine_id: self.comicvine_id,
+        }
+    }
+
+    /// The site that describes it, and what it is there: AniList when more than one does.
+    pub fn source(&self) -> Option<(MediaSource, i64)> {
+        [
+            (MediaSource::Anilist, self.anilist_id),
+            (MediaSource::Mal, self.mal_id),
+            (MediaSource::ComicVine, self.comicvine_id),
+        ]
+        .into_iter()
+        .find_map(|(source, id)| Some((source, id?)))
     }
 }
 
 pub struct FieldsMut<'a> {
     pub title: &'a mut String,
     pub cover_url: &'a mut Option<String>,
+    pub cover_explicit: &'a mut bool,
     pub banner_url: &'a mut Option<String>,
     pub progress: &'a mut u32,
     pub started_on: &'a mut Option<NaiveDate>,
     pub notes: &'a mut String,
 }
 
-/// One time something was seen to its end, as both kinds record it.
+/// One time something was seen to its end, as every kind records it.
 #[derive(Clone, Copy)]
 pub struct Seen<'a> {
     pub id: i64,
@@ -270,26 +307,44 @@ impl Sorts {
     }
 }
 
-/// Reads and writes the fields both kinds have by the same names, and the statuses that mean the
-/// same.
+/// Runs `$body` with `$media` as the type of a [`MediaKind`], for what only knows which one it is.
+macro_rules! of_kind {
+    ($kind:expr, $media:ident => $body:expr) => {
+        match $kind {
+            ::uroboros_shared::MediaKind::Anime => {
+                type $media = ::uroboros_shared::Anime;
+                $body
+            }
+            ::uroboros_shared::MediaKind::Manga => {
+                type $media = ::uroboros_shared::Manga;
+                $body
+            }
+            ::uroboros_shared::MediaKind::Comic => {
+                type $media = ::uroboros_shared::Comic;
+                $body
+            }
+        }
+    };
+}
+pub(super) use of_kind;
+
+/// Reads and writes the fields every kind has by the same names, and the statuses that mean the same.
+/// `$own` are those that not every one has.
 macro_rules! input {
-    ($input:ty, $status:ident, $current:ident) => {
+    ($input:ty, $status:ident, $current:ident, |$data:ident| { $($own:tt)* }) => {
         impl $crate::views::media::Input for $input {
             fn fields(&self) -> $crate::views::media::Fields<'_> {
+                let $data = self;
                 $crate::views::media::Fields {
                     title: &self.title,
-                    title_romaji: self.title_romaji.as_ref(),
-                    title_native: self.title_native.as_ref(),
                     cover_url: self.cover_url.as_ref(),
                     cover_explicit: self.cover_explicit,
                     banner_url: self.banner_url.as_ref(),
                     summary: self.summary.as_ref(),
-                    genres: &self.genres,
                     progress: self.progress,
                     started_on: self.started_on,
                     notes: &self.notes,
-                    anilist_id: self.anilist_id,
-                    mal_id: self.mal_id,
+                    $($own)*
                 }
             }
 
@@ -297,6 +352,7 @@ macro_rules! input {
                 $crate::views::media::FieldsMut {
                     title: &mut self.title,
                     cover_url: &mut self.cover_url,
+                    cover_explicit: &mut self.cover_explicit,
                     banner_url: &mut self.banner_url,
                     progress: &mut self.progress,
                     started_on: &mut self.started_on,
@@ -353,12 +409,42 @@ pub fn stand<M: Media>(shelf: MediaShelf) -> tiles::Shelf {
     }
 }
 
-/// The one of the catalogue a site describes, which may have been added from the other site.
-pub fn known<M: Media>(state: &AppState, anilist_id: i64, mal_id: Option<i64>) -> Option<&M> {
+/// The one of the catalogue a site describes, which may have been added from another site.
+pub fn known<M: Media>(state: &AppState, on: OnSites) -> Option<&M> {
+    let same = |mine: Option<i64>, other: Option<i64>| other.is_some() && mine == other;
     M::all(&state.library).iter().find(|work| {
-        let data = work.data().fields();
-        data.anilist_id == Some(anilist_id) || (mal_id.is_some() && data.mal_id == mal_id)
+        let mine = work.data().fields().on_sites();
+        same(mine.anilist_id, on.anilist_id)
+            || same(mine.mal_id, on.mal_id)
+            || same(mine.comicvine_id, on.comicvine_id)
     })
+}
+
+/// The name of a site, and its logo when it has one here.
+pub fn site(source: MediaSource) -> (Option<Logo>, &'static str) {
+    match source {
+        MediaSource::Anilist => (Some(Logo::AniList), "AniList"),
+        MediaSource::Mal => (Some(Logo::MyAnimeList), "MyAnimeList"),
+        MediaSource::ComicVine => (None, "Comic Vine"),
+    }
+}
+
+/// The sites of a kind, as the user reads them: "AniList ou no MyAnimeList".
+pub fn sites<M: Media>() -> String {
+    let names: Vec<_> = (M::SOURCES.iter().rev())
+        .map(|source| site(*source).1)
+        .collect();
+    names.join(" ou no ")
+}
+
+/// Whether it goes by a name like the one searched for, in any of its titles.
+pub fn is_found<M: Media>(work: &M, query: &str) -> bool {
+    let data = work.data().fields();
+    query.trim().is_empty()
+        || [Some(data.title), data.title_romaji, data.title_native]
+            .into_iter()
+            .flatten()
+            .any(|title| format::matches(title, query))
 }
 
 /// Its cover, for the toasts about it.
@@ -371,14 +457,30 @@ pub fn toast_cover(fields: &Fields) -> toast::Cover {
     }
 }
 
-/// Changes one as the user asked and says so.
-fn save<M: Media>(
+/// What a toast runs to put one back as `before`, the undo of a change to it.
+pub fn undo<M: Media>(id: i64, before: M::Input) -> impl Fn(&mut Window, &mut App) + 'static {
+    move |window, cx| {
+        let before = before.clone();
+        change(window, cx, "Alteração desfeita", move |api| async move {
+            M::update(api, id, before)
+                .await
+                .map(|work| vec![work.into()])
+        });
+    }
+}
+
+/// Changes one as the user asked, and lets them take it back while the toast is there.
+pub fn save<M: Media>(
     id: i64,
     input: M::Input,
-    message: &'static str,
+    message: impl Into<toast::Message>,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let Some(before) = M::find(AppState::get(cx), id).map(|work| work.data().clone()) else {
+        return;
+    };
+    let message = message.into();
     save_media(
         M::KIND,
         id,
@@ -387,8 +489,8 @@ fn save<M: Media>(
         move |api| M::update(api, id, input),
         move |result, window, cx| {
             if let Ok(saved) = result {
-                toast::success(message, window, cx);
                 AppState::global(cx).update(cx, |state, cx| state.apply(vec![saved.into()], cx));
+                toast::success_with_undo(message, undo::<M>(id, before), window, cx);
             }
         },
     );
@@ -396,6 +498,18 @@ fn save<M: Media>(
 
 /// Puts one on another shelf.
 pub fn put_on<M: Media>(id: i64, shelf: MediaShelf, window: &mut Window, cx: &mut App) {
+    put_on_saying::<M>(id, shelf, "Situação atualizada", window, cx);
+}
+
+/// The same, with a `message` that says more of it: away from its page and its cover, nothing else
+/// shows which one it was.
+pub fn put_on_saying<M: Media>(
+    id: i64,
+    shelf: MediaShelf,
+    message: impl Into<toast::Message>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     // What it is now: the menu was built before the last change came in.
     let Some(mut input) = M::find(AppState::get(cx), id).map(|work| work.data().clone()) else {
         return;
@@ -405,7 +519,7 @@ pub fn put_on<M: Media>(id: i64, shelf: MediaShelf, window: &mut Window, cx: &mu
         input.begin(Local::now().date_naive());
     }
     input.put_on(shelf);
-    save::<M>(id, input, "Situação atualizada", window, cx);
+    save::<M>(id, input, message, window, cx);
 }
 
 /// Takes one out of the catalogue with what was recorded of it, once the user says so.
@@ -431,80 +545,6 @@ pub fn remove<M: Media>(id: i64, window: &mut Window, cx: &mut App) {
     );
 }
 
-/// What a right click on a cover offers. `entry` is the time it was seen the cover is of.
-pub fn tile_menu<M: Media>(id: i64, entry: Option<i64>, cx: &App) -> Menu {
-    let state = AppState::get(cx);
-    let Some(work) = M::find(state, id).cloned() else {
-        return Menu::new();
-    };
-    let entry = entry.and_then(|entry| {
-        (M::entries(&state.library).iter()).find(|other| M::seen(other).id == entry)
-    });
-    let mut menu =
-        Menu::new()
-            .min_w(px(220.))
-            .submenu(IconName::Layers, "Situação", shelf_menu(&work));
-    menu = media_count::menu_items(menu, M::KIND, id, cx);
-    if let Some(entry) = entry {
-        menu = menu.submenu(IconName::Star, "Nota", rating_menu::<M>(M::seen(entry)));
-    }
-    menu.separator()
-        .item(
-            MenuItem::new(
-                format!("Registrar {}", M::GROUP.done().0),
-                IconName::CircleCheck,
-            )
-            .on_click(move |window, cx| WatchForm::open_new(&work, window, cx)),
-        )
-        .item(
-            MenuItem::new("Remover do catálogo", IconName::Trash)
-                .on_click(move |window, cx| remove::<M>(id, window, cx)),
-        )
-}
-
-/// The shelves one can go to, with the one it is on checked.
-pub fn shelf_menu<M: Media>(work: &M) -> Menu {
-    let (id, current) = (work.id(), work.data().shelf());
-    let item = |shelf: MediaShelf| {
-        let stand = stand::<M>(shelf);
-        MenuItem::new(stand.label, stand.icon)
-            .checked(current == shelf)
-            .on_click(move |window, cx| put_on::<M>(id, shelf, window, cx))
-    };
-    (MediaShelf::CHOSEN.into_iter())
-        .fold(Menu::new(), |menu, shelf| menu.item(item(shelf)))
-        .separator()
-        .item(item(MediaShelf::NoStatus))
-}
-
-/// The ratings one time can have. It changes that record because the user asked.
-fn rating_menu<M: Media>(seen: Seen) -> Menu {
-    let item = |rating: Option<u8>| {
-        let label = rating.map_or("Sem nota".to_owned(), |r| format!("{r} de 10"));
-        let icon = rating.map_or(IconName::CircleDashed, |_| IconName::Star);
-        let (id, work) = (seen.id, seen.work);
-        let record = Record {
-            rating,
-            ..seen.record()
-        };
-        MenuItem::new(label, icon)
-            .checked(seen.rating == rating)
-            .on_click(move |window, cx| {
-                let record = record.clone();
-                change(window, cx, "Nota atualizada", move |api| async move {
-                    M::record(api, Some(id), work, record)
-                        .await
-                        .map(|edit| vec![edit])
-                });
-            })
-    };
-    (1..=10)
-        .rev()
-        .fold(Menu::new(), |menu, rating| menu.item(item(Some(rating))))
-        .separator()
-        .item(item(None))
-}
-
 /// Closes the dialog one was found in, if any, and opens its page.
 pub fn open_known<M: Media>(id: i64, window: &mut Window, cx: &mut App) {
     if window.has_active_dialog(cx) {
@@ -515,7 +555,7 @@ pub fn open_known<M: Media>(id: i64, window: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use uroboros_shared::{Anime, AnimeInput, Manga, MangaInput};
+    use uroboros_shared::{Anime, AnimeInput, Comic, Manga, MangaInput};
 
     use super::{Input, Media, Sort, stand};
     use crate::nav::MediaShelf;
@@ -536,14 +576,16 @@ mod tests {
     }
 
     #[test]
-    fn both_kinds_keep_the_shelf_they_are_put_on() {
+    fn every_kind_keeps_the_shelf_it_is_put_on() {
         every_shelf_is_kept_and_sorted::<Anime>();
         every_shelf_is_kept_and_sorted::<Manga>();
+        every_shelf_is_kept_and_sorted::<Comic>();
         assert_eq!(stand::<Anime>(MediaShelf::Current).label, "Assistindo");
         assert_eq!(stand::<Anime>(MediaShelf::Planning).label, "Quero assistir");
         assert_eq!(stand::<Manga>(MediaShelf::Current).label, "Lendo");
         assert_eq!(stand::<Manga>(MediaShelf::Done).label, "Lido");
         assert_eq!(stand::<Manga>(MediaShelf::Paused).label, "Pausado");
+        assert_eq!(stand::<Comic>(MediaShelf::Done).label, "Lido");
     }
 
     #[test]

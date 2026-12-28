@@ -17,11 +17,11 @@ use crate::{
     format,
     hint::Hint as _,
     motion,
-    nav::{MediaShelf, Route},
+    nav::MediaShelf,
     state::AppState,
     theme::{self, TypeScale as _, color},
     views::{
-        media::{self, Input as _, Media},
+        media::{self, Input as _, Media, of_kind},
         platforms::Join,
         related,
         tile_menu::TileMenu,
@@ -91,8 +91,7 @@ impl Opens {
         match self {
             Self::Game(id) => AppState::open_game(*id, cx),
             Self::Wish(game) => wish_dialog::open((**game).clone(), window, cx),
-            Self::Media(MediaKind::Anime, id) => AppState::navigate(Route::AnimePage(*id), cx),
-            Self::Media(MediaKind::Manga, id) => AppState::navigate(Route::MangaPage(*id), cx),
+            Self::Media(kind, id) => of_kind!(*kind, M => AppState::navigate(M::page(*id), cx)),
             Self::Site(url) => cx.open_url(url),
         }
     }
@@ -155,7 +154,7 @@ enum Details {
         /// What PlayStation Plus gives of it, such as "PS Plus Extra".
         plus: Option<String>,
     },
-    /// An anime or a manga and where the user stands with it.
+    /// An anime, a manga or a comic and where the user stands with it.
     Media {
         medium: Medium,
         shelf: Option<Shelf>,
@@ -191,7 +190,7 @@ enum Details {
         /// The user has just asked for it.
         is_adding: bool,
     },
-    /// One time an anime or a manga was seen to its end.
+    /// One time an anime, a manga or a comic was seen to its end.
     Done {
         medium: Medium,
         on: Option<NaiveDate>,
@@ -202,11 +201,12 @@ enum Details {
     },
 }
 
-/// What counts what was seen of it, episodes or chapters.
+/// What counts what was seen of it: episodes, chapters or issues.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Medium {
     Anime,
     Manga,
+    Comic,
 }
 
 impl From<MediaKind> for Medium {
@@ -214,6 +214,7 @@ impl From<MediaKind> for Medium {
         match kind {
             MediaKind::Anime => Self::Anime,
             MediaKind::Manga => Self::Manga,
+            MediaKind::Comic => Self::Comic,
         }
     }
 }
@@ -223,6 +224,7 @@ impl Medium {
         match self {
             Self::Anime => (IconName::Tv, "Anime"),
             Self::Manga => (IconName::BookOpen, "Mangá"),
+            Self::Comic => (IconName::BookImage, "Quadrinho"),
         }
     }
 
@@ -230,7 +232,7 @@ impl Medium {
     fn done(self) -> &'static str {
         match self {
             Self::Anime => "Assistido",
-            Self::Manga => "Lido",
+            Self::Manga | Self::Comic => "Lido",
         }
     }
 
@@ -238,11 +240,12 @@ impl Medium {
         match self {
             Self::Anime => ["Episódios", "Assistido em"],
             Self::Manga => ["Capítulos", "Lido em"],
+            Self::Comic => ["Edições", "Lido em"],
         }
     }
 }
 
-/// The shelf an anime or a manga is on, as its cover shows it.
+/// The shelf an anime, a manga or a comic is on, as its cover shows it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shelf {
     pub icon: IconName,
@@ -449,7 +452,7 @@ impl Tile {
         bare_cover(self, width, "", cx)
     }
 
-    /// An anime or a manga of the catalogue, with the last time it was seen to its end. `is_named`:
+    /// An anime, a manga or a comic of the catalogue, with the last time it was seen to its end. `is_named`:
     /// its cover says where the user stands with it.
     pub fn media<M: Media>(work: &M, latest: Option<&M::Entry>, is_named: bool) -> Self {
         let data = work.data();
@@ -469,7 +472,7 @@ impl Tile {
         }
     }
 
-    /// One time an anime or a manga was seen to its end.
+    /// One time an anime, a manga or a comic was seen to its end.
     pub fn seen<M: Media>(work: &M, entry: &M::Entry, time: usize) -> Self {
         let entry = M::seen(entry);
         Self {
@@ -497,7 +500,7 @@ impl Tile {
             cover_url: data.cover_url.cloned(),
             cover_explicit: data.cover_explicit,
             // What it is takes the place of the system of a game.
-            system: M::format(input).map(str::to_owned),
+            system: M::format(input),
             discount: None,
             details: done(M::KIND.into(), None, None, None, 1),
             menu: TileMenu::media(M::KIND, id, entry),

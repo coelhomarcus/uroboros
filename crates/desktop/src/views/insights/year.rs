@@ -1,7 +1,10 @@
-//! What was finished in a year of one kind: games, anime or manga. Each time counts, as it does in the
+//! What was finished in a year of one kind: games, anime, manga or comics. Each time counts, as it does in the
 //! diary, and only what has a date belongs to a year.
 use chrono::{Datelike as _, NaiveDate};
-use std::collections::{HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 /// One time something was finished, whatever it is.
 pub(super) struct Done<'a> {
@@ -9,8 +12,8 @@ pub(super) struct Done<'a> {
     pub on: Option<NaiveDate>,
     pub rating: Option<u8>,
     pub genres: &'a [String],
-    /// The system of a game, the format of the rest.
-    pub kind: Option<&'a str>,
+    /// The system of a game, the publisher of a comic, the format of the rest.
+    pub kind: Option<Cow<'a, str>>,
     /// Who made it: the developer, the studio, each author.
     pub makers: Vec<&'a str>,
 }
@@ -51,9 +54,10 @@ pub(super) fn rating(value: f32) -> String {
 
 /// The three counted the most. Names that differ only in case are one, written as most of them are,
 /// since a source may write "CD PROJEKT RED" and another "CD Projekt Red".
-fn ranking(counts: HashMap<&str, usize>) -> Vec<(String, usize)> {
+fn ranking<S: AsRef<str>>(counts: HashMap<S, usize>) -> Vec<(String, usize)> {
     let mut grouped: HashMap<String, (String, usize, usize)> = HashMap::new();
-    let mut spellings: Vec<(&str, usize)> = counts.into_iter().collect();
+    let mut spellings: Vec<(&str, usize)> =
+        counts.iter().map(|(name, n)| (name.as_ref(), *n)).collect();
     spellings.sort_unstable();
     for (name, n) in spellings {
         let entry = grouped

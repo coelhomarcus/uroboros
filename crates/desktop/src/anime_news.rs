@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use uroboros_shared::{Anime, AnimeStatus, MediaKind, MediaStage, Sequel};
 
 use crate::{
+    api::OnSites,
     config,
     news::{News, Told, What},
     state::AppState,
@@ -292,7 +293,12 @@ fn look(anime: &Anime, state: &AppState, now: DateTime<Utc>) -> Look {
 
 /// The anime of the catalogue that `sequel` is, which may have been added from MyAnimeList.
 pub fn mine<'s>(sequel: &Sequel, state: &'s AppState) -> Option<&'s Anime> {
-    media::known(state, sequel.anilist_id, sequel.mal_id)
+    let on = OnSites {
+        anilist_id: Some(sequel.anilist_id),
+        mal_id: sequel.mal_id,
+        ..OnSites::default()
+    };
+    media::known(state, on)
 }
 
 /// Its cover, for the toasts and the notices about it.

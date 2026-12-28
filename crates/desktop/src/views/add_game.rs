@@ -16,7 +16,7 @@ use crate::{
     views::{
         finished_form::FinishedForm,
         game_form::{GameForm, Purpose, text_input},
-        search_panel::{SearchPanel, open_known},
+        search_panel::{Games, SearchPanel, open_known},
     },
     widgets::{Glassy as _, dialog_body_height, dialog_title, open_form_dialog},
 };
@@ -59,7 +59,7 @@ impl AddGame {
         let view = cx.new(|cx| {
             let this = cx.entity().downgrade();
             let search = cx.new(|cx| {
-                let panel = SearchPanel::new(
+                let panel = SearchPanel::<Games>::new(
                     query.clone(),
                     "Escolher",
                     move |result, window, cx| {

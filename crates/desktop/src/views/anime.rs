@@ -1,4 +1,4 @@
-//! The anime, of what the screens they share with the manga show ([`super::media`]). Each season and
+//! The anime, of what the screens they share with the manga and the comics show ([`super::media`]). Each season and
 //! each film is one of its own, as AniList counts them. Every one is added by hand; the sites only
 //! describe them.
 
@@ -12,14 +12,21 @@ use uroboros_shared::{
 
 use super::media::{self, Media, Record, Seen, Sorts, Text};
 use crate::{
-    api::{Api, ApiResult},
+    api::{Api, ApiError, ApiResult},
     edit::Edit,
     format,
     nav::{Group, MediaShelf, Route},
     state::{AppState, remove_anime},
 };
 
-media::input!(AnimeInput, AnimeStatus, Watching);
+media::input!(AnimeInput, AnimeStatus, Watching, |data| {
+    title_romaji: data.title_romaji.as_ref(),
+    title_native: data.title_native.as_ref(),
+    genres: &data.genres,
+    anilist_id: data.anilist_id,
+    mal_id: data.mal_id,
+    comicvine_id: None,
+});
 
 static TEXT: Text = Text {
     name: "Anime",
@@ -47,6 +54,8 @@ impl Media for Anime {
     const GROUP: Group = Group::Anime;
     const TEXT: &'static Text = &TEXT;
     const HOME: Route = Route::Anime;
+    // The covers of MyAnimeList are as published.
+    const SOURCES: &'static [MediaSource] = &[MediaSource::Mal, MediaSource::Anilist];
 
     fn id(&self) -> i64 {
         self.id
@@ -108,8 +117,8 @@ impl Media for Anime {
         data.studio.as_ref()
     }
 
-    fn format(data: &AnimeInput) -> Option<&'static str> {
-        data.format.map(format::anime_format)
+    fn format(data: &AnimeInput) -> Option<String> {
+        (data.format).map(|format| format::anime_format(format).to_owned())
     }
 
     fn released_on(data: &AnimeInput) -> Option<NaiveDate> {
@@ -120,9 +129,19 @@ impl Media for Anime {
         data.episodes
     }
 
+    fn counts(data: &AnimeInput) -> Vec<(&'static str, Option<u32>)> {
+        vec![("Total de episódios", data.episodes)]
+    }
+
+    fn set_counts(data: &mut AnimeInput, counts: &[Option<u32>]) {
+        if let [episodes] = *counts {
+            data.episodes = episodes;
+        }
+    }
+
     fn details(data: &AnimeInput) -> Vec<String> {
         [
-            Self::format(data).map(str::to_owned),
+            Self::format(data),
             season(data),
             episodes(data),
             data.studio.clone(),
@@ -134,7 +153,7 @@ impl Media for Anime {
 
     fn facts(data: &AnimeInput) -> Vec<(&'static str, String)> {
         [
-            ("Formato", Self::format(data).map(str::to_owned)),
+            ("Formato", Self::format(data)),
             ("Episódios", episodes(data)),
             ("Temporada", season(data)),
             ("Estreia", data.aired_on.map(format::date)),
@@ -167,6 +186,7 @@ impl Media for Anime {
         let found = match source {
             MediaSource::Anilist => api.anilist_anime(id).await,
             MediaSource::Mal => api.mal_anime(id).await,
+            MediaSource::ComicVine => Err(ApiError::NotFound),
         };
         found.as_ref().map(AnimeResult::input).map_err(Clone::clone)
     }

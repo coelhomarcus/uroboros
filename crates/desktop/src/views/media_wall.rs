@@ -1,5 +1,5 @@
-//! The anime, or the manga: the whole catalogue of them on one page, as a wall of covers, laid out as
-//! the diary of the games. Its tabs are the shelves.
+//! The anime, the manga or the comics: the whole catalogue of them on one page, as a wall of covers,
+//! laid out as the diary of the games. Its tabs are the shelves.
 
 use std::{cmp::Reverse, collections::HashMap, marker::PhantomData};
 
@@ -12,7 +12,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 
-use super::media::{Input as _, Media, Sort};
+use super::media::{Input as _, Media, Sort, is_found};
 use crate::{
     format,
     nav::{MediaShelf, Route},
@@ -21,15 +21,18 @@ use crate::{
         add_media::AddMedia,
         game_form::text_input,
         page_head,
+        record_media::RecordMedia,
         tiles::{self, Group, Head, PAGE_PADDING, Tile},
     },
     widgets::{Button, Glassy as _, empty_state, layout_toggle, sort_menu, tab, tab_bar},
 };
 
-/// The shelf in sight, when the page of the anime or the manga is on one.
+/// The shelf in sight, when the page of the anime, the manga or the comics is on one.
 pub fn shelf_in_sight(cx: &App) -> Option<MediaShelf> {
     match AppState::get(cx).route {
-        Route::AnimeShelf(shelf) | Route::MangaShelf(shelf) => Some(shelf),
+        Route::AnimeShelf(shelf) | Route::MangaShelf(shelf) | Route::ComicShelf(shelf) => {
+            Some(shelf)
+        }
         _ => None,
     }
 }
@@ -221,16 +224,6 @@ impl<M: Media> MediaWall<M> {
     }
 }
 
-/// Whether it goes by a name like the one searched for, in any of its titles.
-fn is_found<M: Media>(work: &M, query: &str) -> bool {
-    let data = work.data().fields();
-    query.trim().is_empty()
-        || [Some(data.title), data.title_romaji, data.title_native]
-            .into_iter()
-            .flatten()
-            .any(|title| format::matches(title, query))
-}
-
 /// The times those of the catalogue were seen to their end: the latest of each, and which time each
 /// one was.
 struct Records<'a, M: Media> {
@@ -321,16 +314,17 @@ fn done_groups<M: Media>(
         .collect()
 }
 
-/// What the page leads with, at the right of its tabs: adding one.
+/// What the page leads with, at the right of its tabs, as the diary does: recording where one stands,
+/// starting from the shelf in sight.
 fn action<M: Media>(cx: &App) -> AnyElement {
     let is_ready = AppState::get(cx).phase == Phase::Ready;
-    Button::new("add-media")
+    Button::new("record-media")
         .accented()
-        .icon(IconName::Plus)
-        .label(format!("Adicionar {}", M::GROUP.names().0))
+        .icon(IconName::NotebookPen)
+        .label("Registrar")
         .disabled(!is_ready)
         .on_click(|_, window, cx| {
-            AddMedia::<M>::open(shelf_in_sight(cx), window, cx);
+            RecordMedia::<M>::open(shelf_in_sight(cx), window, cx);
         })
         .into_any_element()
 }

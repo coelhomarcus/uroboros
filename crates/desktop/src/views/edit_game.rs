@@ -1,5 +1,6 @@
 //! "Editar jogo": what a game is, its art and the search that fills it in, as tabs of one dialog,
-//! so that the menu of a game has one line for them instead of three.
+//! so that the menu of a game has one line for them instead of three. The anime, the manga and the
+//! comics have the same tabs in [`super::edit_media`].
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, v_flex};
@@ -23,14 +24,14 @@ pub enum Tab {
     Details,
     /// Its cover, background, logo and box.
     Art,
-    /// The metadata of IGDB or VNDB, to replace what it has.
+    /// What a site says of it, to replace what it has.
     Search,
 }
 
 impl Tab {
-    const ALL: [Self; 3] = [Self::Details, Self::Art, Self::Search];
+    pub const ALL: [Self; 3] = [Self::Details, Self::Art, Self::Search];
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Details => "Informações",
             Self::Art => "Arte",
@@ -38,7 +39,7 @@ impl Tab {
         }
     }
 
-    fn icon(self) -> IconName {
+    pub fn icon(self) -> IconName {
         match self {
             Self::Details => IconName::Pencil,
             Self::Art => IconName::Image,

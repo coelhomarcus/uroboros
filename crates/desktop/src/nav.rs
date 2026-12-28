@@ -36,7 +36,7 @@ pub enum Route {
     /// The whole catalogue, but for what is only wished for.
     Catalogue,
     Profile,
-    /// Every image the user added, of games, anime and manga together, opened from the profile.
+    /// Every image the user added, of games, anime, manga and comics, opened from the profile.
     Captures,
     /// Those of one of them, a section of its tab.
     Gallery(Group),
@@ -54,6 +54,10 @@ pub enum Route {
     Manga,
     MangaShelf(MediaShelf),
     MangaPage(i64),
+    // Comics: the same, of what is read by the issue.
+    Comics,
+    ComicShelf(MediaShelf),
+    ComicPage(i64),
     // Accounts.
     Platform(Platform),
     /// In none of the tabs: a button of its own opens it.
@@ -140,7 +144,7 @@ impl Shelf {
     }
 }
 
-/// Where an anime or a manga stands. In the order of the tabs.
+/// Where an anime, a manga or a comic stands. In the order of the tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaShelf {
     /// Being watched or read.
@@ -169,11 +173,11 @@ impl MediaShelf {
     pub fn title(self, kind: MediaKind) -> &'static str {
         match (self, kind) {
             (Self::Current, MediaKind::Anime) => "Assistindo",
-            (Self::Current, MediaKind::Manga) => "Lendo",
+            (Self::Current, MediaKind::Manga | MediaKind::Comic) => "Lendo",
             (Self::Done, MediaKind::Anime) => "Assistidos",
-            (Self::Done, MediaKind::Manga) => "Lidos",
+            (Self::Done, MediaKind::Manga | MediaKind::Comic) => "Lidos",
             (Self::Planning, MediaKind::Anime) => "Quero assistir",
-            (Self::Planning, MediaKind::Manga) => "Quero ler",
+            (Self::Planning, MediaKind::Manga | MediaKind::Comic) => "Quero ler",
             (Self::Paused, _) => "Pausados",
             (Self::Dropped, _) => "Abandonados",
             (Self::NoStatus, _) => "Sem situação",
@@ -197,22 +201,30 @@ pub enum Tab {
     Games,
     Anime,
     Manga,
+    Comics,
     Accounts,
 }
 
 impl Tab {
     #[cfg(test)]
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Profile,
         Self::Games,
         Self::Anime,
         Self::Manga,
+        Self::Comics,
         Self::Accounts,
     ];
 
     /// Those named at the top. The accounts are looked at now and then, so they open from the
     /// menu of the user instead.
-    pub const NAMED: [Self; 4] = [Self::Profile, Self::Games, Self::Anime, Self::Manga];
+    pub const NAMED: [Self; 5] = [
+        Self::Profile,
+        Self::Games,
+        Self::Anime,
+        Self::Manga,
+        Self::Comics,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -220,6 +232,7 @@ impl Tab {
             Self::Games => "Jogos",
             Self::Anime => "Animes",
             Self::Manga => "Mangás",
+            Self::Comics => "Quadrinhos",
             Self::Accounts => "Contas",
         }
     }
@@ -234,6 +247,7 @@ impl Tab {
             ],
             Self::Anime => &[Section::Anime, Section::Gallery(Group::Anime)],
             Self::Manga => &[Section::Manga, Section::Gallery(Group::Manga)],
+            Self::Comics => &[Section::Comics, Section::Gallery(Group::Comics)],
             Self::Profile | Self::Accounts => &[],
         }
     }
@@ -245,28 +259,31 @@ impl Tab {
             Self::Games => Section::Diary.start(),
             Self::Anime => Section::Anime.start(),
             Self::Manga => Section::Manga.start(),
+            Self::Comics => Section::Comics.start(),
             Self::Accounts => Route::Platform(Platform::Steam),
         }
     }
 }
 
-/// What the catalogue holds, as the tabs of the app part it: for what is the same for the three but
+/// What the catalogue holds, as the tabs of the app part it: for what is the same for all of them but
 /// for which it is of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     Games,
     Anime,
     Manga,
+    Comics,
 }
 
 impl Group {
-    pub const ALL: [Self; 3] = [Self::Games, Self::Anime, Self::Manga];
+    pub const ALL: [Self; 4] = [Self::Games, Self::Anime, Self::Manga, Self::Comics];
 
     pub fn of(owner: GalleryOwner) -> Self {
         match owner {
             GalleryOwner::Game(_) => Self::Games,
             GalleryOwner::Anime(_) => Self::Anime,
             GalleryOwner::Manga(_) => Self::Manga,
+            GalleryOwner::Comic(_) => Self::Comics,
         }
     }
 
@@ -276,6 +293,7 @@ impl Group {
             Self::Games => ("jogo", "jogos"),
             Self::Anime => ("anime", "animes"),
             Self::Manga => ("mangá", "mangás"),
+            Self::Comics => ("quadrinho", "quadrinhos"),
         }
     }
 
@@ -284,7 +302,16 @@ impl Group {
         match self {
             Self::Games => ("zerado", "zerados"),
             Self::Anime => ("assistido", "assistidos"),
-            Self::Manga => ("lido", "lidos"),
+            Self::Manga | Self::Comics => ("lido", "lidos"),
+        }
+    }
+
+    /// The same where they stand beside one another: both the manga and the comics are read.
+    pub fn done_apart(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Manga => ("mangá lido", "mangás lidos"),
+            Self::Comics => ("quadrinho lido", "quadrinhos lidos"),
+            Self::Games | Self::Anime => self.done(),
         }
     }
 
@@ -293,6 +320,7 @@ impl Group {
             Self::Games => Tab::Games,
             Self::Anime => Tab::Anime,
             Self::Manga => Tab::Manga,
+            Self::Comics => Tab::Comics,
         }
     }
 
@@ -305,6 +333,7 @@ impl Group {
             Self::Games => IconName::Gamepad2,
             Self::Anime => IconName::Tv,
             Self::Manga => IconName::BookOpen,
+            Self::Comics => IconName::BookImage,
         }
     }
 }
@@ -313,10 +342,11 @@ impl Group {
 /// keeps the page it was left at, as a tab does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
-    /// The library of the games; those of the anime and of the manga follow.
+    /// The library of the games; those of the anime, of the manga and of the comics follow.
     Diary,
     Anime,
     Manga,
+    Comics,
     Wishes,
     Gallery(Group),
 }
@@ -327,13 +357,14 @@ impl Section {
             Self::Diary | Self::Wishes => Tab::Games,
             Self::Anime => Tab::Anime,
             Self::Manga => Tab::Manga,
+            Self::Comics => Tab::Comics,
             Self::Gallery(group) => group.tab(),
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Diary | Self::Anime | Self::Manga => "Biblioteca",
+            Self::Diary | Self::Anime | Self::Manga | Self::Comics => "Biblioteca",
             Self::Wishes => "Lista de desejos",
             Self::Gallery(_) => "Galeria",
         }
@@ -341,7 +372,7 @@ impl Section {
 
     pub fn icon(self) -> IconName {
         match self {
-            Self::Diary | Self::Anime | Self::Manga => IconName::LibraryBig,
+            Self::Diary | Self::Anime | Self::Manga | Self::Comics => IconName::LibraryBig,
             Self::Wishes => IconName::Heart,
             Self::Gallery(_) => IconName::Camera,
         }
@@ -354,6 +385,7 @@ impl Section {
             Self::Wishes => Route::Wishlist(Wishes::All),
             Self::Anime => Route::Anime,
             Self::Manga => Route::Manga,
+            Self::Comics => Route::Comics,
             Self::Gallery(group) => Route::Gallery(group),
         }
     }
@@ -377,16 +409,21 @@ impl Route {
             Self::Gallery(group) => Section::Gallery(group),
             Self::Anime | Self::AnimeShelf(_) | Self::AnimePage(_) => Section::Anime,
             Self::Manga | Self::MangaShelf(_) | Self::MangaPage(_) => Section::Manga,
+            Self::Comics | Self::ComicShelf(_) | Self::ComicPage(_) => Section::Comics,
             Self::Catalogue | Self::Shelf(_) | Self::Game(_) => Section::Diary,
             _ => return None,
         })
     }
 
-    /// The page of one game, anime or manga, which the arrows and Esc leave.
+    /// The page of one game, anime, manga or comic, which the arrows and Esc leave.
     pub fn is_page_of_one(self) -> bool {
         matches!(
             self,
-            Self::Game(_) | Self::Wished(_) | Self::AnimePage(_) | Self::MangaPage(_)
+            Self::Game(_)
+                | Self::Wished(_)
+                | Self::AnimePage(_)
+                | Self::MangaPage(_)
+                | Self::ComicPage(_)
         )
     }
 
@@ -549,7 +586,13 @@ mod tests {
     fn profile_keeps_its_own_place_beside_the_games() {
         assert_eq!(
             Tab::NAMED,
-            [Tab::Profile, Tab::Games, Tab::Anime, Tab::Manga]
+            [
+                Tab::Profile,
+                Tab::Games,
+                Tab::Anime,
+                Tab::Manga,
+                Tab::Comics
+            ]
         );
         let mut history = History::default();
         let shelf = Route::Shelf(super::Shelf::Playing);
@@ -607,6 +650,9 @@ mod tests {
         assert!(Route::AnimePage(1).is_page_of_one() && !Route::Anime.is_page_of_one());
         assert_eq!(Route::MangaPage(1).home(), Some(Route::Manga));
         assert!(Route::MangaPage(1).is_page_of_one());
+        assert_eq!(Route::ComicPage(1).tab(), Some(Tab::Comics));
+        assert_eq!(Route::ComicPage(1).home(), Some(Route::Comics));
+        assert!(Route::ComicPage(1).is_page_of_one());
     }
 
     #[test]

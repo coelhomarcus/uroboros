@@ -2,15 +2,15 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{
-    AddPlatformGame, Anime, GameStatus, Manga, MediaKind, Platform, PlatformGame,
-};
+use uroboros_shared::{AddPlatformGame, GameStatus, MediaKind, Platform, PlatformGame};
 
 use crate::{
     format,
     menu::{Menu, MenuItem, context_menu},
     state::{AppState, add_to_catalogue, change, change_game, set_hidden},
-    views::{collections, game_page::status_icon, link::LinkDialog, manage, media},
+    views::{
+        collections, game_page::status_icon, link::LinkDialog, manage, media::of_kind, media_menu,
+    },
 };
 
 /// What a tile stands for, by id. The menu reads the rest from the state when it opens, so that
@@ -29,7 +29,7 @@ pub struct TileMenu {
     others: Vec<(Platform, String)>,
     /// The collection the tile is shown in, whose order and tiers the menu changes.
     collection: Option<i64>,
-    /// The anime or the manga the tile shows, and the time it was seen when the tile is of one.
+    /// The anime, the manga or the comic the tile shows, and the time it was seen when the tile is of one.
     media: Option<(MediaKind, i64, Option<i64>)>,
 }
 
@@ -103,10 +103,8 @@ impl TileMenu {
     }
 
     pub fn build(&self, cx: &App) -> Menu {
-        match self.media {
-            Some((MediaKind::Anime, id, entry)) => return media::tile_menu::<Anime>(id, entry, cx),
-            Some((MediaKind::Manga, id, entry)) => return media::tile_menu::<Manga>(id, entry, cx),
-            None => {}
+        if let Some((kind, id, entry)) = self.media {
+            return of_kind!(kind, M => media_menu::tile_menu::<M>(id, entry, cx));
         }
         let state = AppState::get(cx);
         let game = self.game.and_then(|id| state.game(id)).cloned();

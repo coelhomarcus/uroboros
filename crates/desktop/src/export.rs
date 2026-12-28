@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use anyhow::Result;
 use chrono::NaiveDate;
 use serde::Serialize;
-use uroboros_shared::{Anime, AnimeStatus, Backup, Game, Manga, MangaStatus};
+use uroboros_shared::{Anime, AnimeStatus, Backup, Comic, ComicStatus, Game, Manga, MangaStatus};
 
 use crate::{format, systems};
 
@@ -45,14 +45,14 @@ impl Kind {
 /// One line of the list. The names are those the user reads in the file.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Row {
-    /// Jogo, Anime or Mangá.
+    /// Jogo, Anime, Mangá or Quadrinho.
     #[serde(rename = "tipo")]
     pub kind: &'static str,
     #[serde(rename = "titulo")]
     pub title: String,
     #[serde(rename = "estante")]
     pub shelf: Option<&'static str>,
-    /// Of a game; the format of an anime or a manga, such as TV or Manhwa.
+    /// Of a game; the format of an anime or a manga, such as TV or Manhwa; the publisher of a comic.
     #[serde(rename = "plataforma")]
     pub platform: Option<String>,
     pub played_on: Option<String>,
@@ -68,7 +68,7 @@ pub struct Row {
     /// Of every session of the game, not only of this time it was finished.
     #[serde(rename = "horas_jogadas")]
     pub hours: Option<f32>,
-    /// Of a game; the studio of an anime, the authors of a manga.
+    /// Of a game; the studio of an anime, the authors of a manga or a comic.
     #[serde(rename = "desenvolvedora")]
     pub developer: Option<String>,
     #[serde(rename = "lancamento")]
@@ -157,8 +157,13 @@ pub fn rows(backup: &Backup) -> Vec<Row> {
     );
     rows.extend(anime_rows(backup));
     rows.extend(manga_rows(backup));
-    // Games, then anime, then manga, each by title.
-    let order = |kind: &str| ["Jogo", "Anime", "Mangá"].iter().position(|k| *k == kind);
+    rows.extend(comic_rows(backup));
+    // Games, then anime, then manga, then comics, each by title.
+    let order = |kind: &str| {
+        ["Jogo", "Anime", "Mangá", "Quadrinho"]
+            .iter()
+            .position(|k| *k == kind)
+    };
     rows.sort_by(|a, b| {
         (order(a.kind).cmp(&order(b.kind)))
             .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
@@ -251,7 +256,52 @@ fn manga_rows(backup: &Backup) -> Vec<Row> {
     rows
 }
 
-/// The line of one time an anime or a manga was seen to its end: its dates, rating and review.
+/// One line for each time a comic was read to its end, one for each never read.
+fn comic_rows(backup: &Backup) -> Vec<Row> {
+    let base = |comic: &Comic| Row {
+        kind: "Quadrinho",
+        title: comic.data.title.clone(),
+        shelf: comic.data.status.map(format::comic_status),
+        platform: comic.data.publisher.clone(),
+        played_on: None,
+        started_on: comic.data.started_on,
+        finished_on: None,
+        stars: None,
+        completion: None,
+        hours: None,
+        developer: comic.data.authors.clone(),
+        release_date: comic.data.published_on,
+        genres: Vec::new(),
+        notes: comic.data.notes.trim().to_owned(),
+    };
+    let by_id: HashMap<i64, &Comic> = backup.comics.iter().map(|c| (c.id, c)).collect();
+    let mut rows: Vec<Row> = (backup.comic_reads.iter())
+        .filter_map(|entry| {
+            let comic = by_id.get(&entry.data.comic_id)?;
+            let data = &entry.data;
+            Some(seen(
+                base(comic),
+                data.started_on,
+                data.finished_on,
+                data.rating,
+                &data.notes,
+            ))
+        })
+        .collect();
+    rows.extend(
+        (backup.comics.iter())
+            .filter(|comic| {
+                !backup
+                    .comic_reads
+                    .iter()
+                    .any(|e| e.data.comic_id == comic.id)
+            })
+            .map(base),
+    );
+    rows
+}
+
+/// The line of one time an anime, a manga or a comic was seen to its end: its dates, rating and review.
 fn seen(
     base: Row,
     started_on: Option<NaiveDate>,
@@ -465,7 +515,7 @@ fn html(backup: &Backup) -> String {
     }
     section("Zerados sem data", undated);
 
-    // The anime and the manga, each as the games: its shelves, then what was seen, by year.
+    // The anime, the manga and the comics, each as the games: its shelves, then what was seen, by year.
     let anime_shelves = [
         AnimeStatus::Watching,
         AnimeStatus::Planning,
@@ -542,7 +592,47 @@ fn html(backup: &Backup) -> String {
         );
         Some((entry.data.finished_on, entry.data.rating, cover))
     });
-    for (title, cards) in by_year("Lidos", read) {
+    for (title, cards) in by_year("Mangás lidos", read) {
+        section(&title, cards);
+    }
+
+    let comic_shelves = [
+        ComicStatus::Reading,
+        ComicStatus::Planning,
+        ComicStatus::Paused,
+        ComicStatus::Dropped,
+    ];
+    for shelf in comic_shelves {
+        let mut on_shelf: Vec<&Comic> = (backup.comics.iter())
+            .filter(|comic| comic.data.status == Some(shelf))
+            .collect();
+        on_shelf.sort_by_key(|comic| format::fold(&comic.data.title));
+        let cards = on_shelf.into_iter().map(|comic| {
+            let data = &comic.data;
+            let line = data.publisher.as_deref().unwrap_or_default();
+            cover_card(
+                &data.title,
+                data.cover_url.as_deref(),
+                data.cover_explicit,
+                line,
+            )
+        });
+        section(
+            &format!("Quadrinhos: {}", format::comic_status(shelf)),
+            cards.collect(),
+        );
+    }
+    let comic: HashMap<i64, &Comic> = backup.comics.iter().map(|c| (c.id, c)).collect();
+    let comic_reads = (backup.comic_reads.iter()).filter_map(|entry| {
+        let data = &comic.get(&entry.data.comic_id)?.data;
+        let cover = (
+            data.title.as_str(),
+            data.cover_url.as_deref(),
+            data.cover_explicit,
+        );
+        Some((entry.data.finished_on, entry.data.rating, cover))
+    });
+    for (title, cards) in by_year("Quadrinhos lidos", comic_reads) {
         section(&title, cards);
     }
 
@@ -551,6 +641,8 @@ fn html(backup: &Backup) -> String {
         Some(format::count(backup.finished.len(), "zerado", "zerados")),
         (!backup.anime.is_empty()).then(|| format::count(backup.anime.len(), "anime", "animes")),
         (!backup.manga.is_empty()).then(|| format::count(backup.manga.len(), "mangá", "mangás")),
+        (!backup.comics.is_empty())
+            .then(|| format::count(backup.comics.len(), "quadrinho", "quadrinhos")),
     ]
     .into_iter()
     .flatten()
@@ -692,6 +784,8 @@ mod tests {
             watched: Vec::new(),
             manga: Vec::new(),
             read: Vec::new(),
+            comics: Vec::new(),
+            comic_reads: Vec::new(),
             desktop: None,
         }
     }
@@ -743,10 +837,10 @@ mod tests {
     }
 
     #[test]
-    fn anime_and_manga_come_after_the_games_with_what_was_seen() {
+    fn anime_manga_and_comics_come_after_the_games_with_what_was_seen() {
         use uroboros_shared::{
-            AnimeFormat, AnimeInput, MangaFormat, MangaInput, ReadEntry, ReadInput, WatchEntry,
-            WatchInput,
+            AnimeFormat, AnimeInput, ComicInput, ComicReadEntry, ComicReadInput, MangaFormat,
+            MangaInput, ReadEntry, ReadInput, WatchEntry, WatchInput,
         };
         let now = Utc::now();
         let mut with_media = backup();
@@ -801,6 +895,25 @@ mod tests {
                 ..ReadInput::default()
             },
         }];
+        with_media.comics = vec![Comic {
+            id: 1,
+            data: ComicInput {
+                title: "Absolute Batman".into(),
+                status: Some(ComicStatus::Reading),
+                publisher: Some("DC Comics".into()),
+                ..ComicInput::default()
+            },
+            created_at: now,
+            updated_at: now,
+        }];
+        with_media.comic_reads = vec![ComicReadEntry {
+            id: 1,
+            data: ComicReadInput {
+                comic_id: 1,
+                finished_on: date(7),
+                ..ComicReadInput::default()
+            },
+        }];
         let rows = rows(&with_media);
         let kinds: Vec<(&str, &str)> = rows.iter().map(|r| (r.kind, r.title.as_str())).collect();
         assert_eq!(
@@ -808,18 +921,23 @@ mod tests {
             [
                 ("Anime", "Frieren"),
                 ("Anime", "Mushishi"),
-                ("Mangá", "Solo Leveling")
+                ("Mangá", "Solo Leveling"),
+                ("Quadrinho", "Absolute Batman")
             ]
         );
         assert_eq!(rows[3].shelf, Some("Assistindo"));
         assert_eq!((rows[4].stars, rows[4].finished_on), (Some(4.5), date(5)));
         assert_eq!(rows[4].developer.as_deref(), Some("Artland"));
         assert_eq!(rows[5].platform.as_deref(), Some("Manhwa"));
+        assert_eq!(rows[6].platform.as_deref(), Some("DC Comics"));
         let page = Kind::Html.write(&with_media).unwrap();
         assert!(page.contains("Animes: Assistindo"));
         assert!(page.contains("Assistidos em 2024"));
-        assert!(page.contains("Lidos em 2024"));
+        assert!(page.contains("Mangás lidos em 2024"));
         assert!(page.contains("2 animes"));
+        assert!(page.contains("Quadrinhos: Lendo"));
+        assert!(page.contains("Quadrinhos lidos em 2024"));
+        assert!(page.contains("1 quadrinho"));
     }
 
     #[test]

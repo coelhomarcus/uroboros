@@ -16,7 +16,7 @@ use crate::{
         captures, collections,
         edit_game::{self, EditGame},
         game_form::text_input,
-        search_panel::SearchPanel,
+        search_panel::{Games, SearchPanel},
         up_next,
     },
     widgets::{Glassy as _, confirm_removal, icon_only},
@@ -115,7 +115,7 @@ pub fn metadata_search(game: Game, window: &mut Window, cx: &mut App) -> Entity<
     let query = game.data.title.clone();
     let query = text_input(&query, "Título do jogo ou da visual novel", window, cx);
     cx.new(|cx| {
-        SearchPanel::new(
+        SearchPanel::<Games>::new(
             query,
             "Usar este",
             move |result, window, cx| {

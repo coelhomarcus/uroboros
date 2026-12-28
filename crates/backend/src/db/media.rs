@@ -32,6 +32,7 @@ impl Db {
         let query = match kind {
             MediaKind::Anime => "UPDATE anime SET cover_url = $1, updated_at = $2 WHERE id = $3",
             MediaKind::Manga => "UPDATE manga SET cover_url = $1, updated_at = $2 WHERE id = $3",
+            MediaKind::Comic => "UPDATE comics SET cover_url = $1, updated_at = $2 WHERE id = $3",
         };
         let result = sqlx::query(query)
             .bind(url)
@@ -319,7 +320,7 @@ impl Db {
     }
 }
 
-fn images_of(gallery: &[GalleryImage], owner: GalleryOwner) -> Vec<GalleryImage> {
+pub(super) fn images_of(gallery: &[GalleryImage], owner: GalleryOwner) -> Vec<GalleryImage> {
     (gallery.iter())
         .filter(|image| image.owner == owner)
         .cloned()

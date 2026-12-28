@@ -1,4 +1,4 @@
-//! How far the user got in an anime or a manga: the number on its page, typed or changed one at a
+//! How far the user got in an anime, a manga or a comic: the number on its page, typed or changed one at a
 //! time, and the same from the menu of a cover. Reaching the end only asks how it went: the record of
 //! it is the user's to save.
 
@@ -12,9 +12,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Anime, Manga, MediaKind};
+use uroboros_shared::MediaKind;
 
-use super::media::{Input as _, Media};
+use super::media::{Input as _, Media, of_kind};
 use crate::{
     format,
     hint::Hint as _,
@@ -40,13 +40,15 @@ const GAIN: Duration = Duration::from_millis(850);
 /// No work has more: what is longer is a slip of the keys.
 const MAX_DIGITS: usize = 5;
 
-/// What an anime or a manga is counted in.
+/// What an anime, a manga or a comic is counted in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
     Episodes,
     Chapters,
     /// Of a light novel whose chapters nobody counts.
     Volumes,
+    /// Of a comic.
+    Issues,
 }
 
 impl Unit {
@@ -56,6 +58,7 @@ impl Unit {
             MediaKind::Anime => Self::Episodes,
             MediaKind::Manga if M::counts_volumes(data) => Self::Volumes,
             MediaKind::Manga => Self::Chapters,
+            MediaKind::Comic => Self::Issues,
         }
     }
 
@@ -64,6 +67,7 @@ impl Unit {
             Self::Episodes => "Episódios",
             Self::Chapters => "Capítulos",
             Self::Volumes => "Volumes",
+            Self::Issues => "Edições",
         }
     }
 
@@ -72,6 +76,7 @@ impl Unit {
             Self::Episodes => "Episódios assistidos",
             Self::Chapters => "Capítulos lidos",
             Self::Volumes => "Volumes lidos",
+            Self::Issues => "Edições lidas",
         }
     }
 
@@ -80,6 +85,7 @@ impl Unit {
             Self::Episodes => "Um episódio a menos",
             Self::Chapters => "Um capítulo a menos",
             Self::Volumes => "Um volume a menos",
+            Self::Issues => "Uma edição a menos",
         }
     }
 
@@ -87,6 +93,7 @@ impl Unit {
         match self {
             Self::Episodes => "Assisti mais um",
             Self::Chapters | Self::Volumes => "Li mais um",
+            Self::Issues => "Li mais uma",
         }
     }
 
@@ -95,15 +102,26 @@ impl Unit {
             Self::Episodes => format::count(n, "episódio", "episódios"),
             Self::Chapters => format::count(n, "capítulo", "capítulos"),
             Self::Volumes => format::count(n, "volume", "volumes"),
+            Self::Issues => format::count(n, "edição", "edições"),
         }
     }
 
+    /// "Todos os 28 episódios".
+    pub fn all(self, n: usize) -> String {
+        let all = match self {
+            Self::Episodes | Self::Chapters | Self::Volumes => "Todos os",
+            Self::Issues => "Todas as",
+        };
+        format!("{all} {}", self.count(n))
+    }
+
     /// How far the user is, as a sentence: "3 de 12 episódios".
-    fn progress(self, progress: u32, total: Option<u32>) -> String {
+    pub fn progress(self, progress: u32, total: Option<u32>) -> String {
         match self {
             Self::Episodes => format::episodes(progress, total),
             Self::Chapters => format::chapters(progress, total),
             Self::Volumes => format::volumes(progress, total),
+            Self::Issues => format::issues(progress, total),
         }
     }
 }
@@ -150,10 +168,7 @@ struct Change {
 
 impl Count {
     fn of(kind: MediaKind, id: i64, cx: &App) -> Option<Self> {
-        match kind {
-            MediaKind::Anime => Self::of_media::<Anime>(id, cx),
-            MediaKind::Manga => Self::of_media::<Manga>(id, cx),
-        }
+        of_kind!(kind, M => Self::of_media::<M>(id, cx))
     }
 
     fn of_media<M: Media>(id: i64, cx: &App) -> Option<Self> {
@@ -226,10 +241,7 @@ fn count(
     window: &mut Window,
     cx: &mut App,
 ) {
-    match kind {
-        MediaKind::Anime => count_in::<Anime>(id, to, how, is_told, window, cx),
-        MediaKind::Manga => count_in::<Manga>(id, to, how, is_told, window, cx),
-    }
+    of_kind!(kind, M => count_in::<M>(id, to, how, is_told, window, cx));
 }
 
 fn count_in<M: Media>(
@@ -310,7 +322,7 @@ fn focus_whole(input: &Entity<InputState>, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// How far the user is, on the page of the anime or the manga. `None` for what has one part only.
+/// How far the user is, on the page of the anime, the manga or the comic. `None` for what has one part only.
 pub fn on_page(kind: MediaKind, id: i64, window: &mut Window, cx: &mut App) -> Option<Div> {
     Count::of(kind, id, cx).filter(|count| !count.is_single())?;
     let key = SharedString::from(format!("{kind:?}-{id}-count"));
@@ -495,16 +507,10 @@ fn gain(progress: u32) -> impl IntoElement {
 /// only, or was seen to its end and is on no shelf, as on its page.
 pub fn menu_items(menu: Menu, kind: MediaKind, id: i64, cx: &App) -> Menu {
     let state = AppState::get(cx);
-    let is_done = match kind {
-        MediaKind::Anime => {
-            (state.anime(id)).is_some_and(|anime| anime.data.status.is_none())
-                && state.watches_of(id).next().is_some()
-        }
-        MediaKind::Manga => {
-            (state.manga(id)).is_some_and(|manga| manga.data.status.is_none())
-                && state.reads_of(id).next().is_some()
-        }
-    };
+    let is_done = of_kind!(kind, M => {
+        M::find(state, id).is_some_and(|work| work.data().shelf() == MediaShelf::NoStatus)
+            && !M::entries_of(state, id).is_empty()
+    });
     let Some(now) = Count::of(kind, id, cx).filter(|now| !is_done && !now.is_single()) else {
         return menu;
     };
@@ -527,11 +533,9 @@ fn open_dialog(kind: MediaKind, id: i64, window: &mut Window, cx: &mut App) {
         return;
     };
     let state = AppState::get(cx);
-    let title = match kind {
-        MediaKind::Anime => state.anime(id).map(|anime| anime.data.title.clone()),
-        MediaKind::Manga => state.manga(id).map(|manga| manga.data.title.clone()),
-    };
-    let title: Option<SharedString> = title.map(Into::into);
+    let title: Option<SharedString> = of_kind!(kind, M => {
+        M::find(state, id).map(|work| work.data().fields().title.clone().into())
+    });
     let input = number_input(now.progress, window, cx);
     let typed = input.clone();
     let save = move |window: &mut Window, cx: &mut App| {

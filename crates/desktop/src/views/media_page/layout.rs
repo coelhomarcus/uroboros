@@ -1,4 +1,4 @@
-//! How the page of an anime or a manga is laid out, as AniList lays out its own: a low banner, the
+//! How the page of an anime, a manga or a comic is laid out, as AniList lays out its own: a low banner, the
 //! cover over its lower edge with what is done with it under it, the name and the synopsis beside
 //! the cover, and under them a narrow column of what it is beside a wide one of what the user made
 //! of it. Neither has a logo, so the cover leads.
@@ -15,8 +15,11 @@ use crate::{
     images::{Cache, ImageSize, Picture},
     shell::page_width,
     theme::{self, TypeScale as _, color},
-    views::{captures, tiles::PAGE_PADDING},
-    widgets::{Button, Glassy as _, aspect_ratio, no_art, panel, placeholder, texel, whole_poster},
+    views::{captures, tiles::PAGE_PADDING, translation::Readable},
+    widgets::{
+        Button, Glassy as _, aspect_ratio, no_art, panel, placeholder, section_row, section_title,
+        texel, whole_poster,
+    },
 };
 
 /// Past this the lines of text are too long to follow. Only the banner goes on to the edges.
@@ -53,7 +56,7 @@ pub struct Parts {
     /// Under them: how far the user is, where that is counted.
     pub progress: Option<Div>,
     pub gear: AnyElement,
-    pub synopsis: String,
+    pub synopsis: Readable,
     /// The narrow column: what it is.
     pub side: Vec<Div>,
     /// The wide column: what the user made of it.
@@ -277,14 +280,15 @@ fn banner(parts: &Parts, width: Pixels, height: Pixels, cx: &mut App) -> Div {
         )))
 }
 
-/// The synopsis, cut after a few lines when long, with the way to the rest.
-fn synopsis(key: &str, text: String, window: &mut Window, cx: &mut App) -> Div {
+/// The synopsis, cut after a few lines when long, with the way to the rest and to the other language.
+fn synopsis(key: &str, synopsis: Readable, window: &mut Window, cx: &mut App) -> Div {
     let open = window.use_keyed_state(
         SharedString::from(format!("{key}-synopsis-open")),
         cx,
         |_, _| false,
     );
     let is_open = *open.read(cx);
+    let Readable { text, switch, note } = synopsis;
     // Lines that a paragraph wraps into are not known before it is laid out: the count of breaks
     // and of characters says when it is surely long.
     let is_long = text.lines().count() > SYNOPSIS_LINES / 2 || text.chars().count() > 600;
@@ -299,7 +303,9 @@ fn synopsis(key: &str, text: String, window: &mut Window, cx: &mut App) -> Div {
     v_flex()
         .items_start()
         .gap_2()
+        .child(section_row(section_title("Sinopse"), switch).w_full())
         .child(paragraph)
+        .children(note)
         .when(is_long, |this| {
             this.child(
                 Button::new(SharedString::from(format!("{key}-synopsis-more")))

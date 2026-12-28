@@ -1,29 +1,25 @@
-//! The page of an anime or a manga, which leads with the cover as AniList does: its shelf, how far the
+//! The page of an anime, a manga or a comic, which leads with the cover as AniList does: its shelf, how far the
 //! user counted, the record of each time it was seen to its end and what it is. [`layout`] lays it
 //! out.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Selectable as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{MediaKind, MediaSource};
+use uroboros_shared::MediaKind;
 
 use super::media::{self, Input as _, Media, Seen, stand};
 use crate::{
-    api::ApiError,
     format,
     grow::grow,
     menu::{Dropdown, Menu, MenuItem},
     nav::MediaShelf,
-    state::{AppState, save_media, submit},
+    state::{AppState, submit},
     theme::{self, TypeScale as _, color},
     toast,
     views::{
-        add_media::AddMedia,
-        captures,
-        edit_media::{self, EditMedia},
         mal, manage,
         media_count::{self, Unit},
-        related, sequels,
+        media_menu, related, sequels, translation,
         watch_form::WatchForm,
     },
     widgets::{
@@ -79,15 +75,14 @@ pub fn render<M: Media>(id: i64, window: &mut Window, cx: &mut App) -> AnyElemen
         progress: match done {
             Some(last) => Some(layout::done_panel(
                 M::TEXT.done,
-                (M::total(input).filter(|n| *n > 1))
-                    .map(|n| format!("Todos os {}", Unit::of::<M>(input).count(n as usize))),
+                (M::total(input).filter(|n| *n > 1)).map(|n| Unit::of::<M>(input).all(n as usize)),
                 last.finished_on,
                 entries.len(),
             )),
             None => media_count::on_page(M::KIND, id, window, cx),
         },
-        gear: gear(&work).into_any_element(),
-        synopsis: synopsis::<M>(input),
+        gear: manage::gear(move |menu, cx| media_menu::items::<M>(menu, id, cx)).into_any_element(),
+        synopsis: synopsis::<M>(id, input, window, cx),
         side: [
             (M::KIND == MediaKind::Anime)
                 .then(|| sequels::next_episode(id, cx))
@@ -124,7 +119,7 @@ fn action<M: Media>(work: &M, times: usize) -> Div {
                 .dropdown_caret(true)
                 .selected(is_open)
         },
-        move |_, _| media::shelf_menu(&menu_of),
+        move |_, _| media_menu::shelf_menu(&menu_of),
     );
     let record = action_button(Button::new("record").glassy())
         .icon(IconName::CircleCheck)
@@ -153,130 +148,36 @@ fn begin_again<M: Media>(id: i64) -> Div {
     )
 }
 
-/// What is done now and then: bringing it up to date, opening it on AniList, taking it out.
-fn gear<M: Media>(work: &M) -> impl IntoElement + use<M> {
-    let id = work.id();
-    let data = work.data().fields();
-    let (anilist_id, mal_id) = (data.anilist_id, data.mal_id);
-    manage::gear(move |menu, _| {
-        let source = match (anilist_id, mal_id) {
-            (Some(_), _) => Some("Atualizar pelo AniList"),
-            (None, Some(_)) => Some("Atualizar pelo MyAnimeList"),
-            (None, None) => None,
-        };
-        let menu = menu.item(MenuItem::new("Editar", IconName::Pencil).on_click(
-            move |window, cx| EditMedia::open(M::KIND, id, edit_media::Tab::Details, window, cx),
-        ));
-        let menu = menu.item(
-            MenuItem::new("Adicionar capturas…", IconName::ImagePlus)
-                .on_click(move |window, cx| captures::choose(M::owner(id), window, cx)),
-        );
-        let menu = menu.item(
-            MenuItem::new(
-                match source {
-                    Some(_) => "Trocar o vínculo",
-                    None => "Buscar no AniList ou no MyAnimeList",
-                },
-                IconName::Link,
-            )
-            .on_click(move |window, cx| AddMedia::<M>::open_link(id, window, cx)),
-        );
-        let menu = match source {
-            Some(label) => menu.item(
-                MenuItem::new(label, IconName::RefreshCw)
-                    .on_click(move |window, cx| refresh::<M>(id, window, cx)),
-            ),
-            None => menu,
-        };
-        // Where it is on the sites, apart from what changes it.
-        let menu = match source.is_some() {
-            true => menu.separator(),
-            false => menu,
-        };
-        let menu = match anilist_id {
-            Some(anilist_id) => menu.item(
-                MenuItem::new("Abrir no AniList", IconName::ExternalLink).on_click(move |_, cx| {
-                    cx.open_url(&format!(
-                        "https://anilist.co/{}/{anilist_id}",
-                        M::KIND.as_str()
-                    ))
-                }),
-            ),
-            None => menu,
-        };
-        let menu = match mal_id {
-            Some(mal_id) => menu.item(
-                MenuItem::new("Abrir no MyAnimeList", IconName::ExternalLink)
-                    .on_click(move |_, cx| cx.open_url(&mal::page(M::KIND, mal_id))),
-            ),
-            None => menu,
-        };
-        menu.separator().item(
-            MenuItem::new("Remover do catálogo", IconName::Trash)
-                .on_click(move |window, cx| media::remove::<M>(id, window, cx)),
-        )
-    })
-}
-
-/// Takes what the site it came from says of it now, such as how many episodes there are once it ends.
-/// Where the user stands with it, what they wrote and the art they chose stay.
-fn refresh<M: Media>(id: i64, window: &mut Window, cx: &mut App) {
-    // What it is now: the menu was built before the last change came in.
-    let Some(mine) = M::find(AppState::get(cx), id).map(|work| work.data().clone()) else {
-        return;
-    };
-    save_media(
-        M::KIND,
-        id,
-        window,
-        cx,
-        move |api| async move {
-            let data = mine.fields();
-            // From where it came, AniList when it is there too.
-            let (source, on_site) = match (data.anilist_id, data.mal_id) {
-                (Some(anilist_id), _) => (MediaSource::Anilist, anilist_id),
-                (None, Some(mal_id)) => (MediaSource::Mal, mal_id),
-                (None, None) => return Err(ApiError::NotFound),
-            };
-            let mut found = M::look_up(api.clone(), source, on_site).await?;
-            let total = M::total(&found);
-            found.keep(&mine, total);
-            // The art is chosen in the tab "Arte" of "Editar": what the site shows only fills what is
-            // missing.
-            let art = found.fields_mut();
-            if data.cover_url.is_some() {
-                *art.cover_url = data.cover_url.cloned();
-            }
-            if data.banner_url.is_some() {
-                *art.banner_url = data.banner_url.cloned();
-            }
-            M::update(api, id, found).await
-        },
-        |result, window, cx| {
-            if let Ok(updated) = result {
-                toast::success(format!("{} atualizado", M::TEXT.name), window, cx);
-                AppState::global(cx).update(cx, |state, cx| state.apply(vec![updated.into()], cx));
-            }
-        },
-    );
-}
-
 fn section(content: impl IntoElement) -> Div {
     div().pb(layout::SECTION_GAP).child(content)
 }
 
-/// The synopsis, or why there is none.
-fn synopsis<M: Media>(input: &M::Input) -> String {
+/// The synopsis, which may be read in Portuguese as the description of a game, or why there is none.
+fn synopsis<M: Media>(
+    id: i64,
+    input: &M::Input,
+    window: &mut Window,
+    cx: &mut App,
+) -> translation::Readable {
     let data = input.fields();
-    let name = M::GROUP.names().0;
+    if let Some(summary) = data.summary {
+        let key = format!("{}-{id}", M::KIND.as_str());
+        return translation::readable(&key, summary, window, cx);
+    }
     // Where it came from is where the synopsis would have come from.
-    data.summary
-        .cloned()
-        .unwrap_or_else(|| match (data.anilist_id, data.mal_id) {
-            (Some(_), _) => format!("O AniList não tem sinopse deste {name}."),
-            (None, Some(_)) => format!("O MyAnimeList não tem sinopse deste {name}."),
-            (None, None) => "Sem sinopse: foi adicionado só pelo nome.".into(),
-        })
+    let text = match data.source() {
+        Some((source, _)) => format!(
+            "O {} não tem sinopse deste {}.",
+            media::site(source).1,
+            M::GROUP.names().0
+        ),
+        None => "Sem sinopse: foi adicionado só pelo nome.".into(),
+    };
+    translation::Readable {
+        text,
+        switch: None,
+        note: None,
+    }
 }
 
 /// Each time it was seen to its end, the latest first, with how it went.
@@ -427,10 +328,11 @@ fn facts<M: Media>(input: &M::Input) -> Div {
             div()
                 .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
-                .child(
-                    "Adicionado só pelo nome. A engrenagem busca os dados dele no AniList ou no \
-                     MyAnimeList.",
-                ),
+                .child(format!(
+                    "Adicionado só pelo nome. “Editar {}”, na engrenagem, busca os dados dele no {}.",
+                    M::GROUP.names().0,
+                    media::sites::<M>()
+                )),
         )
     })
 }

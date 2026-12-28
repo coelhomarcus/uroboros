@@ -91,7 +91,7 @@ pub fn cover_image(
     artwork(title, url, explicit, Shape::Portrait, width, cx)
 }
 
-/// The cover of an anime or a manga.
+/// The cover of an anime, a manga or a comic.
 pub fn poster(title: &str, url: Option<&str>, explicit: bool, width: Pixels, cx: &mut App) -> Div {
     artwork(title, url, explicit, Shape::Poster, width, cx)
 }
@@ -437,13 +437,21 @@ pub fn profile_picture(shown: &profile::Shown, cx: &mut App) -> AnyElement {
 }
 
 /// What an image of the gallery is of, small and square beside its name: the icon of a game, the cover
-/// of an anime or a manga.
+/// of an anime, a manga or a comic.
 pub fn owner_icon(owner: GalleryOwner, size: Pixels, cx: &mut App) -> AnyElement {
     let state = crate::state::AppState::get(cx);
     let cover = match owner {
         GalleryOwner::Game(id) => return game_icon(id, size, cx),
         GalleryOwner::Anime(id) => (state.anime(id)).map(|anime| {
             let data = &anime.data;
+            (
+                data.title.clone(),
+                data.cover_url.clone(),
+                data.cover_explicit,
+            )
+        }),
+        GalleryOwner::Comic(id) => (state.comic(id)).map(|comic| {
+            let data = &comic.data;
             (
                 data.title.clone(),
                 data.cover_url.clone(),
