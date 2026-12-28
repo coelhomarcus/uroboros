@@ -35,18 +35,12 @@ impl Global for OpenWindow {}
 /// account with friends is connected.
 pub fn open_button(cx: &App) -> Option<Button> {
     let state = AppState::get(cx);
-    let nobody = matches!(&state.friends, Friends::Ready(accounts) if accounts.is_empty());
-    if nobody || !matches!(state.phase, Phase::Loading | Phase::Ready) {
+    if !any_account(state) || !matches!(state.phase, Phase::Loading | Phase::Ready) {
         return None;
     }
-    let online = match &state.friends {
-        Friends::Ready(accounts) => accounts
-            .iter()
-            .flat_map(|account| &account.friends)
-            .filter(|friend| friend.presence != Presence::Offline)
-            .count(),
-        Friends::Pending | Friends::Failed(_) => 0,
-    };
+    let online = (everybody(&state.friends).iter())
+        .filter(|(_, friend)| friend.presence != Presence::Offline)
+        .count();
     let label = match online {
         0 => "Amigos".to_owned(),
         _ => format!("Amigos · {online} online"),
@@ -59,8 +53,26 @@ pub fn open_button(cx: &App) -> Option<Button> {
     )
 }
 
+/// Whether an account with friends is connected, as far as is known.
+pub fn any_account(state: &AppState) -> bool {
+    !matches!(&state.friends, Friends::Ready(accounts) if accounts.is_empty())
+}
+
+/// The friends of every account.
+pub fn everybody(friends: &Friends) -> Vec<(Platform, Friend)> {
+    match friends {
+        Friends::Ready(accounts) => (accounts.iter())
+            .flat_map(|account| {
+                let platform = account.platform;
+                account.friends.iter().map(move |f| (platform, f.clone()))
+            })
+            .collect(),
+        Friends::Pending | Friends::Failed(_) => vec![],
+    }
+}
+
 /// Opens the window, or brings the one already open to the front.
-fn open(cx: &mut App) {
+pub fn open(cx: &mut App) {
     if let Some(&OpenWindow(handle)) = cx.try_global()
         && handle
             .update(cx, |_, window, _| window.activate_window())
@@ -121,7 +133,7 @@ fn show_main_window(cx: &mut App) {
 
 /// How a friend is listed. In the order of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Group {
+pub enum Group {
     Playing,
     Online,
     Offline,
@@ -138,7 +150,7 @@ impl Group {
 }
 
 /// Everybody of a group: who is there before who is away, then by name.
-fn members(group: Group, everybody: &[(Platform, Friend)]) -> Vec<(Platform, Friend)> {
+pub fn members(group: Group, everybody: &[(Platform, Friend)]) -> Vec<(Platform, Friend)> {
     let mut members: Vec<_> = everybody
         .iter()
         .filter(|(_, friend)| Group::of(friend) == group)
@@ -186,16 +198,7 @@ impl Render for FriendsWindow {
         let friends = AppState::get(cx).friends.clone();
         let state = AppState::get(cx);
         let me = profile::shown(&profile::current(&state.config), &state.profiles);
-        let everybody: Vec<(Platform, Friend)> = match &friends {
-            Friends::Ready(accounts) => accounts
-                .iter()
-                .flat_map(|account| {
-                    let platform = account.platform;
-                    account.friends.iter().map(move |f| (platform, f.clone()))
-                })
-                .collect(),
-            Friends::Pending | Friends::Failed(_) => vec![],
-        };
+        let everybody = everybody(&friends);
         v_flex()
             .size_full()
             .bg(color(theme::BACKGROUND))
@@ -389,7 +392,7 @@ impl FriendsWindow {
 }
 
 /// Why friends are missing.
-fn notes(friends: &Friends) -> Vec<AnyElement> {
+pub fn notes(friends: &Friends) -> Vec<AnyElement> {
     let accounts = match friends {
         Friends::Pending => return vec![],
         Friends::Failed(error) => return vec![note(error.to_string()).into_any_element()],
@@ -473,7 +476,7 @@ fn waiting_row() -> impl IntoElement {
 }
 
 /// The avatar with the presence in its corner.
-fn face(friend: &Friend, cx: &mut App) -> Div {
+pub fn face(friend: &Friend, cx: &mut App) -> Div {
     let present = friend.presence != Presence::Offline;
     let dot = match friend.presence {
         Presence::Online => theme::SUCCESS,
@@ -517,7 +520,8 @@ fn face(friend: &Friend, cx: &mut App) -> Div {
         )
 }
 
-fn activity(friend: &Friend) -> String {
+/// What they are doing, or when they were last there.
+pub fn activity(friend: &Friend) -> String {
     match (&friend.game, friend.presence) {
         (_, Presence::Offline) => match friend.last_seen {
             Some(seen) => format!("Visto {}", format::ago(seen, Utc::now())),
@@ -549,7 +553,7 @@ fn game_of(friend: &Friend, state: &AppState) -> Option<i64> {
 }
 
 /// A friend. When what they play is in the catalogue, a click opens it.
-fn item(base: Div, platform: Platform, friend: &Friend, cx: &App) -> Stateful<Div> {
+pub fn item(base: Div, platform: Platform, friend: &Friend, cx: &App) -> Stateful<Div> {
     let game = game_of(friend, AppState::get(cx));
     base.id(SharedString::from(format!(
         "friend-{platform:?}-{}",

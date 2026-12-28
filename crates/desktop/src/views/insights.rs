@@ -5,6 +5,7 @@
 mod awaited;
 mod charts;
 mod current;
+mod friends;
 mod genres;
 mod screenshots;
 mod showcase;
@@ -112,6 +113,9 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
     centred(
         page(grid)
             .child(showcase::header(&me, None, cx))
+            .when(super::friends::any_account(AppState::get(cx)), |el| {
+                el.child(block(grid.span(3), friends::SECTION_HEIGHT))
+            })
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(row([
                 block(grid.span(1), super::up_next::SECTION_HEIGHT),
@@ -266,6 +270,7 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
     let told = s.year(group);
     let body = page(grid)
         .child(showcase::header(&me, Some(&s), cx))
+        .children(friends::section(cx).map(|section| section.w(grid.span(3))))
         .child(showcase::now_playing(&s, cx).w(grid.span(3)))
         .child(row([
             current::going_on::<Anime>(&s, cx).w(one),
