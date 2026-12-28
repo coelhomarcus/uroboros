@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 
 use uroboros_shared::{
-    Anime, Comic, ComicReadEntry, FinishedEntry, Game, Library, Manga, PlatformGame, ReadEntry,
-    WatchEntry,
+    Anime, Comic, ComicReadEntry, Film, FilmWatchEntry, FinishedEntry, Game, Library, Manga,
+    PlatformGame, ReadEntry, Series, SeriesWatchEntry, WatchEntry,
 };
 
 /// Positions in the lists of one library. Worked out again whenever that library changes.
@@ -25,6 +25,10 @@ pub struct Index {
     read: HashMap<i64, Vec<usize>>,
     comics: HashMap<i64, usize>,
     comic_reads: HashMap<i64, Vec<usize>>,
+    films: HashMap<i64, usize>,
+    film_watches: HashMap<i64, Vec<usize>>,
+    series: HashMap<i64, usize>,
+    series_watches: HashMap<i64, Vec<usize>>,
 }
 
 impl Index {
@@ -35,6 +39,9 @@ impl Index {
         let watched = (library.watched.iter()).map(|entry| Some(entry.data.anime_id));
         let read = (library.read.iter()).map(|entry| Some(entry.data.manga_id));
         let comic_reads = (library.comic_reads.iter()).map(|entry| Some(entry.data.comic_id));
+        let film_watches = (library.film_watches.iter()).map(|entry| Some(entry.data.film_id));
+        let series_watches =
+            (library.series_watches.iter()).map(|entry| Some(entry.data.series_id));
         Self {
             games: games.map(|(position, game)| (game.id, position)).collect(),
             accounts: by_game(accounts),
@@ -51,6 +58,14 @@ impl Index {
                 .map(|(position, comic)| (comic.id, position))
                 .collect(),
             comic_reads: by_game(comic_reads),
+            films: (library.films.iter().enumerate())
+                .map(|(position, film)| (film.id, position))
+                .collect(),
+            film_watches: by_game(film_watches),
+            series: (library.series.iter().enumerate())
+                .map(|(position, series)| (series.id, position))
+                .collect(),
+            series_watches: by_game(series_watches),
         }
     }
 
@@ -92,6 +107,30 @@ impl Index {
         comic_id: i64,
     ) -> impl Iterator<Item = &'a ComicReadEntry> + use<'a, '_> {
         pick(&self.comic_reads, &library.comic_reads, comic_id)
+    }
+
+    pub fn film<'a>(&self, library: &'a Library, id: i64) -> Option<&'a Film> {
+        library.films.get(*self.films.get(&id)?)
+    }
+
+    pub fn film_watches_of<'a>(
+        &self,
+        library: &'a Library,
+        film_id: i64,
+    ) -> impl Iterator<Item = &'a FilmWatchEntry> + use<'a, '_> {
+        pick(&self.film_watches, &library.film_watches, film_id)
+    }
+
+    pub fn series<'a>(&self, library: &'a Library, id: i64) -> Option<&'a Series> {
+        library.series.get(*self.series.get(&id)?)
+    }
+
+    pub fn series_watches_of<'a>(
+        &self,
+        library: &'a Library,
+        series_id: i64,
+    ) -> impl Iterator<Item = &'a SeriesWatchEntry> + use<'a, '_> {
+        pick(&self.series_watches, &library.series_watches, series_id)
     }
 
     pub fn accounts_of<'a>(

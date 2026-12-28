@@ -14,7 +14,7 @@ impl AppState {
             if state.route != route {
                 state.history.leave(state.route);
             }
-            state.show(route, cx);
+            state.turn_to(route, cx);
         });
     }
 
@@ -35,7 +35,7 @@ impl AppState {
     pub fn back(cx: &mut App) {
         Self::global(cx).update(cx, |state, cx| {
             if let Some(route) = state.history.back(state.route) {
-                state.show(route, cx);
+                state.turn_to(route, cx);
             }
         });
     }
@@ -61,13 +61,15 @@ impl AppState {
             GalleryOwner::Anime(id) => Self::navigate(Route::AnimePage(id), cx),
             GalleryOwner::Manga(id) => Self::navigate(Route::MangaPage(id), cx),
             GalleryOwner::Comic(id) => Self::navigate(Route::ComicPage(id), cx),
+            GalleryOwner::Film(id) => Self::navigate(Route::FilmPage(id), cx),
+            GalleryOwner::Series(id) => Self::navigate(Route::SeriesPage(id), cx),
         }
     }
 
     pub fn forward(cx: &mut App) {
         Self::global(cx).update(cx, |state, cx| {
             if let Some(route) = state.history.forward(state.route) {
-                state.show(route, cx);
+                state.turn_to(route, cx);
             }
         });
     }
@@ -81,7 +83,7 @@ impl AppState {
                     let fallback = page.home().unwrap_or(Route::Catalogue);
                     let previous = state.history.back(page).unwrap_or(fallback);
                     state.history.forget(page, previous);
-                    state.show(previous, cx);
+                    state.turn_to(previous, cx);
                 }
             }
         });
@@ -95,12 +97,12 @@ impl AppState {
                 let fallback = page.home().unwrap_or(Route::Catalogue);
                 let previous = state.history.back(page).unwrap_or(fallback);
                 state.history.forget(page, previous);
-                state.show(previous, cx);
+                state.turn_to(previous, cx);
             }
         });
     }
 
-    fn show(&mut self, route: Route, cx: &mut Context<Self>) {
+    fn turn_to(&mut self, route: Route, cx: &mut Context<Self>) {
         if self.route != route {
             self.route = route;
             // What was not saved of it stays behind.
@@ -125,7 +127,7 @@ impl AppState {
         }
     }
 
-    /// The catalogue game whose page a route shows: in the diary or among the wishes.
+    /// The catalogue game whose page a route series: in the diary or among the wishes.
     pub(super) fn page_game(&self, route: Route) -> Option<i64> {
         match route {
             Route::Game(id) | Route::Wished(id) => Some(id),

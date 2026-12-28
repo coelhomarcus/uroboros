@@ -17,12 +17,14 @@ use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime, AnimeInput,
     AnimeOutlook, AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt,
     Collection, CollectionInput, CollectionTier, Comic, ComicInput, ComicReadEntry, ComicReadInput,
-    ComicResult, CoversSwitched, ErrorBody, FinishedEntry, FinishedInput, FoundOffer, FriendOwner,
-    GalleryImage, GalleryInput, GalleryNote, GalleryOwner, Game, GameInput, HidePlatformGame,
-    IntegrationStatus, Library, LinkPlatformGame, MalStats, Manga, MangaInput, MangaResult,
-    MatchReport, MediaArt, MediaKind, MediaSource, MergeGames, NewsItem, PageArt, Platform,
-    PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput, RelatedWork,
-    RemovedAnime, RemovedComic, RemovedGame, RemovedManga, SearchResult, Service, ServiceHealth,
+    ComicResult, CoversSwitched, ErrorBody, Film, FilmInput, FilmResult, FilmWatchEntry,
+    FilmWatchInput, FinishedEntry, FinishedInput, FoundOffer, FriendOwner, GalleryImage,
+    GalleryInput, GalleryNote, GalleryOwner, Game, GameInput, HidePlatformGame, IntegrationStatus,
+    Library, LinkPlatformGame, MalStats, Manga, MangaInput, MangaResult, MatchReport, MediaArt,
+    MediaKind, MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame,
+    PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput, RelatedWork, RemovedAnime,
+    RemovedComic, RemovedFilm, RemovedGame, RemovedManga, RemovedSeries, SearchResult, Series,
+    SeriesInput, SeriesResult, SeriesWatchEntry, SeriesWatchInput, Service, ServiceHealth,
     Showcase, StorePrice, SyncReport, Tier, Translation, TranslationRequest, WatchEntry,
     WatchInput,
 };
@@ -281,7 +283,7 @@ impl Api {
         let on = OnSites {
             anilist_id,
             mal_id,
-            comicvine_id: None,
+            ..OnSites::default()
         };
         self.get(&media_path("relations", kind, on)).await
     }
@@ -354,6 +356,103 @@ impl Api {
 
     pub async fn delete_comic_read(&self, id: i64) -> ApiResult<()> {
         self.delete(&format!("comic-reads/{id}")).await
+    }
+
+    pub async fn create_film(&self, input: FilmInput) -> ApiResult<Film> {
+        self.with_body(Method::POST, "films", &input).await
+    }
+
+    pub async fn update_film(&self, id: i64, input: FilmInput) -> ApiResult<Film> {
+        self.with_body(Method::PUT, &format!("films/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_film(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("films/{id}")).await
+    }
+
+    /// Takes back the removal of a film, with its watches.
+    pub async fn restore_film(&self, removed: &RemovedFilm) -> ApiResult<()> {
+        let request = (self.request(Method::POST, "films/restore")?).json(removed)?;
+        self.send(request).await.map(drop)
+    }
+
+    /// The films of TMDB that may be the one searched for.
+    pub async fn search_films(self, query: String) -> ApiResult<Vec<FilmResult>> {
+        let request = (self.request(Method::GET, "films/search")?).query(&[("q", &query)]);
+        self.decode(request).await
+    }
+
+    /// What TMDB says of one film now, with what a search leaves out.
+    pub async fn tmdb_film(self, tmdb_id: i64) -> ApiResult<FilmResult> {
+        self.get(&format!("films/tmdb/{tmdb_id}")).await
+    }
+
+    pub async fn create_film_watch(&self, input: FilmWatchInput) -> ApiResult<FilmWatchEntry> {
+        self.with_body(Method::POST, "film-watches", &input).await
+    }
+
+    pub async fn update_film_watch(
+        &self,
+        id: i64,
+        input: FilmWatchInput,
+    ) -> ApiResult<FilmWatchEntry> {
+        self.with_body(Method::PUT, &format!("film-watches/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_film_watch(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("film-watches/{id}")).await
+    }
+
+    pub async fn create_series(&self, input: SeriesInput) -> ApiResult<Series> {
+        self.with_body(Method::POST, "series", &input).await
+    }
+
+    pub async fn update_series(&self, id: i64, input: SeriesInput) -> ApiResult<Series> {
+        self.with_body(Method::PUT, &format!("series/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_series(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("series/{id}")).await
+    }
+
+    /// Takes back the removal of a series, with its watches.
+    pub async fn restore_series(&self, removed: &RemovedSeries) -> ApiResult<()> {
+        let request = (self.request(Method::POST, "series/restore")?).json(removed)?;
+        self.send(request).await.map(drop)
+    }
+
+    /// The series of TMDB that may be the one searched for.
+    pub async fn search_series(self, query: String) -> ApiResult<Vec<SeriesResult>> {
+        let request = (self.request(Method::GET, "series/search")?).query(&[("q", &query)]);
+        self.decode(request).await
+    }
+
+    /// What TMDB says of one series now, with what a search leaves out.
+    pub async fn tmdb_series(self, tmdb_id: i64) -> ApiResult<SeriesResult> {
+        self.get(&format!("series/tmdb/{tmdb_id}")).await
+    }
+
+    pub async fn create_series_watch(
+        &self,
+        input: SeriesWatchInput,
+    ) -> ApiResult<SeriesWatchEntry> {
+        self.with_body(Method::POST, "series-watches", &input).await
+    }
+
+    pub async fn update_series_watch(
+        &self,
+        id: i64,
+        input: SeriesWatchInput,
+    ) -> ApiResult<SeriesWatchEntry> {
+        self.with_body(Method::PUT, &format!("series-watches/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_series_watch(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("series-watches/{id}")).await
     }
 
     pub async fn create_finished(&self, input: FinishedInput) -> ApiResult<FinishedEntry> {
@@ -741,6 +840,22 @@ pub struct OnSites {
     pub mal_id: Option<i64>,
     /// Of a comic only, which has no other.
     pub comicvine_id: Option<i64>,
+    /// Of a film or a series only. TMDB numbers the two apart, so it says nothing without its kind.
+    pub tmdb_id: Option<i64>,
+}
+
+impl OnSites {
+    /// The site that describes it, and what it is there: AniList when more than one does.
+    pub fn source(&self) -> Option<(MediaSource, i64)> {
+        [
+            (MediaSource::Anilist, self.anilist_id),
+            (MediaSource::Mal, self.mal_id),
+            (MediaSource::ComicVine, self.comicvine_id),
+            (MediaSource::Tmdb, self.tmdb_id),
+        ]
+        .into_iter()
+        .find_map(|(source, id)| Some((source, id?)))
+    }
 }
 
 /// Asks something of an anime, a manga or a comic by its ids on the sites.
@@ -749,6 +864,7 @@ fn media_path(what: &str, kind: MediaKind, on: OnSites) -> String {
         ("anilist_id", on.anilist_id),
         ("mal_id", on.mal_id),
         ("comicvine_id", on.comicvine_id),
+        ("tmdb_id", on.tmdb_id),
     ];
     (ids.into_iter())
         .filter_map(|(name, id)| Some((name, id?)))
@@ -762,5 +878,22 @@ fn artwork_source(source: ArtworkSource) -> &'static str {
     match source {
         ArtworkSource::Steamgriddb => "steamgriddb",
         ArtworkSource::Rawg => "rawg",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MediaKind, OnSites, media_path};
+
+    #[test]
+    fn asks_for_a_series_as_one() {
+        let on = OnSites {
+            tmdb_id: Some(1396),
+            ..OnSites::default()
+        };
+        assert_eq!(
+            media_path("art", MediaKind::Series, on),
+            "media/art?kind=series&tmdb_id=1396"
+        );
     }
 }

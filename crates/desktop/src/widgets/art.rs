@@ -287,10 +287,11 @@ fn framed(
                 theme::MUTED
             }))
             .children(veil)
-            .child(Icon::new(if hidden {
-                IconName::EyeOff
-            } else {
-                IconName::Gamepad2
+            .child(Icon::new(match (hidden, shape) {
+                (true, _) => IconName::EyeOff,
+                // Of an anime, a book or a film: none is a game.
+                (false, Shape::Poster) => IconName::Image,
+                (false, _) => IconName::Gamepad2,
             }));
     }
     frame
@@ -452,6 +453,22 @@ pub fn owner_icon(owner: GalleryOwner, size: Pixels, cx: &mut App) -> AnyElement
         }),
         GalleryOwner::Comic(id) => (state.comic(id)).map(|comic| {
             let data = &comic.data;
+            (
+                data.title.clone(),
+                data.cover_url.clone(),
+                data.cover_explicit,
+            )
+        }),
+        GalleryOwner::Film(id) => (state.film(id)).map(|film| {
+            let data = &film.data;
+            (
+                data.title.clone(),
+                data.cover_url.clone(),
+                data.cover_explicit,
+            )
+        }),
+        GalleryOwner::Series(id) => (state.series(id)).map(|series| {
+            let data = &series.data;
             (
                 data.title.clone(),
                 data.cover_url.clone(),

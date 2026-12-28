@@ -10,10 +10,12 @@ mod navigation;
 mod prices;
 
 pub use actions::{
-    add_to_catalogue, change, change_game, remove_anime, remove_comic, remove_game, remove_manga,
-    save_logo_place, save_media, set_hidden, show_all_hidden, submit, sync_account, sync_accounts,
-    undo_game,
+    add_to_catalogue, change, change_game, remove_anime, remove_comic, remove_film, remove_game,
+    remove_manga, remove_series, save_logo_place, save_media, set_hidden, show_all_hidden, submit,
+    sync_account, sync_accounts, undo_game,
 };
+
+pub use matching::Search;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -60,7 +62,7 @@ pub enum SettingsTab {
     /// The name and picture of the user, over the accounts.
     Profile,
     General,
-    /// What the games of the catalogue are missing, and the search for it.
+    /// What the catalogue is missing, and the search for it.
     Catalogue,
     /// The theme and what the title bar shows.
     Appearance,
@@ -78,7 +80,7 @@ pub enum Phase {
     Failed(SharedString),
 }
 
-/// Progress of the "find covers" run.
+/// How far the search for what the catalogue is missing is.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MatchProgress {
     pub done: usize,
@@ -166,7 +168,7 @@ pub struct AppState {
     pub matching: Option<MatchProgress>,
     /// The accounts being synced because the user asked, for the activity of the title bar.
     pub syncing: Vec<Platform>,
-    to_match: VecDeque<i64>,
+    to_match: VecDeque<Search>,
     /// Games whose time to beat was looked up since the app started.
     pub time_lookups: HashMap<i64, Lookup>,
     /// Steam prices of the catalogue and the wishlist, by app id. Empty until they arrive.
@@ -587,6 +589,15 @@ impl AppState {
         self.saving_media.contains(&(kind, id))
     }
 
+    /// Whether a change to it may be sent: only one at a time is.
+    pub fn start_saving(&mut self, kind: uroboros_shared::MediaKind, id: i64) -> bool {
+        self.saving_media.insert((kind, id))
+    }
+
+    pub fn done_saving(&mut self, kind: uroboros_shared::MediaKind, id: i64) {
+        self.saving_media.remove(&(kind, id));
+    }
+
     pub fn manga(&self, id: i64) -> Option<&uroboros_shared::Manga> {
         self.index.manga(&self.library, id)
     }
@@ -608,6 +619,30 @@ impl AppState {
         self.index.comic_reads_of(&self.library, comic_id)
     }
 
+    pub fn film(&self, id: i64) -> Option<&uroboros_shared::Film> {
+        self.index.film(&self.library, id)
+    }
+
+    /// Each time a film was watched to its end, the latest first.
+    pub fn film_watches_of(
+        &self,
+        film_id: i64,
+    ) -> impl Iterator<Item = &uroboros_shared::FilmWatchEntry> {
+        self.index.film_watches_of(&self.library, film_id)
+    }
+
+    pub fn series(&self, id: i64) -> Option<&uroboros_shared::Series> {
+        self.index.series(&self.library, id)
+    }
+
+    /// Each time a series was watched to its end, the latest first.
+    pub fn series_watches_of(
+        &self,
+        series_id: i64,
+    ) -> impl Iterator<Item = &uroboros_shared::SeriesWatchEntry> {
+        self.index.series_watches_of(&self.library, series_id)
+    }
+
     pub fn anime(&self, id: i64) -> Option<&uroboros_shared::Anime> {
         self.index.anime(&self.library, id)
     }
@@ -627,6 +662,8 @@ impl AppState {
             GalleryOwner::Anime(id) => self.anime(id).map(|anime| anime.data.title.as_str()),
             GalleryOwner::Manga(id) => self.manga(id).map(|manga| manga.data.title.as_str()),
             GalleryOwner::Comic(id) => self.comic(id).map(|comic| comic.data.title.as_str()),
+            GalleryOwner::Film(id) => self.film(id).map(|film| film.data.title.as_str()),
+            GalleryOwner::Series(id) => self.series(id).map(|series| series.data.title.as_str()),
         }
     }
 

@@ -12,25 +12,24 @@ use gpui_kit::component::{
     WindowExt as _, button::ButtonVariants as _, h_flex, v_flex, window_corner_radii,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Anime, Comic, GameStatus, Manga, Platform};
+use uroboros_shared::{Anime, Comic, Film, Manga, Platform, Series};
 
 use crate::{
     format,
     hint::Hint as _,
     images,
     menu::{Dropdown, Menu, MenuItem},
-    nav::{Route, Section, Shelf, Tab},
+    nav::{Route, Section, Tab},
     place::{self, Place},
     profile,
     state::{AppState, Phase, SettingsTab, notify_error},
     theme::{self, TypeScale as _, color},
     toast,
     views::{
-        add_game::AddGame,
-        add_media::AddMedia,
+        add,
         diary::DiaryView,
         friends, game_box, game_page, media_page,
-        media_wall::{MediaWall, shelf_in_sight},
+        media_wall::MediaWall,
         page_head,
         platforms::{self, PlatformView},
         settings::SettingsView,
@@ -78,6 +77,8 @@ pub struct Shell {
     anime: Entity<MediaWall<Anime>>,
     manga: Entity<MediaWall<Manga>>,
     comics: Entity<MediaWall<Comic>>,
+    films: Entity<MediaWall<Film>>,
+    series: Entity<MediaWall<Series>>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
     vndb: Entity<PlatformView>,
@@ -137,6 +138,8 @@ impl Shell {
             anime: cx.new(|cx| MediaWall::new(window, cx)),
             manga: cx.new(|cx| MediaWall::new(window, cx)),
             comics: cx.new(|cx| MediaWall::new(window, cx)),
+            films: cx.new(|cx| MediaWall::new(window, cx)),
+            series: cx.new(|cx| MediaWall::new(window, cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
             playstation: cx.new(|cx| PlatformView::new(Platform::Playstation, window, cx)),
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
@@ -228,23 +231,9 @@ impl Shell {
                 .on_click(|_, _, cx| AppState::forward(cx)),
             );
         let add = (state.phase == Phase::Ready).then(|| {
-            let wishes = route.section() == Some(Section::Wishes);
-            let tab = route.tab();
-            bar_button("add-game", IconName::Plus, false)
-                .tooltip(match tab {
-                    Some(Tab::Anime) => "Adicionar anime",
-                    Some(Tab::Manga) => "Adicionar mangá",
-                    Some(Tab::Comics) => "Adicionar quadrinho",
-                    _ if wishes => "Adicionar à Lista de desejos",
-                    _ if route == Route::Shelf(Shelf::Finished) => "Registrar jogo zerado",
-                    _ => "Adicionar à Biblioteca",
-                })
-                .on_click(move |_, window, cx| match tab {
-                    Some(Tab::Anime) => AddMedia::<Anime>::open(shelf_in_sight(cx), window, cx),
-                    Some(Tab::Manga) => AddMedia::<Manga>::open(shelf_in_sight(cx), window, cx),
-                    Some(Tab::Comics) => AddMedia::<Comic>::open(shelf_in_sight(cx), window, cx),
-                    _ => add_game(wishes, window, cx),
-                })
+            bar_button("add", IconName::Plus, false)
+                .tooltip("Adicionar")
+                .on_click(|_, window, cx| add::open_in_sight(window, cx))
         });
         TitleBar::new()
             .window_controls(false)
@@ -409,9 +398,16 @@ impl Shell {
                 (_, Some(Section::Diary)) => {
                     page_head::skeleton(Shape::Portrait, window).into_any_element()
                 }
-                (_, Some(Section::Anime | Section::Manga | Section::Comics)) => {
-                    page_head::skeleton(Shape::Poster, window).into_any_element()
-                }
+                (
+                    _,
+                    Some(
+                        Section::Anime
+                        | Section::Manga
+                        | Section::Comics
+                        | Section::Films
+                        | Section::Series,
+                    ),
+                ) => page_head::skeleton(Shape::Poster, window).into_any_element(),
                 (_, Some(Section::Wishes)) => {
                     page_head::skeleton(Shape::Tall, window).into_any_element()
                 }
@@ -443,6 +439,10 @@ impl Shell {
                 Route::MangaPage(id) => media_page::render::<Manga>(id, window, cx),
                 Route::Comics | Route::ComicShelf(_) => self.comics.clone().into_any_element(),
                 Route::ComicPage(id) => media_page::render::<Comic>(id, window, cx),
+                Route::Films | Route::FilmShelf(_) => self.films.clone().into_any_element(),
+                Route::FilmPage(id) => media_page::render::<Film>(id, window, cx),
+                Route::Series | Route::SeriesShelf(_) => self.series.clone().into_any_element(),
+                Route::SeriesPage(id) => media_page::render::<Series>(id, window, cx),
                 Route::Catalogue | Route::Shelf(_) => self.diary.clone().into_any_element(),
                 Route::Wishlist(_) => self.wishlist.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
@@ -455,25 +455,6 @@ impl Shell {
             },
         }
     }
-}
-
-/// Adds a game to what the tab shows: to the wishes, or to the shelf of the diary in sight, when a
-/// game can be added there. On "Zerados" it is added finished, with its playthrough. The accounts
-/// bring their games by themselves, so elsewhere it is the diary.
-fn add_game(wishes: bool, window: &mut Window, cx: &mut App) {
-    if !wishes && AppState::get(cx).route == Route::Shelf(Shelf::Finished) {
-        return AddGame::open_finished("", window, cx);
-    }
-    let status = if wishes {
-        GameStatus::Wishlist
-    } else {
-        let shelf = match AppState::get(cx).route {
-            Route::Shelf(shelf) => shelf.status(),
-            _ => None,
-        };
-        shelf.unwrap_or(GameStatus::Backlog)
-    };
-    AddGame::open(status, window, cx);
 }
 
 /// Side of the arrows, the easiest of the small buttons to miss.

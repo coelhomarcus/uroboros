@@ -57,6 +57,20 @@ impl Db {
             sqlx::query_as("SELECT * FROM comic_reads ORDER BY id")
                 .fetch_all(&mut *transaction)
                 .await?;
+        let films: Vec<FilmRow> = sqlx::query_as("SELECT * FROM films ORDER BY id")
+            .fetch_all(&mut *transaction)
+            .await?;
+        let film_watches: Vec<FilmWatchRow> =
+            sqlx::query_as("SELECT * FROM film_watches ORDER BY id")
+                .fetch_all(&mut *transaction)
+                .await?;
+        let series: Vec<SeriesRow> = sqlx::query_as("SELECT * FROM series ORDER BY id")
+            .fetch_all(&mut *transaction)
+            .await?;
+        let series_watches: Vec<SeriesWatchRow> =
+            sqlx::query_as("SELECT * FROM series_watches ORDER BY id")
+                .fetch_all(&mut *transaction)
+                .await?;
         transaction.commit().await?;
         Ok(Backup {
             desktop: None,
@@ -91,6 +105,12 @@ impl Db {
             read: read.into_iter().map(ReadEntry::from).collect(),
             comics: comics.into_iter().map(Comic::from).collect(),
             comic_reads: comic_reads.into_iter().map(ComicReadEntry::from).collect(),
+            films: films.into_iter().map(Film::from).collect(),
+            film_watches: film_watches.into_iter().map(FilmWatchEntry::from).collect(),
+            series: series.into_iter().map(Series::from).collect(),
+            series_watches: (series_watches.into_iter())
+                .map(SeriesWatchEntry::from)
+                .collect(),
         })
     }
 
@@ -102,6 +122,10 @@ impl Db {
             "DELETE FROM gallery_images",
             "DELETE FROM comic_reads",
             "DELETE FROM comics",
+            "DELETE FROM film_watches",
+            "DELETE FROM films",
+            "DELETE FROM series_watches",
+            "DELETE FROM series",
             "DELETE FROM manga_reads",
             "DELETE FROM manga",
             "DELETE FROM anime_watches",
@@ -215,6 +239,10 @@ impl Db {
         insert_reads(&mut transaction, &backup.read).await?;
         insert_comics(&mut transaction, &backup.comics).await?;
         insert_comic_reads(&mut transaction, &backup.comic_reads).await?;
+        insert_films(&mut transaction, &backup.films).await?;
+        insert_film_watches(&mut transaction, &backup.film_watches).await?;
+        insert_series(&mut transaction, &backup.series).await?;
+        insert_series_watches(&mut transaction, &backup.series_watches).await?;
 
         // After all it may be of, and in the order of the backup, which is that of each gallery.
         insert_gallery(&mut transaction, &backup.gallery).await?;
@@ -299,8 +327,8 @@ pub(super) async fn insert_gallery(
     let images: Vec<(usize, &GalleryImage)> = images.iter().enumerate().collect();
     for chunk in images.chunks(INSERT_CHUNK) {
         let mut insert = QueryBuilder::new(
-            "INSERT INTO gallery_images (id, game_id, anime_id, manga_id, comic_id, hash, format,
-                 position, added_at, note) ",
+            "INSERT INTO gallery_images (id, game_id, anime_id, manga_id, comic_id, film_id,
+                 series_id, hash, format, position, added_at, note) ",
         );
         insert.push_values(chunk, |mut row, (position, image)| {
             row.push_bind(image.id)
@@ -308,6 +336,8 @@ pub(super) async fn insert_gallery(
                 .push_bind(image.owner.anime())
                 .push_bind(image.owner.manga())
                 .push_bind(image.owner.comic())
+                .push_bind(image.owner.film())
+                .push_bind(image.owner.series())
                 .push_bind(&image.hash)
                 .push_bind(&image.format)
                 .push_bind(*position as i64 + 1)

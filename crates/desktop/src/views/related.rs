@@ -4,9 +4,7 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{
-    MediaKind, MediaSource, MediaStage, RelatedWork, Relation, Release, WorkFormat,
-};
+use uroboros_shared::{MediaKind, MediaStage, RelatedWork, Relation, Release, WorkFormat};
 
 use super::media::{self, Input as _, Media, of_kind, stand};
 use crate::{
@@ -170,7 +168,7 @@ pub fn stands(kind: MediaKind, stage: Option<MediaStage>, starts: Option<Release
         }
         (Some(MediaStage::Announced), None) => "Anunciado, sem data".into(),
         (Some(MediaStage::Airing), _) => match kind {
-            MediaKind::Anime => "No ar".into(),
+            MediaKind::Anime | MediaKind::Film | MediaKind::Series => "No ar".into(),
             MediaKind::Manga | MediaKind::Comic => "Em publicação".into(),
         },
         (Some(MediaStage::Finished), starts) => (starts.and_then(|starts| starts.date))
@@ -206,7 +204,7 @@ pub fn add<M: Media>(anilist_id: i64, mal_id: Option<i64>, window: &mut Window, 
         window,
         cx,
         move |api| async move {
-            let mut input = M::look_up(api.clone(), MediaSource::Anilist, anilist_id).await?;
+            let mut input = M::look_up(api.clone(), on_sites(anilist_id, mal_id)).await?;
             input.put_on(MediaShelf::Planning);
             M::create(api, input).await
         },

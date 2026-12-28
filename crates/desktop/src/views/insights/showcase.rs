@@ -13,7 +13,7 @@ use crate::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Anime, Comic, Game, Manga};
+use uroboros_shared::{Anime, Comic, Film, Game, Manga, Series};
 
 const HEADER: Pixels = px(140.);
 
@@ -26,18 +26,26 @@ fn background(stats: Option<&Stats>, cx: &mut App) -> Div {
     let watching = (stats.iter().flat_map(|s| &s.watch.current)).filter_map(|&id| state.anime(id));
     let reading = (stats.iter().flat_map(|s| &s.reading.current)).filter_map(|&id| state.manga(id));
     let issues = (stats.iter().flat_map(|s| &s.issues.current)).filter_map(|&id| state.comic(id));
+    let films = (stats.iter().flat_map(|s| &s.screenings.current)).filter_map(|&id| state.film(id));
+    let series = (stats.iter().flat_map(|s| &s.viewing.current)).filter_map(|&id| state.series(id));
     let game = |game: &'_ Game| of(game.data.cover_url.clone(), game.data.cover_explicit);
     let anime = |anime: &'_ Anime| of(anime.data.cover_url.clone(), anime.data.cover_explicit);
     let manga = |manga: &'_ Manga| of(manga.data.cover_url.clone(), manga.data.cover_explicit);
     let comic = |comic: &'_ Comic| of(comic.data.cover_url.clone(), comic.data.cover_explicit);
+    let film = |film: &'_ Film| of(film.data.cover_url.clone(), film.data.cover_explicit);
+    let one = |one: &'_ Series| of(one.data.cover_url.clone(), one.data.cover_explicit);
     let covers = (playing.map(game))
         .chain(watching.map(anime))
         .chain(reading.map(manga))
         .chain(issues.map(comic))
+        .chain(films.map(film))
+        .chain(series.map(one))
         .chain(state.library.games.iter().map(game))
         .chain(state.library.anime.iter().map(anime))
         .chain(state.library.manga.iter().map(manga))
-        .chain(state.library.comics.iter().map(comic));
+        .chain(state.library.comics.iter().map(comic))
+        .chain(state.library.films.iter().map(film))
+        .chain(state.library.series.iter().map(one));
     for (explicit, url) in covers {
         if explicit && !state.config.show_explicit_covers {
             continue;
@@ -173,7 +181,10 @@ pub(super) fn header(me: &profile::Profile, stats: Option<&Stats>, cx: &mut App)
                 )
         };
         h_flex()
-            .gap_5()
+            // In a small window they take two lines.
+            .flex_wrap()
+            .gap_x_5()
+            .gap_y_1()
             .child(count(IconName::Gamepad2, stats.collection, "jogos", "jogo"))
             .child(count(IconName::Trophy, total, "zerados", "zerado"))
             .child(count(
@@ -203,6 +214,14 @@ pub(super) fn header(me: &profile::Profile, stats: Option<&Stats>, cx: &mut App)
                     "quadrinhos",
                     "quadrinho",
                 ))
+            })
+            .when(stats.screenings.collection > 0, |el| {
+                let films = stats.screenings.collection;
+                el.child(count(IconName::Film, films, "filmes", "filme"))
+            })
+            .when(stats.viewing.collection > 0, |el| {
+                let series = stats.viewing.collection;
+                el.child(count(IconName::MonitorPlay, series, "séries", "série"))
             })
     } else {
         h_flex().child(widgets::placeholder().w(px(220.)).h(px(20.)))

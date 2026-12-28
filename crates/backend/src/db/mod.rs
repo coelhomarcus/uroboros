@@ -18,12 +18,14 @@ use sqlx::{
 use uroboros_shared::{
     AccountArtwork, AccountList, Anime, AnimeFormat, AnimeInput, AnimeSeason, AnimeStatus,
     ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork, Collection, Comic, ComicInput,
-    ComicReadEntry, ComicReadInput, ComicStatus, Completion, FinishedEntry, FinishedInput,
-    GalleryImage, GalleryInput, GalleryOwner, Game, GameInput, GameStatus, HiddenPlatformGame,
-    HidePlatformGame, Library, LinkPlatformGame, LogoPlace, Manga, MangaFormat, MangaInput,
-    MangaStatus, MediaKind, Medium, OfferPrice, PageArt, Platform, PlatformGame, PlayStationOffer,
-    PricePoint, ReadEntry, ReadInput, Release, RemovedAnime, RemovedComic, RemovedGame,
-    RemovedManga, SearchResult, StorePrice, Tier, TimeToBeat, WatchEntry, WatchInput,
+    ComicReadEntry, ComicReadInput, ComicStatus, Completion, Film, FilmInput, FilmStatus,
+    FilmWatchEntry, FilmWatchInput, FinishedEntry, FinishedInput, GalleryImage, GalleryInput,
+    GalleryOwner, Game, GameInput, GameStatus, HiddenPlatformGame, HidePlatformGame, Library,
+    LinkPlatformGame, LogoPlace, Manga, MangaFormat, MangaInput, MangaStatus, MediaKind, Medium,
+    OfferPrice, PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, ReadEntry,
+    ReadInput, Release, RemovedAnime, RemovedComic, RemovedFilm, RemovedGame, RemovedManga,
+    RemovedSeries, SearchResult, Series, SeriesInput, SeriesStatus, SeriesWatchEntry,
+    SeriesWatchInput, StorePrice, Tier, TimeToBeat, WatchEntry, WatchInput,
 };
 
 use crate::{
@@ -85,15 +87,19 @@ mod backup;
 mod cache;
 mod collections;
 mod comics;
+mod films;
 mod games;
 mod media;
+mod series;
 
 // What each part shares with the others.
 use backup::*;
 use collections::*;
 use comics::*;
+use films::*;
 use games::*;
 use media::*;
+use series::*;
 
 #[derive(Clone)]
 pub struct Db {
@@ -553,6 +559,25 @@ impl Db {
         )
         .fetch_all(&mut *connection)
         .await?;
+        let films: Vec<FilmRow> = sqlx::query_as("SELECT * FROM films ORDER BY lower(title), id")
+            .fetch_all(&mut *connection)
+            .await?;
+        let film_watches: Vec<FilmWatchRow> = sqlx::query_as(
+            "SELECT * FROM film_watches
+             ORDER BY finished_on DESC NULLS LAST, started_on DESC NULLS LAST, id DESC",
+        )
+        .fetch_all(&mut *connection)
+        .await?;
+        let series: Vec<SeriesRow> =
+            sqlx::query_as("SELECT * FROM series ORDER BY lower(title), id")
+                .fetch_all(&mut *connection)
+                .await?;
+        let series_watches: Vec<SeriesWatchRow> = sqlx::query_as(
+            "SELECT * FROM series_watches
+             ORDER BY finished_on DESC NULLS LAST, started_on DESC NULLS LAST, id DESC",
+        )
+        .fetch_all(&mut *connection)
+        .await?;
         connection.commit().await?;
         Ok(Library {
             games: games.into_iter().map(Game::from).collect(),
@@ -570,6 +595,12 @@ impl Db {
             read: read.into_iter().map(ReadEntry::from).collect(),
             comics: comics.into_iter().map(Comic::from).collect(),
             comic_reads: comic_reads.into_iter().map(ComicReadEntry::from).collect(),
+            films: films.into_iter().map(Film::from).collect(),
+            film_watches: film_watches.into_iter().map(FilmWatchEntry::from).collect(),
+            series: series.into_iter().map(Series::from).collect(),
+            series_watches: (series_watches.into_iter())
+                .map(SeriesWatchEntry::from)
+                .collect(),
         })
     }
 }
@@ -589,6 +620,8 @@ struct GalleryRow {
     anime_id: Option<i64>,
     manga_id: Option<i64>,
     comic_id: Option<i64>,
+    film_id: Option<i64>,
+    series_id: Option<i64>,
     hash: String,
     format: String,
     added_at: DateTime<Utc>,
@@ -597,13 +630,13 @@ struct GalleryRow {
 
 impl From<GalleryRow> for GalleryImage {
     fn from(row: GalleryRow) -> Self {
-        // The table checks that one of the four is there.
-        let owner = match (row.anime_id, row.manga_id, row.comic_id) {
-            (Some(id), _, _) => GalleryOwner::Anime(id),
-            (_, Some(id), _) => GalleryOwner::Manga(id),
-            (_, _, Some(id)) => GalleryOwner::Comic(id),
-            _ => GalleryOwner::Game(row.game_id.unwrap_or_default()),
-        };
+        // The table checks that one of the six is there.
+        let owner = (row.anime_id.map(GalleryOwner::Anime))
+            .or(row.manga_id.map(GalleryOwner::Manga))
+            .or(row.comic_id.map(GalleryOwner::Comic))
+            .or(row.film_id.map(GalleryOwner::Film))
+            .or(row.series_id.map(GalleryOwner::Series))
+            .unwrap_or_else(|| GalleryOwner::Game(row.game_id.unwrap_or_default()));
         Self {
             id: row.id,
             owner,
@@ -719,6 +752,39 @@ mod tests {
                 (1, GalleryOwner::Game(7), "jogo"),
                 (2, GalleryOwner::Anime(7), "anime"),
                 (3, GalleryOwner::Manga(7), "mangá"),
+            ]
+        );
+    }
+
+    /// Those there were stay as they were once the gallery takes those of films and series.
+    #[tokio::test]
+    async fn the_gallery_of_films_and_series_keeps_the_images_there_were() {
+        let pool = migrated_to(28).await;
+        sqlx::raw_sql(
+            "INSERT INTO games (id, title, created_at, updated_at)
+                 VALUES (7, 'Celeste', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+             INSERT INTO comics (id, title, created_at, updated_at)
+                 VALUES (7, 'Saga', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+             INSERT INTO gallery_images (id, game_id, comic_id, hash, format, position, added_at,
+                                         note)
+                 VALUES (1, 7, NULL, printf('%064d', 1), 'png', 1, '2026-01-02T00:00:00Z', 'jogo'),
+                        (2, NULL, 7, printf('%064d', 2), 'png', 1, '2026-01-02T00:00:00Z',
+                         'quadrinho');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        run(&pool, 29..=i64::MAX).await;
+
+        let gallery = Db { pool }.library().await.unwrap().gallery;
+        let kept: Vec<(i64, GalleryOwner, &str)> = (gallery.iter())
+            .map(|image| (image.id, image.owner, image.note.as_str()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                (1, GalleryOwner::Game(7), "jogo"),
+                (2, GalleryOwner::Comic(7), "quadrinho"),
             ]
         );
     }

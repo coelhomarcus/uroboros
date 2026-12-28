@@ -701,8 +701,8 @@ pub fn color(tone: Tone) -> Hsla {
     rgb(tone.0(&palette())).into()
 }
 
-/// What tells the games, the anime, the manga and the comics apart in a chart. The same in every theme: they were
-/// chosen together, so that each is told from the others by who does not see every colour too.
+/// What tells the groups of the catalogue apart in a chart. The same in every theme: they were chosen
+/// together, so that each is told from those beside it by who does not see every colour too.
 pub fn group_color(group: crate::nav::Group) -> Hsla {
     use crate::nav::Group;
     rgb(match group {
@@ -710,6 +710,8 @@ pub fn group_color(group: crate::nav::Group) -> Hsla {
         Group::Anime => 0x3987e5,
         Group::Manga => 0xd95926,
         Group::Comics => 0xd040c0,
+        Group::Films => 0x642edc,
+        Group::Series => 0xb8960c,
     })
     .into()
 }

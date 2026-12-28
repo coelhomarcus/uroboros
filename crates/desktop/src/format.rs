@@ -3,8 +3,8 @@
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc, Weekday};
 use uroboros_shared::{
     AccountList, AnimeFormat, AnimeSeason, AnimeStatus, ComicStatus, Completion, DatePrecision,
-    FinishedInput, GameStatus, MangaFormat, MangaStatus, Medium, Platform, Provider, Relation,
-    Release,
+    FilmStatus, FinishedInput, GameStatus, MangaFormat, MangaStatus, Medium, Platform, Provider,
+    Relation, Release, SeriesStatus,
 };
 
 use crate::config::Scheme;
@@ -142,6 +142,33 @@ pub fn comic_status(status: ComicStatus) -> &'static str {
         ComicStatus::Planning => "Quero ler",
         ComicStatus::Paused => "Pausado",
         ComicStatus::Dropped => "Abandonado",
+    }
+}
+
+pub fn film_status(status: FilmStatus) -> &'static str {
+    match status {
+        FilmStatus::Watching => "Assistindo",
+        FilmStatus::Planning => "Quero assistir",
+        FilmStatus::Paused => "Pausado",
+        FilmStatus::Dropped => "Abandonado",
+    }
+}
+
+pub fn series_status(status: SeriesStatus) -> &'static str {
+    match status {
+        SeriesStatus::Watching => "Assistindo",
+        SeriesStatus::Planning => "Quero assistir",
+        SeriesStatus::Paused => "Pausada",
+        SeriesStatus::Dropped => "Abandonada",
+    }
+}
+
+/// How long a film or an episode is: "45 min", "2h 16min".
+pub fn runtime(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours}h"),
+        (hours, minutes) => format!("{hours}h {minutes}min"),
     }
 }
 

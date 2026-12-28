@@ -1,5 +1,5 @@
-//! Clients for third-party services: of games, AniList and MyAnimeList for anime and manga, and Comic
-//! Vine for comics.
+//! Clients for third-party services: of games, AniList and MyAnimeList for anime and manga, Comic
+//! Vine for comics, and TMDB for films and series.
 
 mod anilist;
 mod comicvine;
@@ -16,6 +16,7 @@ mod playstation;
 mod rawg;
 mod steam;
 mod steamgriddb;
+mod tmdb;
 mod vndb;
 
 use std::{
@@ -29,11 +30,11 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, AnimeOutlook,
-    AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, ComicResult, FoundOffer,
-    FriendOwner, FriendsProblem, IntegrationStatus, MalStats, MangaResult, MediaArt,
+    AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, ComicResult, FilmResult,
+    FoundOffer, FriendOwner, FriendsProblem, IntegrationStatus, MalStats, MangaResult, MediaArt,
     MediaArtSource, MediaKind, MediaPicture, MediaSource, NewsItem, PageArt, Platform,
-    PlatformGame, PlayStationOffer, Provider, RelatedWork, SearchResult, Service, ServiceHealth,
-    Showcase, StorePrice, TimeToBeat,
+    PlatformGame, PlayStationOffer, Provider, RelatedWork, SearchResult, SeriesResult, Service,
+    ServiceHealth, Showcase, StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -103,6 +104,7 @@ pub struct Endpoints {
     pub mal: String,
     pub kitsu: String,
     pub comicvine: String,
+    pub tmdb: String,
     /// `None` lets the DeepL key pick between the free and the paid API.
     pub deepl: Option<String>,
 }
@@ -131,6 +133,7 @@ impl Default for Endpoints {
             mal: "https://api.myanimelist.net/v2".into(),
             kitsu: "https://kitsu.io/api/edge".into(),
             comicvine: "https://comicvine.gamespot.com/api".into(),
+            tmdb: "https://api.themoviedb.org/3".into(),
             deepl: None,
         }
     }
@@ -161,6 +164,7 @@ impl Endpoints {
             mal: format!("{base}/mal"),
             kitsu: format!("{base}/kitsu"),
             comicvine: format!("{base}/comicvine"),
+            tmdb: format!("{base}/tmdb"),
             deepl: Some(format!("{base}/deepl")),
         }
     }
@@ -217,6 +221,7 @@ pub struct Integrations {
     mal: mal::Mal,
     kitsu: kitsu::Kitsu,
     comicvine: comicvine::ComicVine,
+    tmdb: tmdb::Tmdb,
     deepl: deepl::DeepL,
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
     profiles: Mutex<Option<(Instant, Vec<AccountProfile>)>>,
@@ -279,6 +284,7 @@ impl Integrations {
                 endpoints.comicvine,
                 credentials.comicvine_key,
             ),
+            tmdb: tmdb::Tmdb::new(http.clone(), endpoints.tmdb, credentials.tmdb_key),
             deepl: deepl::DeepL::new(http, endpoints.deepl, credentials.deepl_key),
             profiles: Mutex::new(None),
             friends: Mutex::default(),
@@ -334,6 +340,9 @@ impl Integrations {
             Service::ComicVine => {
                 (self.comicvine.search("Batman").await).and_then(|r| found("Comic Vine", r))
             }
+            Service::Tmdb => {
+                (self.tmdb.search_films("Matrix").await).and_then(|r| found("TMDB", r))
+            }
             // Cowboy Bebop, by its id on MyAnimeList.
             Service::Kitsu => {
                 (self.kitsu.art(MediaKind::Anime, Some(1), None).await).and_then(|art| {
@@ -359,6 +368,7 @@ impl Integrations {
             deepl: self.deepl.is_configured(),
             mal: self.mal.is_configured(),
             comicvine: self.comicvine.is_configured(),
+            tmdb: self.tmdb.is_configured(),
         }
     }
 
@@ -379,7 +389,7 @@ impl Integrations {
     /// can be asked, it answers instead: each result says where it came from.
     pub async fn search_anime(&self, source: MediaSource, query: &str) -> Result<Vec<AnimeResult>> {
         match source {
-            MediaSource::ComicVine => Ok(vec![]),
+            MediaSource::ComicVine | MediaSource::Tmdb => Ok(vec![]),
             MediaSource::Mal => self.noted(Service::Mal, self.mal.search_anime(query).await),
             MediaSource::Anilist => {
                 match self.noted(
@@ -465,7 +475,7 @@ impl Integrations {
     /// answers when AniList fails, as for the anime.
     pub async fn search_manga(&self, source: MediaSource, query: &str) -> Result<Vec<MangaResult>> {
         match source {
-            MediaSource::ComicVine => Ok(vec![]),
+            MediaSource::ComicVine | MediaSource::Tmdb => Ok(vec![]),
             MediaSource::Mal => self.noted(Service::Mal, self.mal.search_manga(query).await),
             MediaSource::Anilist => {
                 match self.noted(
@@ -541,6 +551,31 @@ impl Integrations {
         })
     }
 
+    /// The films that may be the one searched for.
+    pub async fn search_films(&self, query: &str) -> Result<Vec<FilmResult>> {
+        self.noted(Service::Tmdb, self.tmdb.search_films(query).await)
+    }
+
+    /// What TMDB says of one film now.
+    pub async fn film(&self, tmdb_id: i64) -> Result<Option<FilmResult>> {
+        self.noted(Service::Tmdb, self.tmdb.film(tmdb_id).await)
+    }
+
+    /// The series that may be the one searched for.
+    pub async fn search_series(&self, query: &str) -> Result<Vec<SeriesResult>> {
+        self.noted(Service::Tmdb, self.tmdb.search_series(query).await)
+    }
+
+    /// What TMDB says of one series now.
+    pub async fn series(&self, tmdb_id: i64) -> Result<Option<SeriesResult>> {
+        self.noted(Service::Tmdb, self.tmdb.series(tmdb_id).await)
+    }
+
+    /// The posters and the banners to choose from for a film or a series.
+    pub async fn tmdb_art(&self, kind: MediaKind, tmdb_id: i64) -> Result<MediaArt> {
+        self.noted(Service::Tmdb, self.tmdb.art(kind, tmdb_id).await)
+    }
+
     /// The covers and banners the sites have of an anime or a manga of these ids: MyAnimeList's
     /// first, as they were published, then Kitsu's, then AniList's. A site that fails leaves its own
     /// out, and says so in its health.
@@ -557,8 +592,8 @@ impl Integrations {
                     .map(|found| found.map(|anime| (anime.cover_url, anime.banner_url))),
                 MediaKind::Manga => (self.anilist.manga(id).await)
                     .map(|found| found.map(|manga| (manga.cover_url, manga.banner_url))),
-                // AniList has none: see `comic_art`.
-                MediaKind::Comic => return None,
+                // AniList has none: see `comic_art` and `tmdb_art`.
+                MediaKind::Comic | MediaKind::Film | MediaKind::Series => return None,
             };
             self.noted(Service::Anilist, found)
                 .inspect_err(|error| tracing::warn!(%error, "no art from AniList"))

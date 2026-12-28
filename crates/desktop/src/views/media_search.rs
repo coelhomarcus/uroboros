@@ -37,7 +37,7 @@ impl<M: Media> Finds for Works<M> {
             .unwrap_or(M::SOURCES[0])
     }
 
-    fn site(source: MediaSource) -> (Option<Logo>, &'static str) {
+    fn site(source: MediaSource) -> (Logo, &'static str) {
         media::site(source)
     }
 
@@ -59,6 +59,7 @@ impl<M: Media> Finds for Works<M> {
     fn try_instead() -> &'static str {
         match M::SOURCES {
             [MediaSource::ComicVine] => "Tente o título em inglês, sem o número da edição.",
+            [MediaSource::Tmdb] => "Tente o título original, ou como saiu no Brasil.",
             _ => "Tente o título em japonês romanizado, ou em inglês.",
         }
     }
@@ -117,7 +118,11 @@ pub fn metadata_search<M: Media>(
             move |(_, found), window, cx| use_found::<M>(id, found.clone(), window, cx),
             cx,
         )
-        .asking(format!("Que {} é este?", M::GROUP.names().0))
+        .asking(format!(
+            "Que {} é {}?",
+            M::GROUP.names().0,
+            M::GROUP.agree("este", "esta")
+        ))
         .of(id)
         .when_known("Já está no catálogo", media::open_known::<M>)
     })

@@ -58,6 +58,13 @@ pub enum Route {
     Comics,
     ComicShelf(MediaShelf),
     ComicPage(i64),
+    // Films and series: the same, of what is watched and is no anime, each apart.
+    Films,
+    FilmShelf(MediaShelf),
+    FilmPage(i64),
+    Series,
+    SeriesShelf(MediaShelf),
+    SeriesPage(i64),
     // Accounts.
     Platform(Platform),
     /// In none of the tabs: a button of its own opens it.
@@ -172,12 +179,17 @@ impl MediaShelf {
 
     pub fn title(self, kind: MediaKind) -> &'static str {
         match (self, kind) {
-            (Self::Current, MediaKind::Anime) => "Assistindo",
+            (Self::Current, MediaKind::Anime | MediaKind::Film | MediaKind::Series) => "Assistindo",
             (Self::Current, MediaKind::Manga | MediaKind::Comic) => "Lendo",
-            (Self::Done, MediaKind::Anime) => "Assistidos",
+            (Self::Done, MediaKind::Anime | MediaKind::Film) => "Assistidos",
+            (Self::Done, MediaKind::Series) => "Assistidas",
             (Self::Done, MediaKind::Manga | MediaKind::Comic) => "Lidos",
-            (Self::Planning, MediaKind::Anime) => "Quero assistir",
+            (Self::Planning, MediaKind::Anime | MediaKind::Film | MediaKind::Series) => {
+                "Quero assistir"
+            }
             (Self::Planning, MediaKind::Manga | MediaKind::Comic) => "Quero ler",
+            (Self::Paused, MediaKind::Series) => "Pausadas",
+            (Self::Dropped, MediaKind::Series) => "Abandonadas",
             (Self::Paused, _) => "Pausados",
             (Self::Dropped, _) => "Abandonados",
             (Self::NoStatus, _) => "Sem situação",
@@ -202,28 +214,34 @@ pub enum Tab {
     Anime,
     Manga,
     Comics,
+    Films,
+    Series,
     Accounts,
 }
 
 impl Tab {
     #[cfg(test)]
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Profile,
         Self::Games,
         Self::Anime,
         Self::Manga,
         Self::Comics,
+        Self::Films,
+        Self::Series,
         Self::Accounts,
     ];
 
     /// Those named at the top. The accounts are looked at now and then, so they open from the
     /// menu of the user instead.
-    pub const NAMED: [Self; 5] = [
+    pub const NAMED: [Self; 7] = [
         Self::Profile,
         Self::Games,
         Self::Anime,
         Self::Manga,
         Self::Comics,
+        Self::Films,
+        Self::Series,
     ];
 
     pub fn label(self) -> &'static str {
@@ -233,6 +251,8 @@ impl Tab {
             Self::Anime => "Animes",
             Self::Manga => "Mangás",
             Self::Comics => "Quadrinhos",
+            Self::Films => "Filmes",
+            Self::Series => "Séries",
             Self::Accounts => "Contas",
         }
     }
@@ -248,6 +268,8 @@ impl Tab {
             Self::Anime => &[Section::Anime, Section::Gallery(Group::Anime)],
             Self::Manga => &[Section::Manga, Section::Gallery(Group::Manga)],
             Self::Comics => &[Section::Comics, Section::Gallery(Group::Comics)],
+            Self::Films => &[Section::Films, Section::Gallery(Group::Films)],
+            Self::Series => &[Section::Series, Section::Gallery(Group::Series)],
             Self::Profile | Self::Accounts => &[],
         }
     }
@@ -260,6 +282,8 @@ impl Tab {
             Self::Anime => Section::Anime.start(),
             Self::Manga => Section::Manga.start(),
             Self::Comics => Section::Comics.start(),
+            Self::Films => Section::Films.start(),
+            Self::Series => Section::Series.start(),
             Self::Accounts => Route::Platform(Platform::Steam),
         }
     }
@@ -273,10 +297,19 @@ pub enum Group {
     Anime,
     Manga,
     Comics,
+    Films,
+    Series,
 }
 
 impl Group {
-    pub const ALL: [Self; 4] = [Self::Games, Self::Anime, Self::Manga, Self::Comics];
+    pub const ALL: [Self; 6] = [
+        Self::Games,
+        Self::Anime,
+        Self::Manga,
+        Self::Comics,
+        Self::Films,
+        Self::Series,
+    ];
 
     pub fn of(owner: GalleryOwner) -> Self {
         match owner {
@@ -284,6 +317,8 @@ impl Group {
             GalleryOwner::Anime(_) => Self::Anime,
             GalleryOwner::Manga(_) => Self::Manga,
             GalleryOwner::Comic(_) => Self::Comics,
+            GalleryOwner::Film(_) => Self::Films,
+            GalleryOwner::Series(_) => Self::Series,
         }
     }
 
@@ -294,6 +329,16 @@ impl Group {
             Self::Anime => ("anime", "animes"),
             Self::Manga => ("mangá", "mangás"),
             Self::Comics => ("quadrinho", "quadrinhos"),
+            Self::Films => ("filme", "filmes"),
+            Self::Series => ("série", "séries"),
+        }
+    }
+
+    /// `masculine` or `feminine`, whichever agrees with its name.
+    pub fn agree<T>(self, masculine: T, feminine: T) -> T {
+        match self {
+            Self::Series => feminine,
+            _ => masculine,
         }
     }
 
@@ -301,17 +346,21 @@ impl Group {
     pub fn done(self) -> (&'static str, &'static str) {
         match self {
             Self::Games => ("zerado", "zerados"),
-            Self::Anime => ("assistido", "assistidos"),
+            Self::Anime | Self::Films => ("assistido", "assistidos"),
+            Self::Series => ("assistida", "assistidas"),
             Self::Manga | Self::Comics => ("lido", "lidos"),
         }
     }
 
-    /// The same where they stand beside one another: both the manga and the comics are read.
+    /// The same where they stand beside one another: more than one is read, and more than one watched.
     pub fn done_apart(self) -> (&'static str, &'static str) {
         match self {
             Self::Manga => ("mangá lido", "mangás lidos"),
             Self::Comics => ("quadrinho lido", "quadrinhos lidos"),
-            Self::Games | Self::Anime => self.done(),
+            Self::Anime => ("anime assistido", "animes assistidos"),
+            Self::Films => ("filme assistido", "filmes assistidos"),
+            Self::Series => ("série assistida", "séries assistidas"),
+            Self::Games => self.done(),
         }
     }
 
@@ -321,6 +370,20 @@ impl Group {
             Self::Anime => Tab::Anime,
             Self::Manga => Tab::Manga,
             Self::Comics => Tab::Comics,
+            Self::Films => Tab::Films,
+            Self::Series => Tab::Series,
+        }
+    }
+
+    /// The kind of media it is. The games are none.
+    pub fn kind(self) -> Option<MediaKind> {
+        match self {
+            Self::Games => None,
+            Self::Anime => Some(MediaKind::Anime),
+            Self::Manga => Some(MediaKind::Manga),
+            Self::Comics => Some(MediaKind::Comic),
+            Self::Films => Some(MediaKind::Film),
+            Self::Series => Some(MediaKind::Series),
         }
     }
 
@@ -334,6 +397,8 @@ impl Group {
             Self::Anime => IconName::Tv,
             Self::Manga => IconName::BookOpen,
             Self::Comics => IconName::BookImage,
+            Self::Films => IconName::Film,
+            Self::Series => IconName::MonitorPlay,
         }
     }
 }
@@ -342,11 +407,13 @@ impl Group {
 /// keeps the page it was left at, as a tab does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
-    /// The library of the games; those of the anime, of the manga and of the comics follow.
+    /// The library of the games; those of each kind of media follow.
     Diary,
     Anime,
     Manga,
     Comics,
+    Films,
+    Series,
     Wishes,
     Gallery(Group),
 }
@@ -358,13 +425,17 @@ impl Section {
             Self::Anime => Tab::Anime,
             Self::Manga => Tab::Manga,
             Self::Comics => Tab::Comics,
+            Self::Films => Tab::Films,
+            Self::Series => Tab::Series,
             Self::Gallery(group) => group.tab(),
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Diary | Self::Anime | Self::Manga | Self::Comics => "Biblioteca",
+            Self::Diary | Self::Anime | Self::Manga | Self::Comics | Self::Films | Self::Series => {
+                "Biblioteca"
+            }
             Self::Wishes => "Lista de desejos",
             Self::Gallery(_) => "Galeria",
         }
@@ -372,7 +443,9 @@ impl Section {
 
     pub fn icon(self) -> IconName {
         match self {
-            Self::Diary | Self::Anime | Self::Manga | Self::Comics => IconName::LibraryBig,
+            Self::Diary | Self::Anime | Self::Manga | Self::Comics | Self::Films | Self::Series => {
+                IconName::LibraryBig
+            }
             Self::Wishes => IconName::Heart,
             Self::Gallery(_) => IconName::Camera,
         }
@@ -386,6 +459,8 @@ impl Section {
             Self::Anime => Route::Anime,
             Self::Manga => Route::Manga,
             Self::Comics => Route::Comics,
+            Self::Films => Route::Films,
+            Self::Series => Route::Series,
             Self::Gallery(group) => Route::Gallery(group),
         }
     }
@@ -410,6 +485,8 @@ impl Route {
             Self::Anime | Self::AnimeShelf(_) | Self::AnimePage(_) => Section::Anime,
             Self::Manga | Self::MangaShelf(_) | Self::MangaPage(_) => Section::Manga,
             Self::Comics | Self::ComicShelf(_) | Self::ComicPage(_) => Section::Comics,
+            Self::Films | Self::FilmShelf(_) | Self::FilmPage(_) => Section::Films,
+            Self::Series | Self::SeriesShelf(_) | Self::SeriesPage(_) => Section::Series,
             Self::Catalogue | Self::Shelf(_) | Self::Game(_) => Section::Diary,
             _ => return None,
         })
@@ -424,6 +501,8 @@ impl Route {
                 | Self::AnimePage(_)
                 | Self::MangaPage(_)
                 | Self::ComicPage(_)
+                | Self::FilmPage(_)
+                | Self::SeriesPage(_)
         )
     }
 
@@ -591,7 +670,9 @@ mod tests {
                 Tab::Games,
                 Tab::Anime,
                 Tab::Manga,
-                Tab::Comics
+                Tab::Comics,
+                Tab::Films,
+                Tab::Series
             ]
         );
         let mut history = History::default();
@@ -653,6 +734,10 @@ mod tests {
         assert_eq!(Route::ComicPage(1).tab(), Some(Tab::Comics));
         assert_eq!(Route::ComicPage(1).home(), Some(Route::Comics));
         assert!(Route::ComicPage(1).is_page_of_one());
+        assert_eq!(Route::FilmPage(1).home(), Some(Route::Films));
+        assert!(Route::FilmPage(1).is_page_of_one());
+        assert_eq!(Route::SeriesPage(1).home(), Some(Route::Series));
+        assert!(Route::SeriesPage(1).is_page_of_one());
     }
 
     #[test]

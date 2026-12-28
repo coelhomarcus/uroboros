@@ -7,7 +7,10 @@ use std::collections::HashMap;
 use anyhow::Result;
 use chrono::NaiveDate;
 use serde::Serialize;
-use uroboros_shared::{Anime, AnimeStatus, Backup, Comic, ComicStatus, Game, Manga, MangaStatus};
+use uroboros_shared::{
+    Anime, AnimeStatus, Backup, Comic, ComicStatus, Film, FilmStatus, Game, Manga, MangaStatus,
+    Series, SeriesStatus,
+};
 
 use crate::{format, systems};
 
@@ -158,9 +161,11 @@ pub fn rows(backup: &Backup) -> Vec<Row> {
     rows.extend(anime_rows(backup));
     rows.extend(manga_rows(backup));
     rows.extend(comic_rows(backup));
-    // Games, then anime, then manga, then comics, each by title.
+    rows.extend(film_rows(backup));
+    rows.extend(series_rows(backup));
+    // Games, then each kind of media, each by title.
     let order = |kind: &str| {
-        ["Jogo", "Anime", "Mangá", "Quadrinho"]
+        ["Jogo", "Anime", "Mangá", "Quadrinho", "Filme", "Série"]
             .iter()
             .position(|k| *k == kind)
     };
@@ -295,6 +300,96 @@ fn comic_rows(backup: &Backup) -> Vec<Row> {
                     .comic_reads
                     .iter()
                     .any(|e| e.data.comic_id == comic.id)
+            })
+            .map(base),
+    );
+    rows
+}
+
+/// One line for each time a film was watched to its end, one for each never watched.
+fn film_rows(backup: &Backup) -> Vec<Row> {
+    let base = |film: &Film| Row {
+        kind: "Filme",
+        title: film.data.title.clone(),
+        shelf: film.data.status.map(format::film_status),
+        platform: film.data.studio.clone(),
+        played_on: None,
+        started_on: film.data.started_on,
+        finished_on: None,
+        stars: None,
+        completion: None,
+        hours: None,
+        developer: film.data.directors.clone(),
+        release_date: film.data.released_on,
+        genres: film.data.genres.clone(),
+        notes: film.data.notes.trim().to_owned(),
+    };
+    let by_id: HashMap<i64, &Film> = backup.films.iter().map(|one| (one.id, one)).collect();
+    let mut rows: Vec<Row> = (backup.film_watches.iter())
+        .filter_map(|entry| {
+            let film = by_id.get(&entry.data.film_id)?;
+            let data = &entry.data;
+            Some(seen(
+                base(film),
+                data.started_on,
+                data.finished_on,
+                data.rating,
+                &data.notes,
+            ))
+        })
+        .collect();
+    rows.extend(
+        (backup.films.iter())
+            .filter(|film| {
+                !backup
+                    .film_watches
+                    .iter()
+                    .any(|e| e.data.film_id == film.id)
+            })
+            .map(base),
+    );
+    rows
+}
+
+/// One line for each time a series was watched to its end, one for each never watched.
+fn series_rows(backup: &Backup) -> Vec<Row> {
+    let base = |series: &Series| Row {
+        kind: "Série",
+        title: series.data.title.clone(),
+        shelf: series.data.status.map(format::series_status),
+        platform: series.data.network.clone(),
+        played_on: None,
+        started_on: series.data.started_on,
+        finished_on: None,
+        stars: None,
+        completion: None,
+        hours: None,
+        developer: series.data.creators.clone(),
+        release_date: series.data.released_on,
+        genres: series.data.genres.clone(),
+        notes: series.data.notes.trim().to_owned(),
+    };
+    let by_id: HashMap<i64, &Series> = backup.series.iter().map(|one| (one.id, one)).collect();
+    let mut rows: Vec<Row> = (backup.series_watches.iter())
+        .filter_map(|entry| {
+            let series = by_id.get(&entry.data.series_id)?;
+            let data = &entry.data;
+            Some(seen(
+                base(series),
+                data.started_on,
+                data.finished_on,
+                data.rating,
+                &data.notes,
+            ))
+        })
+        .collect();
+    rows.extend(
+        (backup.series.iter())
+            .filter(|series| {
+                !backup
+                    .series_watches
+                    .iter()
+                    .any(|e| e.data.series_id == series.id)
             })
             .map(base),
     );
@@ -636,6 +731,86 @@ fn html(backup: &Backup) -> String {
         section(&title, cards);
     }
 
+    let film_shelves = [
+        FilmStatus::Watching,
+        FilmStatus::Planning,
+        FilmStatus::Paused,
+        FilmStatus::Dropped,
+    ];
+    for shelf in film_shelves {
+        let mut on_shelf: Vec<&Film> = (backup.films.iter())
+            .filter(|film| film.data.status == Some(shelf))
+            .collect();
+        on_shelf.sort_by_key(|film| format::fold(&film.data.title));
+        let cards = on_shelf.into_iter().map(|film| {
+            let data = &film.data;
+            let line = data.studio.as_deref().unwrap_or_default();
+            cover_card(
+                &data.title,
+                data.cover_url.as_deref(),
+                data.cover_explicit,
+                line,
+            )
+        });
+        section(
+            &format!("Filmes: {}", format::film_status(shelf)),
+            cards.collect(),
+        );
+    }
+    let film: HashMap<i64, &Film> = backup.films.iter().map(|one| (one.id, one)).collect();
+    let film_watches = (backup.film_watches.iter()).filter_map(|entry| {
+        let data = &film.get(&entry.data.film_id)?.data;
+        let cover = (
+            data.title.as_str(),
+            data.cover_url.as_deref(),
+            data.cover_explicit,
+        );
+        Some((entry.data.finished_on, entry.data.rating, cover))
+    });
+    for (title, cards) in by_year("Filmes assistidos", film_watches) {
+        section(&title, cards);
+    }
+
+    let series_shelves = [
+        SeriesStatus::Watching,
+        SeriesStatus::Planning,
+        SeriesStatus::Paused,
+        SeriesStatus::Dropped,
+    ];
+    for shelf in series_shelves {
+        let mut on_shelf: Vec<&Series> = (backup.series.iter())
+            .filter(|series| series.data.status == Some(shelf))
+            .collect();
+        on_shelf.sort_by_key(|series| format::fold(&series.data.title));
+        let cards = on_shelf.into_iter().map(|series| {
+            let data = &series.data;
+            let line = data.network.as_deref().unwrap_or_default();
+            cover_card(
+                &data.title,
+                data.cover_url.as_deref(),
+                data.cover_explicit,
+                line,
+            )
+        });
+        section(
+            &format!("Séries: {}", format::series_status(shelf)),
+            cards.collect(),
+        );
+    }
+    let series: HashMap<i64, &Series> = backup.series.iter().map(|one| (one.id, one)).collect();
+    let series_watches = (backup.series_watches.iter()).filter_map(|entry| {
+        let data = &series.get(&entry.data.series_id)?.data;
+        let cover = (
+            data.title.as_str(),
+            data.cover_url.as_deref(),
+            data.cover_explicit,
+        );
+        Some((entry.data.finished_on, entry.data.rating, cover))
+    });
+    for (title, cards) in by_year("Séries assistidas", series_watches) {
+        section(&title, cards);
+    }
+
     let counts: Vec<String> = [
         Some(format::count(backup.games.len(), "jogo", "jogos")),
         Some(format::count(backup.finished.len(), "zerado", "zerados")),
@@ -643,6 +818,8 @@ fn html(backup: &Backup) -> String {
         (!backup.manga.is_empty()).then(|| format::count(backup.manga.len(), "mangá", "mangás")),
         (!backup.comics.is_empty())
             .then(|| format::count(backup.comics.len(), "quadrinho", "quadrinhos")),
+        (!backup.films.is_empty()).then(|| format::count(backup.films.len(), "filme", "filmes")),
+        (!backup.series.is_empty()).then(|| format::count(backup.series.len(), "série", "séries")),
     ]
     .into_iter()
     .flatten()
@@ -786,6 +963,10 @@ mod tests {
             read: Vec::new(),
             comics: Vec::new(),
             comic_reads: Vec::new(),
+            films: Vec::new(),
+            film_watches: Vec::new(),
+            series: Vec::new(),
+            series_watches: Vec::new(),
             desktop: None,
         }
     }
@@ -914,6 +1095,43 @@ mod tests {
                 ..ComicReadInput::default()
             },
         }];
+        with_media.films = vec![Film {
+            id: 1,
+            data: uroboros_shared::FilmInput {
+                title: "Matrix".into(),
+                status: Some(FilmStatus::Planning),
+                ..Default::default()
+            },
+            created_at: now,
+            updated_at: now,
+        }];
+        with_media.film_watches = vec![uroboros_shared::FilmWatchEntry {
+            id: 1,
+            data: uroboros_shared::FilmWatchInput {
+                film_id: 1,
+                finished_on: date(8),
+                ..Default::default()
+            },
+        }];
+        with_media.series = vec![Series {
+            id: 1,
+            data: uroboros_shared::SeriesInput {
+                title: "Breaking Bad".into(),
+                status: Some(SeriesStatus::Watching),
+                network: Some("AMC".into()),
+                ..Default::default()
+            },
+            created_at: now,
+            updated_at: now,
+        }];
+        with_media.series_watches = vec![uroboros_shared::SeriesWatchEntry {
+            id: 1,
+            data: uroboros_shared::SeriesWatchInput {
+                series_id: 1,
+                finished_on: date(8),
+                ..Default::default()
+            },
+        }];
         let rows = rows(&with_media);
         let kinds: Vec<(&str, &str)> = rows.iter().map(|r| (r.kind, r.title.as_str())).collect();
         assert_eq!(
@@ -922,7 +1140,9 @@ mod tests {
                 ("Anime", "Frieren"),
                 ("Anime", "Mushishi"),
                 ("Mangá", "Solo Leveling"),
-                ("Quadrinho", "Absolute Batman")
+                ("Quadrinho", "Absolute Batman"),
+                ("Filme", "Matrix"),
+                ("Série", "Breaking Bad")
             ]
         );
         assert_eq!(rows[3].shelf, Some("Assistindo"));
@@ -938,6 +1158,10 @@ mod tests {
         assert!(page.contains("Quadrinhos: Lendo"));
         assert!(page.contains("Quadrinhos lidos em 2024"));
         assert!(page.contains("1 quadrinho"));
+        assert!(page.contains("Filmes: Quero assistir"));
+        assert!(page.contains("Filmes assistidos em 2024"));
+        assert!(page.contains("Séries: Assistindo"));
+        assert!(page.contains("Séries assistidas em 2024"));
     }
 
     #[test]

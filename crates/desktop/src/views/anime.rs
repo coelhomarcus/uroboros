@@ -12,20 +12,21 @@ use uroboros_shared::{
 
 use super::media::{self, Media, Record, Seen, Sorts, Text};
 use crate::{
-    api::{Api, ApiError, ApiResult},
+    api::{Api, ApiError, ApiResult, OnSites},
     edit::Edit,
     format,
     nav::{Group, MediaShelf, Route},
     state::{AppState, remove_anime},
 };
 
-media::input!(AnimeInput, AnimeStatus, Watching, |data| {
+media::input!(AnimeInput, AnimeStatus, Watching, progress, |data| {
     title_romaji: data.title_romaji.as_ref(),
     title_native: data.title_native.as_ref(),
     genres: &data.genres,
     anilist_id: data.anilist_id,
     mal_id: data.mal_id,
     comicvine_id: None,
+    tmdb_id: None,
 });
 
 static TEXT: Text = Text {
@@ -35,8 +36,8 @@ static TEXT: Text = Text {
     name_it: "Nome do anime",
     finds: "Cada temporada e cada filme é um anime à parte.",
     no_catalogue: "Procure um no AniList e diga onde ele está para você: assistindo, na fila ou já visto.",
-    how_done: "Um anime entra aqui quando você registra que o assistiu até o fim, na página dele.",
-    never_done: "Você ainda não registrou que assistiu a este anime.",
+    how_done: "Um anime entra aqui quando você o marca como assistido.",
+    never_done: "Você ainda não marcou este anime como assistido.",
     done_again: "Assistiu de novo",
     begin_again: "Assistir novamente",
     records: ("registro de assistido", "registros de assistido"),
@@ -182,11 +183,11 @@ impl Media for Anime {
         Ok((found.iter().map(|one| (one.source, one.input()))).collect())
     }
 
-    async fn look_up(api: Api, source: MediaSource, id: i64) -> ApiResult<AnimeInput> {
-        let found = match source {
-            MediaSource::Anilist => api.anilist_anime(id).await,
-            MediaSource::Mal => api.mal_anime(id).await,
-            MediaSource::ComicVine => Err(ApiError::NotFound),
+    async fn look_up(api: Api, on: OnSites) -> ApiResult<AnimeInput> {
+        let found = match on.source() {
+            Some((MediaSource::Anilist, id)) => api.anilist_anime(id).await,
+            Some((MediaSource::Mal, id)) => api.mal_anime(id).await,
+            _ => Err(ApiError::NotFound),
         };
         found.as_ref().map(AnimeResult::input).map_err(Clone::clone)
     }

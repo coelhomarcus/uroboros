@@ -12,20 +12,21 @@ use uroboros_shared::{
 
 use super::media::{self, Media, Record, Seen, Sorts, Text};
 use crate::{
-    api::{Api, ApiError, ApiResult},
+    api::{Api, ApiError, ApiResult, OnSites},
     edit::Edit,
     format,
     nav::{Group, MediaShelf, Route},
     state::{AppState, remove_comic},
 };
 
-media::input!(ComicInput, ComicStatus, Reading, |data| {
+media::input!(ComicInput, ComicStatus, Reading, progress, |data| {
     title_romaji: None,
     title_native: None,
     genres: &[],
     anilist_id: None,
     mal_id: None,
     comicvine_id: data.comicvine_id,
+    tmdb_id: None,
 });
 
 static TEXT: Text = Text {
@@ -35,8 +36,8 @@ static TEXT: Text = Text {
     name_it: "Nome do quadrinho, em inglês",
     finds: "Cada série é um quadrinho à parte: o ano diz qual é qual.",
     no_catalogue: "Procure uma série ou um livro, como Absolute Batman, e diga onde está para você.",
-    how_done: "Um quadrinho entra aqui quando você registra que o leu até o fim, na página dele.",
-    never_done: "Você ainda não registrou que leu este quadrinho.",
+    how_done: "Um quadrinho entra aqui quando você o marca como lido.",
+    never_done: "Você ainda não marcou este quadrinho como lido.",
     done_again: "Leu de novo",
     begin_again: "Ler novamente",
     records: ("registro de leitura", "registros de leitura"),
@@ -221,10 +222,10 @@ impl Media for Comic {
         }
     }
 
-    async fn look_up(api: Api, source: MediaSource, id: i64) -> ApiResult<ComicInput> {
-        let found = match source {
-            MediaSource::ComicVine => api.comicvine_comic(id).await,
-            MediaSource::Anilist | MediaSource::Mal => Err(ApiError::NotFound),
+    async fn look_up(api: Api, on: OnSites) -> ApiResult<ComicInput> {
+        let found = match on.source() {
+            Some((MediaSource::ComicVine, id)) => api.comicvine_comic(id).await,
+            _ => Err(ApiError::NotFound),
         };
         found.as_ref().map(ComicResult::input).map_err(Clone::clone)
     }

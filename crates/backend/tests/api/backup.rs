@@ -85,7 +85,15 @@ async fn backup_round_trips_through_restore() {
     let comic: Comic = app
         .ok(Method::POST, "/api/comics", json!({ "title": "Saga" }))
         .await;
+    let film: Film = app
+        .ok(Method::POST, "/api/films", json!({ "title": "Matrix" }))
+        .await;
+    let series: Series = app
+        .ok(Method::POST, "/api/series", json!({ "title": "Dark" }))
+        .await;
     for (uri, digit) in [
+        (format!("/api/series/{}/gallery", series.id), "a"),
+        (format!("/api/films/{}/gallery", film.id), "b"),
         (format!("/api/comics/{}/gallery", comic.id), "c"),
         (format!("/api/manga/{}/gallery", manga.id), "d"),
         (format!("/api/anime/{}/gallery", anime.id), "e"),
@@ -100,7 +108,7 @@ async fn backup_round_trips_through_restore() {
     let mut backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
     assert_eq!((backup.games.len(), backup.finished.len()), (5, 5));
     assert_eq!(backup.up_next, queue);
-    // Those of the games first, then of the anime, the manga and the comics, each in its order.
+    // Those of the games first, then of each kind of media, each in its order.
     let of_media: Vec<(GalleryOwner, &str)> = (backup.gallery[3..].iter())
         .map(|image| (image.owner, image.note.as_str()))
         .collect();
@@ -111,6 +119,8 @@ async fn backup_round_trips_through_restore() {
             (GalleryOwner::Anime(anime.id), "f"),
             (GalleryOwner::Manga(manga.id), "d"),
             (GalleryOwner::Comic(comic.id), "c"),
+            (GalleryOwner::Film(film.id), "b"),
+            (GalleryOwner::Series(series.id), "a"),
         ]
     );
     assert!(backup.gallery.iter().all(|image| !image.note.is_empty()));
@@ -255,12 +265,22 @@ fn assert_same_catalogue(tag: &str, written: &Value, restored: &Library) {
     written_finished.sort();
     restored_finished.sort();
     assert_eq!(restored_finished, written_finished, "{tag}: playthroughs");
-    for kind in ["anime", "manga", "comics", "collections", "gallery"] {
+    for kind in [
+        "anime",
+        "manga",
+        "comics",
+        "films",
+        "series",
+        "collections",
+        "gallery",
+    ] {
         let written = written[kind].as_array().map_or(0, Vec::len);
         let restored = match kind {
             "anime" => restored.anime.len(),
             "manga" => restored.manga.len(),
             "comics" => restored.comics.len(),
+            "films" => restored.films.len(),
+            "series" => restored.series.len(),
             "gallery" => restored.gallery.len(),
             _ => restored.collections.len(),
         };
@@ -387,11 +407,41 @@ async fn write_fixture() {
             json!({ "comic_id": comic.id, "finished_on": "2026-06-01", "rating": 9 }),
         )
         .await;
+    let film: Film = app
+        .ok(
+            Method::POST,
+            "/api/films",
+            json!({ "title": "Matrix", "minutes": 136 }),
+        )
+        .await;
+    let _: FilmWatchEntry = app
+        .ok(
+            Method::POST,
+            "/api/film-watches",
+            json!({ "film_id": film.id, "finished_on": "2026-07-02", "rating": 8 }),
+        )
+        .await;
+    let series: Series = app
+        .ok(
+            Method::POST,
+            "/api/series",
+            json!({ "title": "Breaking Bad", "episodes": 62, "seasons": [7, 13, 13, 13, 16] }),
+        )
+        .await;
+    let _: SeriesWatchEntry = app
+        .ok(
+            Method::POST,
+            "/api/series-watches",
+            json!({ "series_id": series.id, "finished_on": "2026-07-01", "rating": 10 }),
+        )
+        .await;
     for (owner, digit) in [
         (GalleryOwner::Game(library.games[0].id), "a"),
         (GalleryOwner::Anime(anime.id), "b"),
         (GalleryOwner::Manga(manga.id), "c"),
         (GalleryOwner::Comic(comic.id), "d"),
+        (GalleryOwner::Film(film.id), "e"),
+        (GalleryOwner::Series(series.id), "f"),
     ] {
         let _: GalleryImage = app
             .ok(

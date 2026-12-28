@@ -334,7 +334,7 @@ impl LinkDialog {
                 this.child(
                     v_flex()
                         .gap_2()
-                        .child(block_title("Qual dos seus registros é esse?"))
+                        .child(block_title("Qual das vezes que você zerou é essa?"))
                         .children(options)
                         .child(none),
                 )
@@ -358,9 +358,9 @@ impl LinkDialog {
                             .glassy()
                             .icon(IconName::Trophy)
                             .label(if times == 0 {
-                                "Registrar zerado"
+                                "Marcar como zerado"
                             } else {
-                                "Registrar outra vez"
+                                "Marcar de novo"
                             })
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);

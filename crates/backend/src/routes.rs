@@ -19,14 +19,16 @@ use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Anime,
     AnimeInput, AnimeOutlook, AnimeResult, Artwork, ArtworkGame, ArtworkKind, ArtworkSource,
     BACKUP_VERSION, Backup, BoxArt, Collection, CollectionInput, CollectionTier, Comic, ComicInput,
-    ComicReadEntry, ComicReadInput, ComicResult, CoversSwitched, FinishedEntry, FinishedInput,
-    FoundOffer, FriendOwner, GalleryImage, GalleryInput, GalleryNote, GalleryOwner, Game,
-    GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    LogoPlace, MalStats, Manga, MangaInput, MangaResult, MatchReport, MediaArt, MediaKind,
-    MediaSource, MergeGames, NewsItem, PageArt, Platform, PlatformGame, PlayStationOffer,
-    PricePoint, Provider, ReadEntry, ReadInput, RelatedWork, RemovedAnime, RemovedComic,
-    RemovedGame, RemovedManga, SearchResult, Service, ServiceHealth, Showcase, StorePrice,
-    SyncReport, Translation, TranslationRequest, WatchEntry, WatchInput,
+    ComicReadEntry, ComicReadInput, ComicResult, CoversSwitched, Film, FilmInput, FilmResult,
+    FilmWatchEntry, FilmWatchInput, FinishedEntry, FinishedInput, FoundOffer, FriendOwner,
+    GalleryImage, GalleryInput, GalleryNote, GalleryOwner, Game, GameInput, GameStatus,
+    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, LogoPlace, MalStats, Manga,
+    MangaInput, MangaResult, MatchReport, MediaArt, MediaKind, MediaSource, MergeGames, NewsItem,
+    PageArt, Platform, PlatformGame, PlayStationOffer, PricePoint, Provider, ReadEntry, ReadInput,
+    RelatedWork, RemovedAnime, RemovedComic, RemovedFilm, RemovedGame, RemovedManga, RemovedSeries,
+    SearchResult, Series, SeriesInput, SeriesResult, SeriesWatchEntry, SeriesWatchInput, Service,
+    ServiceHealth, Showcase, StorePrice, SyncReport, Translation, TranslationRequest, WatchEntry,
+    WatchInput,
 };
 
 use crate::{
@@ -131,6 +133,8 @@ pub fn router(state: AppState) -> Router {
         .route("/anime/{id}/gallery", post(add_anime_image))
         .route("/manga/{id}/gallery", post(add_manga_image))
         .route("/comics/{id}/gallery", post(add_comic_image))
+        .route("/films/{id}/gallery", post(add_film_image))
+        .route("/series/{id}/gallery", post(add_series_image))
         .route(
             "/gallery/{id}",
             put(set_gallery_note).delete(delete_gallery_image),
@@ -170,6 +174,26 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/comic-reads/{id}",
             put(update_comic_read).delete(delete_comic_read),
+        )
+        .route("/films", post(create_film))
+        .route("/films/{id}", put(update_film).delete(delete_film))
+        .route("/films/restore", post(restore_film))
+        .route("/films/search", get(search_films))
+        .route("/films/tmdb/{tmdb_id}", get(tmdb_film))
+        .route("/film-watches", post(create_film_watch))
+        .route(
+            "/film-watches/{id}",
+            put(update_film_watch).delete(delete_film_watch),
+        )
+        .route("/series", post(create_series))
+        .route("/series/{id}", put(update_series).delete(delete_series))
+        .route("/series/restore", post(restore_series))
+        .route("/series/search", get(search_series))
+        .route("/series/tmdb/{tmdb_id}", get(tmdb_series))
+        .route("/series-watches", post(create_series_watch))
+        .route(
+            "/series-watches/{id}",
+            put(update_series_watch).delete(delete_series_watch),
         )
         .route("/integrations", get(integrations))
         .route("/integrations/health", get(integration_health))
@@ -368,6 +392,22 @@ async fn add_comic_image(
     add_gallery_image(&state, GalleryOwner::Comic(id), input).await
 }
 
+async fn add_film_image(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<GalleryInput>,
+) -> Result<(StatusCode, Json<GalleryImage>)> {
+    add_gallery_image(&state, GalleryOwner::Film(id), input).await
+}
+
+async fn add_series_image(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<GalleryInput>,
+) -> Result<(StatusCode, Json<GalleryImage>)> {
+    add_gallery_image(&state, GalleryOwner::Series(id), input).await
+}
+
 async fn add_gallery_image(
     state: &AppState,
     owner: GalleryOwner,
@@ -550,19 +590,26 @@ struct MediaParams {
     anilist_id: Option<i64>,
     mal_id: Option<i64>,
     comicvine_id: Option<i64>,
+    tmdb_id: Option<i64>,
 }
 
-/// The covers and banners to choose from for an anime, a manga or a comic. Nothing is saved: choosing
-/// one is an edit the user makes.
+/// The covers and banners to choose from for one of the catalogue. Nothing is saved: choosing one
+/// is an edit the user makes.
 async fn media_art(
     State(state): State<AppState>,
     Query(params): Query<MediaParams>,
 ) -> Result<Json<MediaArt>> {
     let integrations = state.integrations();
-    let art = match (params.kind, params.comicvine_id) {
-        (MediaKind::Comic, Some(id)) => integrations.comic_art(id).await?,
-        (MediaKind::Comic, None) => MediaArt::default(),
-        (kind, _) => (integrations.media_art(kind, params.anilist_id, params.mal_id)).await,
+    let art = match params.kind {
+        MediaKind::Comic => match params.comicvine_id {
+            Some(id) => integrations.comic_art(id).await?,
+            None => MediaArt::default(),
+        },
+        kind @ (MediaKind::Film | MediaKind::Series) => match params.tmdb_id {
+            Some(id) => integrations.tmdb_art(kind, id).await?,
+            None => MediaArt::default(),
+        },
+        kind => (integrations.media_art(kind, params.anilist_id, params.mal_id)).await,
     };
     Ok(Json(art))
 }
@@ -882,6 +929,170 @@ async fn delete_comic_read(
     Path(id): Path<i64>,
 ) -> Result<StatusCode> {
     state.db.delete_comic_read(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn create_film(
+    State(state): State<AppState>,
+    Json(input): Json<FilmInput>,
+) -> Result<(StatusCode, Json<Film>)> {
+    let film = state.db.create_film(&clean_film(input)?).await?;
+    Ok((StatusCode::CREATED, Json(film)))
+}
+
+async fn update_film(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<FilmInput>,
+) -> Result<Json<Film>> {
+    Ok(Json(state.db.update_film(id, &clean_film(input)?).await?))
+}
+
+async fn delete_film(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
+    state.db.delete_film(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes back the removal of a film, with its watches.
+async fn restore_film(
+    State(state): State<AppState>,
+    Json(removed): Json<RemovedFilm>,
+) -> Result<StatusCode> {
+    state.db.restore_film(&removed).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn search_films(
+    State(state): State<AppState>,
+    Query(params): Query<TmdbSearch>,
+) -> Result<Json<Vec<FilmResult>>> {
+    let query = params.q.trim();
+    if query.is_empty() {
+        return Ok(Json(vec![]));
+    }
+    Ok(Json(state.integrations().search_films(query).await?))
+}
+
+/// What TMDB says of one film now. Nothing is saved.
+async fn tmdb_film(
+    State(state): State<AppState>,
+    Path(tmdb_id): Path<i64>,
+) -> Result<Json<FilmResult>> {
+    match state.integrations().film(tmdb_id).await? {
+        Some(film) => Ok(Json(film)),
+        None => Err(Error::NotFound("film")),
+    }
+}
+
+async fn create_film_watch(
+    State(state): State<AppState>,
+    Json(input): Json<FilmWatchInput>,
+) -> Result<(StatusCode, Json<FilmWatchEntry>)> {
+    let entry = (state.db.create_film_watch(&clean_film_watch(input)?)).await?;
+    Ok((StatusCode::CREATED, Json(entry)))
+}
+
+async fn update_film_watch(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<FilmWatchInput>,
+) -> Result<Json<FilmWatchEntry>> {
+    let entry = (state.db.update_film_watch(id, &clean_film_watch(input)?)).await?;
+    Ok(Json(entry))
+}
+
+async fn delete_film_watch(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode> {
+    state.db.delete_film_watch(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct TmdbSearch {
+    q: String,
+}
+
+async fn create_series(
+    State(state): State<AppState>,
+    Json(input): Json<SeriesInput>,
+) -> Result<(StatusCode, Json<Series>)> {
+    let series = state.db.create_series(&clean_series(input)?).await?;
+    Ok((StatusCode::CREATED, Json(series)))
+}
+
+async fn update_series(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<SeriesInput>,
+) -> Result<Json<Series>> {
+    Ok(Json(
+        state.db.update_series(id, &clean_series(input)?).await?,
+    ))
+}
+
+async fn delete_series(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
+    state.db.delete_series(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes back the removal of a series, with its watches.
+async fn restore_series(
+    State(state): State<AppState>,
+    Json(removed): Json<RemovedSeries>,
+) -> Result<StatusCode> {
+    state.db.restore_series(&removed).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn search_series(
+    State(state): State<AppState>,
+    Query(params): Query<TmdbSearch>,
+) -> Result<Json<Vec<SeriesResult>>> {
+    let query = params.q.trim();
+    if query.is_empty() {
+        return Ok(Json(vec![]));
+    }
+    Ok(Json(state.integrations().search_series(query).await?))
+}
+
+/// What TMDB says of one series now. Nothing is saved.
+async fn tmdb_series(
+    State(state): State<AppState>,
+    Path(tmdb_id): Path<i64>,
+) -> Result<Json<SeriesResult>> {
+    match state.integrations().series(tmdb_id).await? {
+        Some(series) => Ok(Json(series)),
+        None => Err(Error::NotFound("series")),
+    }
+}
+
+async fn create_series_watch(
+    State(state): State<AppState>,
+    Json(input): Json<SeriesWatchInput>,
+) -> Result<(StatusCode, Json<SeriesWatchEntry>)> {
+    let entry = (state.db.create_series_watch(&clean_series_watch(input)?)).await?;
+    Ok((StatusCode::CREATED, Json(entry)))
+}
+
+async fn update_series_watch(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<SeriesWatchInput>,
+) -> Result<Json<SeriesWatchEntry>> {
+    let entry = (state
+        .db
+        .update_series_watch(id, &clean_series_watch(input)?))
+    .await?;
+    Ok(Json(entry))
+}
+
+async fn delete_series_watch(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode> {
+    state.db.delete_series_watch(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1543,6 +1754,52 @@ fn clean_comic_read(input: ComicReadInput) -> Result<ComicReadInput> {
     Ok(input)
 }
 
+fn clean_film(mut input: FilmInput) -> Result<FilmInput> {
+    input.title = input.title.trim().to_owned();
+    if input.title.is_empty() {
+        return Err(Error::Invalid("title must not be empty".into()));
+    }
+    check_images([&input.cover_url, &input.banner_url].map(Option::as_ref))?;
+    input.minutes = input.minutes.filter(|minutes| *minutes > 0);
+    input.title_original = clean_text(input.title_original);
+    input.directors = clean_text(input.directors);
+    input.studio = clean_text(input.studio);
+    input.summary = clean_text(input.summary);
+    Ok(input)
+}
+
+fn clean_film_watch(input: FilmWatchInput) -> Result<FilmWatchInput> {
+    check_record(input.started_on, input.finished_on, input.rating)?;
+    Ok(input)
+}
+
+fn clean_series(mut input: SeriesInput) -> Result<SeriesInput> {
+    input.title = input.title.trim().to_owned();
+    if input.title.is_empty() {
+        return Err(Error::Invalid("title must not be empty".into()));
+    }
+    check_images([&input.cover_url, &input.banner_url].map(Option::as_ref))?;
+    if input.episodes == Some(0) {
+        return Err(Error::Invalid("a series has at least one episode".into()));
+    }
+    if input.total().is_some_and(|total| input.progress > total) {
+        return Err(Error::Invalid(
+            "the episodes watched are more than there are".into(),
+        ));
+    }
+    input.minutes = input.minutes.filter(|minutes| *minutes > 0);
+    input.title_original = clean_text(input.title_original);
+    input.creators = clean_text(input.creators);
+    input.network = clean_text(input.network);
+    input.summary = clean_text(input.summary);
+    Ok(input)
+}
+
+fn clean_series_watch(input: SeriesWatchInput) -> Result<SeriesWatchInput> {
+    check_record(input.started_on, input.finished_on, input.rating)?;
+    Ok(input)
+}
+
 fn clean_watch(input: WatchInput) -> Result<WatchInput> {
     check_record(input.started_on, input.finished_on, input.rating)?;
     Ok(input)
@@ -1776,6 +2033,66 @@ fn check_backup(backup: &Backup) -> Result<()> {
             return invalid(format!("read {} of a comic has an invalid rating", read.id));
         }
     }
+    let (mut films, mut film_on_tmdb) = (HashSet::new(), HashSet::new());
+    for one in &backup.films {
+        if !films.insert(one.id) {
+            return invalid(format!("film {} appears twice", one.id));
+        }
+        if one.data.title.trim().is_empty() {
+            return invalid(format!("film {} has no title", one.id));
+        }
+        if (one.data.tmdb_id).is_some_and(|id| !film_on_tmdb.insert(id)) {
+            return invalid(format!("film {} is in the catalogue twice", one.id));
+        }
+        if one.data.minutes == Some(0) {
+            return invalid(format!("film {} has no length", one.id));
+        }
+    }
+    let mut film_watches = HashSet::new();
+    for watch in &backup.film_watches {
+        if !film_watches.insert(watch.id) {
+            return invalid(format!("watch {} of a film appears twice", watch.id));
+        }
+        if !films.contains(&watch.data.film_id) {
+            return invalid(format!("watch {} has no film", watch.id));
+        }
+        if !valid_rating(watch.data.rating) {
+            return invalid(format!(
+                "watch {} of a film has an invalid rating",
+                watch.id
+            ));
+        }
+    }
+    let (mut series, mut series_on_tmdb) = (HashSet::new(), HashSet::new());
+    for one in &backup.series {
+        if !series.insert(one.id) {
+            return invalid(format!("series {} appears twice", one.id));
+        }
+        if one.data.title.trim().is_empty() {
+            return invalid(format!("series {} has no title", one.id));
+        }
+        if (one.data.tmdb_id).is_some_and(|id| !series_on_tmdb.insert(id)) {
+            return invalid(format!("series {} is in the catalogue twice", one.id));
+        }
+        if one.data.episodes == Some(0) || one.data.minutes == Some(0) {
+            return invalid(format!("series {} has no episodes", one.id));
+        }
+    }
+    let mut series_watches = HashSet::new();
+    for watch in &backup.series_watches {
+        if !series_watches.insert(watch.id) {
+            return invalid(format!("watch {} of a series appears twice", watch.id));
+        }
+        if !series.contains(&watch.data.series_id) {
+            return invalid(format!("watch {} has no series", watch.id));
+        }
+        if !valid_rating(watch.data.rating) {
+            return invalid(format!(
+                "watch {} of a series has an invalid rating",
+                watch.id
+            ));
+        }
+    }
     let mut images = HashSet::new();
     for image in &backup.gallery {
         if !images.insert(image.id) {
@@ -1786,6 +2103,8 @@ fn check_backup(backup: &Backup) -> Result<()> {
             GalleryOwner::Anime(id) => ("anime", anime.contains(&id)),
             GalleryOwner::Manga(id) => ("manga", manga.contains(&id)),
             GalleryOwner::Comic(id) => ("comic", comics.contains(&id)),
+            GalleryOwner::Film(id) => ("film", films.contains(&id)),
+            GalleryOwner::Series(id) => ("series", series.contains(&id)),
         };
         if !is_there {
             return invalid(format!("gallery image {} has no {kind}", image.id));

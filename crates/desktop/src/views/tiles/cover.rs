@@ -42,7 +42,9 @@ pub(super) fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -
             ..
         } => (*progress > 0)
             .then(|| match medium {
-                Medium::Anime => format::episodes(*progress, *total),
+                Medium::Anime | Medium::Film | Medium::Series => {
+                    format::episodes(*progress, *total)
+                }
                 Medium::Manga if *by_volume => format::volumes(*progress, *total),
                 Medium::Manga => format::chapters(*progress, *total),
                 Medium::Comic => format::issues(*progress, *total),
@@ -298,7 +300,11 @@ pub(super) fn note(details: &Details) -> Option<Div> {
         } => {
             // Being watched or read says more than how the last time went, and how far it got most.
             if let Some(current) = shelf.filter(|shelf| shelf.is_current) {
-                return Some(progress_note(current, *progress, *total));
+                return Some(match total {
+                    // Of one part only, there is no count to tell.
+                    Some(1) => current.badge(),
+                    _ => progress_note(current, *progress, *total),
+                });
             }
             let shelf = shelf.filter(|_| *is_named);
             (done.map(|(on, rating)| done_note(*medium, on, rating)))
@@ -593,8 +599,13 @@ pub(super) fn list_heading(details: &Details) -> impl IntoElement + use<> {
         Details::ToPlay { .. } => ["Plataforma", "Tempo para zerar", "Lançamento", ""],
         Details::Standing { .. } => ["Plataforma", "Situação", "Zerado em", "Nota"],
         Details::Wished { .. } => ["Lista", "Preço", "Lançamento", "Desejado desde"],
-        Details::Media { medium, .. } => ["Formato", "Situação", medium.columns()[0], "Nota"],
-        Details::Done { medium, .. } => ["Formato", medium.columns()[1], "Duração", "Nota"],
+        Details::Media { medium, .. } => [
+            medium.kind(),
+            "Situação",
+            medium.parts().unwrap_or(medium.done_on()),
+            "Nota",
+        ],
+        Details::Done { medium, .. } => [medium.kind(), medium.done_on(), "Duração", "Nota"],
         Details::Account { id, .. } => match id.0 {
             Platform::Steam => [BLANK, "Tempo de jogo", "Data", BLANK],
             Platform::Playstation => ["Plataforma", "Tempo de jogo", "Data", "Troféus"],
@@ -634,7 +645,8 @@ pub(super) fn list_heading(details: &Details) -> impl IntoElement + use<> {
                         "Plataforma" => IconName::Gamepad2,
                         // That of what the list is of: a TV for anime, a book for manga.
                         "Formato" => kind_icon,
-                        "Episódios" | "Capítulos" => IconName::ListOrdered,
+                        "Editora" | "Produção" | "Canal" => IconName::Building2,
+                        "Episódios" | "Capítulos" | "Edições" => IconName::ListOrdered,
                         "Duração" | "Tempo para zerar" | "Tempo de jogo" => IconName::Clock,
                         "Troféus" => IconName::Trophy,
                         "Preço" => IconName::Gift,
@@ -784,6 +796,8 @@ pub(super) fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + u
                             let standing = (shelf.map(Shelf::badge))
                                 .or_else(|| done.map(|_| done_badge(medium.done().into())));
                             let count = match total {
+                                _ if medium.parts().is_none() => (done.and_then(|(on, _)| on))
+                                    .map_or_else(|| "—".into(), format::date),
                                 // Recording it to its end starts the count over: all of it, then.
                                 Some(total) if shelf.is_none() && done.is_some() => {
                                     format!("{total}/{total}")

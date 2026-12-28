@@ -1,6 +1,6 @@
-//! What the anime, the manga and the comics have in common. Their walls, their pages and the dialogs
-//! that find and record them are written once, over [`Media`]; `anime.rs`, `manga.rs` and `comics.rs`
-//! say what each has of its own.
+//! What the anime, the manga, the comics, the films and the series have in common. Their walls, their
+//! pages and the dialogs that find and record them are written once, over [`Media`]; `anime.rs`,
+//! `manga.rs`, `comics.rs`, `films.rs` and `series.rs` say what each has of its own.
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
@@ -20,7 +20,7 @@ use crate::{
     widgets::{Shape, confirm_removal},
 };
 
-/// An anime, a manga or a comic of the catalogue.
+/// An anime, a manga, a comic, a film or a series of the catalogue.
 pub trait Media: Clone + Send + Into<Edit> + 'static {
     /// What the user keeps of one, and what the sites say of it.
     type Input: Input;
@@ -53,13 +53,14 @@ pub trait Media: Clone + Send + Into<Edit> + 'static {
 
     /// Who made it.
     fn by(data: &Self::Input) -> Option<&String>;
-    /// "TV", "Manhwa", and of a comic who publishes it, which says as much.
+    /// "TV", "Manhwa". Of what has one format only, who published or showed it, which says as much.
     fn format(data: &Self::Input) -> Option<String>;
     /// When it first came out.
     fn released_on(data: &Self::Input) -> Option<NaiveDate>;
     /// How many episodes, chapters or issues there are, or volumes when those are what is counted.
     fn total(data: &Self::Input) -> Option<u32>;
-    /// How many there are of each thing the user may put right, by its name.
+    /// How many there are of each thing the user may put right, by its name. A film has nothing to
+    /// count.
     fn counts(data: &Self::Input) -> Vec<(&'static str, Option<u32>)>;
     /// The same, back in their order.
     fn set_counts(data: &mut Self::Input, counts: &[Option<u32>]);
@@ -70,6 +71,15 @@ pub trait Media: Clone + Send + Into<Edit> + 'static {
     fn set_ongoing(_: &mut Self::Input, _: bool) {}
     fn counts_volumes(_: &Self::Input) -> bool {
         false
+    }
+    /// How long one is beside others, for the statistics: what it is counted by, unless its kind has
+    /// something that says more.
+    fn length(data: &Self::Input) -> Option<u32> {
+        Self::total(data)
+    }
+    /// The season the user is in, and how far into it, when the count alone does not say.
+    fn place(_: &Self::Input) -> Option<(u32, u32)> {
+        None
     }
     /// What tells a result of the search from another of the same name.
     fn details(data: &Self::Input) -> Vec<String>;
@@ -93,12 +103,8 @@ pub trait Media: Clone + Send + Into<Edit> + 'static {
     fn complete(_: Api, found: Self::Input) -> impl Future<Output = Self::Input> + Send {
         async { found }
     }
-    /// What a site says of one now.
-    fn look_up(
-        api: Api,
-        source: MediaSource,
-        id: i64,
-    ) -> impl Future<Output = ApiResult<Self::Input>> + Send;
+    /// What the site that describes one, by its ids, says of it now.
+    fn look_up(api: Api, on: OnSites) -> impl Future<Output = ApiResult<Self::Input>> + Send;
     /// Records one time it was seen, or changes the record `entry`.
     fn record(
         api: Api,
@@ -113,7 +119,7 @@ pub trait Media: Clone + Send + Into<Edit> + 'static {
 }
 
 /// The fields every kind has, by the same names.
-pub trait Input: Clone + Default + Send + 'static {
+pub trait Input: Clone + Default + PartialEq + Send + 'static {
     fn fields(&self) -> Fields<'_>;
     fn fields_mut(&mut self) -> FieldsMut<'_>;
     /// Where the user stands with it.
@@ -132,7 +138,9 @@ pub trait Input: Clone + Default + Send + 'static {
         let fields = self.fields_mut();
         *fields.started_on = kept.started_on;
         *fields.notes = kept.notes.clone();
-        *fields.progress = total.map_or(kept.progress, |total| kept.progress.min(total));
+        if let Some(progress) = fields.progress {
+            *progress = total.map_or(kept.progress, |total| kept.progress.min(total));
+        }
         self.put_on(mine.shelf());
     }
 }
@@ -147,12 +155,14 @@ pub struct Fields<'a> {
     pub banner_url: Option<&'a String>,
     pub summary: Option<&'a String>,
     pub genres: &'a [String],
+    /// None of a film, which has nothing to count.
     pub progress: u32,
     pub started_on: Option<NaiveDate>,
     pub notes: &'a String,
     pub anilist_id: Option<i64>,
     pub mal_id: Option<i64>,
     pub comicvine_id: Option<i64>,
+    pub tmdb_id: Option<i64>,
 }
 
 impl<'a> Fields<'a> {
@@ -171,18 +181,13 @@ impl<'a> Fields<'a> {
             anilist_id: self.anilist_id,
             mal_id: self.mal_id,
             comicvine_id: self.comicvine_id,
+            tmdb_id: self.tmdb_id,
         }
     }
 
-    /// The site that describes it, and what it is there: AniList when more than one does.
+    /// The site that describes it, and what it is there.
     pub fn source(&self) -> Option<(MediaSource, i64)> {
-        [
-            (MediaSource::Anilist, self.anilist_id),
-            (MediaSource::Mal, self.mal_id),
-            (MediaSource::ComicVine, self.comicvine_id),
-        ]
-        .into_iter()
-        .find_map(|(source, id)| Some((source, id?)))
+        self.on_sites().source()
     }
 }
 
@@ -191,7 +196,8 @@ pub struct FieldsMut<'a> {
     pub cover_url: &'a mut Option<String>,
     pub cover_explicit: &'a mut bool,
     pub banner_url: &'a mut Option<String>,
-    pub progress: &'a mut u32,
+    pub summary: &'a mut Option<String>,
+    pub progress: Option<&'a mut u32>,
     pub started_on: &'a mut Option<NaiveDate>,
     pub notes: &'a mut String,
 }
@@ -323,15 +329,31 @@ macro_rules! of_kind {
                 type $media = ::uroboros_shared::Comic;
                 $body
             }
+            ::uroboros_shared::MediaKind::Film => {
+                type $media = ::uroboros_shared::Film;
+                $body
+            }
+            ::uroboros_shared::MediaKind::Series => {
+                type $media = ::uroboros_shared::Series;
+                $body
+            }
         }
     };
 }
 pub(super) use of_kind;
 
 /// Reads and writes the fields every kind has by the same names, and the statuses that mean the same.
-/// `$own` are those that not every one has.
+/// `$progress` is what counts how far the user got, left out of what has nothing to count, and `$own`
+/// are those that not every one has.
 macro_rules! input {
-    ($input:ty, $status:ident, $current:ident, |$data:ident| { $($own:tt)* }) => {
+    (@read $of:tt) => { 0 };
+    (@read $of:tt $progress:ident) => { $of.$progress };
+    (@write $of:tt) => { None };
+    (@write $of:tt $progress:ident) => { Some(&mut $of.$progress) };
+    (
+        $input:ty, $status:ident, $current:ident, $($progress:ident,)?
+        |$data:ident| { $($own:tt)* }
+    ) => {
         impl $crate::views::media::Input for $input {
             fn fields(&self) -> $crate::views::media::Fields<'_> {
                 let $data = self;
@@ -341,7 +363,7 @@ macro_rules! input {
                     cover_explicit: self.cover_explicit,
                     banner_url: self.banner_url.as_ref(),
                     summary: self.summary.as_ref(),
-                    progress: self.progress,
+                    progress: $crate::views::media::input!(@read self $($progress)?),
                     started_on: self.started_on,
                     notes: &self.notes,
                     $($own)*
@@ -354,7 +376,8 @@ macro_rules! input {
                     cover_url: &mut self.cover_url,
                     cover_explicit: &mut self.cover_explicit,
                     banner_url: &mut self.banner_url,
-                    progress: &mut self.progress,
+                    summary: &mut self.summary,
+                    progress: $crate::views::media::input!(@write self $($progress)?),
                     started_on: &mut self.started_on,
                     notes: &mut self.notes,
                 }
@@ -400,8 +423,8 @@ pub fn stand<M: Media>(shelf: MediaShelf) -> tiles::Shelf {
         tint: theme::media_shelf_color(shelf),
         label: match shelf {
             MediaShelf::Done => M::TEXT.done,
-            MediaShelf::Paused => "Pausado",
-            MediaShelf::Dropped => "Abandonado",
+            MediaShelf::Paused => M::GROUP.agree("Pausado", "Pausada"),
+            MediaShelf::Dropped => M::GROUP.agree("Abandonado", "Abandonada"),
             // The others are said the same of one and of many.
             _ => shelf.title(M::KIND),
         },
@@ -417,15 +440,17 @@ pub fn known<M: Media>(state: &AppState, on: OnSites) -> Option<&M> {
         same(mine.anilist_id, on.anilist_id)
             || same(mine.mal_id, on.mal_id)
             || same(mine.comicvine_id, on.comicvine_id)
+            || same(mine.tmdb_id, on.tmdb_id)
     })
 }
 
-/// The name of a site, and its logo when it has one here.
-pub fn site(source: MediaSource) -> (Option<Logo>, &'static str) {
+/// The logo of a site, and its name.
+pub fn site(source: MediaSource) -> (Logo, &'static str) {
     match source {
-        MediaSource::Anilist => (Some(Logo::AniList), "AniList"),
-        MediaSource::Mal => (Some(Logo::MyAnimeList), "MyAnimeList"),
-        MediaSource::ComicVine => (None, "Comic Vine"),
+        MediaSource::Anilist => (Logo::AniList, "AniList"),
+        MediaSource::Mal => (Logo::MyAnimeList, "MyAnimeList"),
+        MediaSource::ComicVine => (Logo::ComicVine, "Comic Vine"),
+        MediaSource::Tmdb => (Logo::Tmdb, "TMDB"),
     }
 }
 
@@ -535,10 +560,7 @@ pub fn remove<M: Media>(id: i64, window: &mut Window, cx: &mut App) {
     };
     confirm_removal(
         format!("Remover {}?", work.data().fields().title),
-        format!(
-            "O {} sai do catálogo{lost}. Logo depois ainda dá para desfazer.",
-            M::GROUP.names().0
-        ),
+        format!("Sai do catálogo{lost}. Logo depois ainda dá para desfazer."),
         window,
         cx,
         move |window, cx| M::remove(id, window, cx),
@@ -555,7 +577,7 @@ pub fn open_known<M: Media>(id: i64, window: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use uroboros_shared::{Anime, AnimeInput, Comic, Manga, MangaInput};
+    use uroboros_shared::{Anime, AnimeInput, Comic, Film, Manga, MangaInput, Series};
 
     use super::{Input, Media, Sort, stand};
     use crate::nav::MediaShelf;
@@ -580,12 +602,18 @@ mod tests {
         every_shelf_is_kept_and_sorted::<Anime>();
         every_shelf_is_kept_and_sorted::<Manga>();
         every_shelf_is_kept_and_sorted::<Comic>();
+        every_shelf_is_kept_and_sorted::<Film>();
+        every_shelf_is_kept_and_sorted::<Series>();
         assert_eq!(stand::<Anime>(MediaShelf::Current).label, "Assistindo");
         assert_eq!(stand::<Anime>(MediaShelf::Planning).label, "Quero assistir");
         assert_eq!(stand::<Manga>(MediaShelf::Current).label, "Lendo");
         assert_eq!(stand::<Manga>(MediaShelf::Done).label, "Lido");
         assert_eq!(stand::<Manga>(MediaShelf::Paused).label, "Pausado");
         assert_eq!(stand::<Comic>(MediaShelf::Done).label, "Lido");
+        assert_eq!(stand::<Film>(MediaShelf::Done).label, "Assistido");
+        assert_eq!(stand::<Film>(MediaShelf::Paused).label, "Pausado");
+        assert_eq!(stand::<Series>(MediaShelf::Done).label, "Assistida");
+        assert_eq!(stand::<Series>(MediaShelf::Paused).label, "Pausada");
     }
 
     #[test]

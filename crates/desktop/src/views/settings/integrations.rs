@@ -108,7 +108,7 @@ impl SettingsView {
                 "De onde vêm as capas, os banners, as descrições e os tempos para zerar.",
             ),
             Group::Media => (
-                "Animes, mangás e quadrinhos",
+                "Animes, mangás, quadrinhos, filmes e séries",
                 "Onde a busca encontra o que você adiciona. Nenhuma conta é lida.",
             ),
             Group::Boxes => (
@@ -378,7 +378,7 @@ pub(super) enum Group {
     Accounts,
     /// Covers, banners, descriptions and times of the catalogue.
     Metadata,
-    /// Where the anime, the manga and the comics are looked up.
+    /// Where the anime, the manga, the comics and the films and series are looked up.
     Media,
     Boxes,
 }
@@ -443,7 +443,7 @@ impl ProviderField {
     }
 }
 
-pub(super) const INTEGRATIONS: [Integration; 13] = [
+pub(super) const INTEGRATIONS: [Integration; 14] = [
     Integration {
         name: "Steam",
         logo: Logo::Steam,
@@ -602,6 +602,24 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
         link: Some(("Página da API", "https://comicvine.gamespot.com/api/")),
         service: Some(Service::ComicVine),
         fields: &[ProviderField::secret("COMICVINE_API_KEY", "Chave da API")],
+    },
+    Integration {
+        name: "TMDB",
+        logo: Logo::Tmdb,
+        group: Group::Media,
+        is_recommended: false,
+        purpose: "Os filmes e as séries: pôsteres, banners, temporadas e sinopses em português.",
+        // The words TMDB asks for, as it writes them.
+        setup: "Crie uma conta no TMDB, peça uma chave na página da API e copie a chave ou o token \
+                de leitura: qualquer um dos dois funciona. É gratuita, para uso pessoal. Sem ela, um \
+                filme ou uma série só entra à mão. This product uses the TMDB API but is not endorsed \
+                or certified by TMDB.",
+        link: Some(("Página da API", "https://www.themoviedb.org/settings/api")),
+        service: Some(Service::Tmdb),
+        fields: &[ProviderField::secret(
+            "TMDB_API_KEY",
+            "Chave da API ou token de leitura",
+        )],
     },
     Integration {
         name: "GameTDB",
@@ -771,6 +789,7 @@ fn status_of(name: &str, status: &IntegrationStatus) -> (bool, bool) {
         "DeepL" => (status.deepl, false),
         "MyAnimeList" => (status.mal, false),
         "Comic Vine" => (status.comicvine, false),
+        "TMDB" => (status.tmdb, false),
         _ => (true, false),
     }
 }

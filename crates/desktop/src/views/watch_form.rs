@@ -75,10 +75,7 @@ impl<M: Media> WatchForm<M> {
         let name: SharedString = title.into();
         let action: SharedString = match entry_id {
             Some(_) => "Editar registro".into(),
-            None => {
-                let (one, _) = M::GROUP.names();
-                format!("Registrar {one} {}", M::GROUP.done().0).into()
-            }
+            None => format!("Marcar como {}", M::GROUP.done().0).into(),
         };
         let form = cx.new(|cx| Self::new(work, entry_id, record, window, cx));
         let edited = form.clone();
@@ -192,7 +189,7 @@ impl<M: Media> WatchForm<M> {
         let this = form.read(cx);
         let label = match this.entry_id {
             Some(_) => "Salvar".to_owned(),
-            None => format!("Registrar {}", M::GROUP.done().0),
+            None => format!("Marcar como {}", M::GROUP.done().0),
         };
         let saving = this.saving;
         let form = form.clone();

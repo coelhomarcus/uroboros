@@ -28,14 +28,15 @@ use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Anime, AnimeFormat,
     AnimeOutlook, AnimeResult, AnimeSeason, AnimeStatus, Artwork, ArtworkGame, Backup, BoxArt,
     Collection, Comic, ComicReadEntry, ComicResult, ComicStatus, CoversSwitched, DatePrecision,
-    FinishedEntry, FoundOffer, FriendOwner, FriendsProblem, GalleryImage, GalleryOwner, Game,
-    GameLink, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MalStats, Manga,
-    MangaFormat, MangaResult, MangaStatus, MatchReport, MediaArt, MediaArtSource, MediaKind,
-    MediaPicture, MediaSource, MediaStage, NewsItem, NewsKind, PageArt, Platform, PlatformGame,
-    PlayStationOffer, PlusTier, Presence, PricePoint, ReadEntry, RelatedWork, Relation,
-    RemovedAnime, RemovedComic, RemovedGame, RemovedManga, SearchResult, Service, ServiceHealth,
-    Showcase, StorePrice, SyncReport, TimeSource, TimeToBeat, Translation, TrophyGrade, WatchEntry,
-    WorkFormat,
+    Film, FilmResult, FilmStatus, FilmWatchEntry, FinishedEntry, FoundOffer, FriendOwner,
+    FriendsProblem, GalleryImage, GalleryOwner, Game, GameLink, GameStatus, IntegrationStatus,
+    Library, LogoPlace, LogoPosition, MalStats, Manga, MangaFormat, MangaResult, MangaStatus,
+    MatchReport, MediaArt, MediaArtSource, MediaKind, MediaPicture, MediaSource, MediaStage,
+    NewsItem, NewsKind, PageArt, Platform, PlatformGame, PlayStationOffer, PlusTier, Presence,
+    PricePoint, ReadEntry, RelatedWork, Relation, RemovedAnime, RemovedComic, RemovedFilm,
+    RemovedGame, RemovedManga, RemovedSeries, SearchResult, Series, SeriesResult, SeriesStatus,
+    SeriesWatchEntry, Service, ServiceHealth, Showcase, StorePrice, SyncReport, TimeSource,
+    TimeToBeat, Translation, TrophyGrade, WatchEntry, WorkFormat,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -52,6 +53,7 @@ mod backup;
 mod boxes;
 mod catalogue;
 mod comics;
+mod films_and_series;
 mod friends;
 mod media;
 mod providers;
@@ -86,6 +88,7 @@ impl TestApp {
             deepl_key: Some("deepl-key:fx".into()),
             mal_client_id: Some("mal-client".into()),
             comicvine_key: Some("comicvine-key".into()),
+            tmdb_key: Some("tmdb-key".into()),
             steam_country: None,
         })
         .await

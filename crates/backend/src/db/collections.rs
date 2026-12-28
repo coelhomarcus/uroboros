@@ -15,20 +15,25 @@ impl Db {
             GalleryOwner::Anime(id) => drop(fetch_anime(&mut transaction, id).await?),
             GalleryOwner::Manga(id) => drop(fetch_manga(&mut transaction, id).await?),
             GalleryOwner::Comic(id) => drop(fetch_comic(&mut transaction, id).await?),
+            GalleryOwner::Film(id) => drop(fetch_film(&mut transaction, id).await?),
+            GalleryOwner::Series(id) => drop(fetch_series(&mut transaction, id).await?),
         }
         let row: GalleryRow = sqlx::query_as(
-            "INSERT INTO gallery_images (game_id, anime_id, manga_id, comic_id, hash, format,
-                                         position, added_at)
-             VALUES ($1, $2, $3, $4, $5, $6,
+            "INSERT INTO gallery_images (game_id, anime_id, manga_id, comic_id, film_id,
+                                         series_id, hash, format, position, added_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
                      (SELECT COALESCE(MAX(position), 0) + 1 FROM gallery_images
                       WHERE game_id IS $1 AND anime_id IS $2 AND manga_id IS $3
-                          AND comic_id IS $4), $7)
-             RETURNING id, game_id, anime_id, manga_id, comic_id, hash, format, added_at, note",
+                          AND comic_id IS $4 AND film_id IS $5 AND series_id IS $6), $9)
+             RETURNING id, game_id, anime_id, manga_id, comic_id, film_id, series_id, hash, format,
+                 added_at, note",
         )
         .bind(owner.game())
         .bind(owner.anime())
         .bind(owner.manga())
         .bind(owner.comic())
+        .bind(owner.film())
+        .bind(owner.series())
         .bind(&input.hash)
         .bind(&input.format)
         .bind(Utc::now())
@@ -42,7 +47,8 @@ impl Db {
     pub async fn set_gallery_note(&self, id: i64, note: &str) -> Result<GalleryImage> {
         let row: Option<GalleryRow> = sqlx::query_as(
             "UPDATE gallery_images SET note = $2 WHERE id = $1
-             RETURNING id, game_id, anime_id, manga_id, comic_id, hash, format, added_at, note",
+             RETURNING id, game_id, anime_id, manga_id, comic_id, film_id, series_id, hash, format,
+                 added_at, note",
         )
         .bind(id)
         .bind(note)
@@ -201,14 +207,14 @@ impl Db {
     }
 }
 
-/// Every image: those of the games, of the anime, of the manga and then of the comics, each gallery
-/// in its order.
+/// Every image: those of the games, then of each kind of media, each gallery in its order.
 pub(super) async fn fetch_gallery(connection: &mut SqliteConnection) -> Result<Vec<GalleryImage>> {
     let rows: Vec<GalleryRow> = sqlx::query_as(
-        "SELECT id, game_id, anime_id, manga_id, comic_id, hash, format, added_at, note
+        "SELECT id, game_id, anime_id, manga_id, comic_id, film_id, series_id, hash, format,
+                added_at, note
          FROM gallery_images
-         ORDER BY game_id NULLS LAST, anime_id NULLS LAST, manga_id NULLS LAST, comic_id, position,
-                  id",
+         ORDER BY game_id NULLS LAST, anime_id NULLS LAST, manga_id NULLS LAST,
+                  comic_id NULLS LAST, film_id NULLS LAST, series_id, position, id",
     )
     .fetch_all(connection)
     .await?;

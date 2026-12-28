@@ -9,12 +9,7 @@ use uroboros_shared::Game;
 
 use crate::{
     theme,
-    views::{
-        game_form::{GameForm, Purpose},
-        manage,
-        personalize::Personalize,
-        search_panel::SearchPanel,
-    },
+    views::{game_form::GameForm, manage, personalize::Personalize, search_panel::SearchPanel},
     widgets::{dialog_body_height, open_form_dialog, tab, tab_bar},
 };
 
@@ -59,7 +54,7 @@ impl EditGame {
     pub fn open(game: &Game, tab: Tab, window: &mut Window, cx: &mut App) {
         let id = game.id;
         let data = game.data.clone();
-        let form = cx.new(|cx| GameForm::new(Purpose::Edit, Some(id), data, None, window, cx));
+        let form = cx.new(|cx| GameForm::edit(id, data, window, cx));
         let art = cx.new(|_| Personalize::new(id));
         let search = manage::metadata_search(game.clone(), window, cx);
         let view = cx.new(|_| Self {

@@ -25,10 +25,9 @@ use crate::{
     state::{AppState, Phase},
     systems,
     views::{
-        collections,
-        game_form::{Standing, text_input},
+        add, collections,
+        game_form::text_input,
         page_head,
-        record_game::RecordGame,
         tiles::{self, Group, Head, PAGE_PADDING, Tile},
     },
     widgets::{
@@ -875,7 +874,7 @@ impl DiaryView {
             Some(Shelf::Finished) => empty_state(
                 IconName::Trophy,
                 "Nenhum jogo zerado ainda",
-                "Quando terminar um jogo, registre aqui. Nada é marcado sozinho.",
+                "Quando terminar um jogo, marque aqui. Nada é marcado sozinho.",
             ),
             Some(shelf) => empty_state(
                 IconName::Layers,
@@ -1073,21 +1072,15 @@ fn decade_label(decade: i32) -> String {
 /// Narrower, the filters take two lines while there is a genre among them.
 const ROOMY: Pixels = px(1120.);
 
-/// What the diary leads with, at the right of its tabs: recording where a game stands, starting from
-/// the shelf in sight. "Todos" starts from a finished game, what is recorded the most.
+/// What the diary leads with, at the right of its tabs, the same as the "+" of the title bar.
 fn action(cx: &App) -> AnyElement {
     let is_ready = AppState::get(cx).phase == Phase::Ready;
-    let shelf = match AppState::get(cx).route {
-        Route::Shelf(shelf) => shelf.status(),
-        _ => None,
-    };
-    let standing = shelf.map_or(Standing::Finished, Standing::On);
-    Button::new("record-game")
+    Button::new("add-game")
         .accented()
-        .icon(IconName::NotebookPen)
-        .label("Registrar")
+        .icon(IconName::Plus)
+        .label("Adicionar")
         .disabled(!is_ready)
-        .on_click(move |_, window, cx| RecordGame::open(standing, window, cx))
+        .on_click(|_, window, cx| add::open_in_sight(window, cx))
         .into_any_element()
 }
 

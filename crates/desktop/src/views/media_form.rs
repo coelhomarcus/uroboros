@@ -1,5 +1,5 @@
-//! The form to add or edit an anime, a manga or a comic, laid out as that of a game
-//! ([`super::game_form`]): the cover, and beside it only what matters to its [`Purpose`].
+//! The form to add or edit an anime, a manga, a comic, a film or a series, laid out as that of a game
+//! ([`super::game_form`]): the cover, and beside it only what matters where it goes.
 
 use std::rc::Rc;
 
@@ -10,6 +10,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::MediaKind;
 
 use super::media::{self, Input as _, Media, Record, stand};
 use crate::{
@@ -42,47 +43,9 @@ type Fields = (
     MediaShelf,
 );
 
-/// What the form is open for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Purpose {
-    /// One of the catalogue, whose shelf changes on its page.
-    Edit,
-    /// One enters the library: where the user stands with it.
-    Library,
-    /// One the catalogue does not have was seen to its end: how it went.
-    Done,
-}
-
-impl Purpose {
-    /// Why one would be added to `shelf`.
-    pub fn of(shelf: MediaShelf) -> Self {
-        match shelf {
-            MediaShelf::Done => Self::Done,
-            _ => Self::Library,
-        }
-    }
-
-    /// What the dialog says it does.
-    pub fn action<M: Media>(self) -> String {
-        let (one, _) = M::GROUP.names();
-        match self {
-            Self::Edit => format!("Editar {one}"),
-            Self::Library => "Adicionar à Biblioteca".into(),
-            Self::Done => format!("Registrar {one} {}", M::GROUP.done().0),
-        }
-    }
-
-    fn save_label<M: Media>(self) -> String {
-        match self {
-            Self::Edit => "Salvar".into(),
-            Self::Library => "Adicionar à Biblioteca".into(),
-            Self::Done => format!("Registrar {}", M::GROUP.done().0),
-        }
-    }
-}
-
 pub struct MediaForm<M: Media> {
-    purpose: Purpose,
+    /// It is of the catalogue already, whose shelf changes on its page.
+    is_edit: bool,
     /// `None` until it is in the catalogue.
     id: Option<i64>,
     /// What is being added. Of one of the catalogue, what it is now counts, not this.
@@ -114,7 +77,7 @@ impl<M: Media> MediaForm<M> {
     pub fn edit(work: &M, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let shelf = work.data().shelf();
         Self::new(
-            Purpose::Edit,
+            true,
             Some(work.id()),
             work.data().clone(),
             shelf,
@@ -124,20 +87,19 @@ impl<M: Media> MediaForm<M> {
         )
     }
 
-    /// To add `input` to `shelf`, unless the user changes it.
+    /// To add `input` to `shelf`, until [`Self::stand`] says otherwise.
     pub fn add(
-        purpose: Purpose,
         input: M::Input,
         shelf: MediaShelf,
         on_back: OnBack,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new(purpose, None, input, shelf, Some(on_back), window, cx)
+        Self::new(false, None, input, shelf, Some(on_back), window, cx)
     }
 
     fn new(
-        purpose: Purpose,
+        is_edit: bool,
         id: Option<i64>,
         input: M::Input,
         shelf: MediaShelf,
@@ -182,11 +144,19 @@ impl<M: Media> MediaForm<M> {
                     true => "Ainda sai",
                     false => "Já acabou",
                 };
-                OneOf::new("Publicação", &[true, false], label, Some(is_ongoing))
+                OneOf::new(
+                    match M::KIND {
+                        MediaKind::Series => "Exibição",
+                        _ => "Publicação",
+                    },
+                    &[true, false],
+                    label,
+                    Some(is_ongoing),
+                )
             })
         });
         let mut form = Self {
-            purpose,
+            is_edit,
             id,
             is_typed,
             shelf,
@@ -256,20 +226,20 @@ impl<M: Media> MediaForm<M> {
 
     /// It is being added with the record of having seen it.
     fn is_done(&self) -> bool {
-        self.purpose != Purpose::Edit && self.shelf == MediaShelf::Done
+        !self.is_edit && self.shelf == MediaShelf::Done
     }
 
     /// The day the user began it is on screen, so what it says counts. Nobody has begun one that is
     /// still waiting; one being edited shows whatever it has, so that saving never drops a date unseen.
     fn asks_start(&self) -> bool {
-        self.purpose == Purpose::Edit || asks_start(self.shelf)
+        self.is_edit || asks_start(self.shelf)
     }
 
     /// What to save and, when it was already seen, how it went. Fails with what to tell the user.
     fn input(&mut self, cx: &mut Context<Self>) -> Result<(M::Input, Option<Record>), String> {
         let title = self.title.read(cx).value().trim().to_owned();
         if title.is_empty() {
-            return Err(format!("O {} precisa de um título.", M::GROUP.names().0));
+            return Err("Falta o título.".into());
         }
         let mut counts = Vec::new();
         for (_, count) in &self.counts {
@@ -306,11 +276,13 @@ impl<M: Media> MediaForm<M> {
         let total = M::total(&input);
         let fields = input.fields_mut();
         *fields.title = title;
-        *fields.progress = total.map_or(*fields.progress, |total| total.min(*fields.progress));
+        if let Some(progress) = fields.progress {
+            *progress = total.map_or(*progress, |total| total.min(*progress));
+        }
         if !self.is_done() {
             *fields.started_on = started_on;
             *fields.notes = notes;
-            if self.purpose != Purpose::Edit {
+            if !self.is_edit {
                 input.put_on(self.shelf);
             }
             return Ok((input, None));
@@ -338,7 +310,7 @@ impl<M: Media> MediaForm<M> {
         };
         let rating = record.as_ref().and_then(|record| record.rating);
         // What an edit changes, for its undo. A new one has nothing to go back to.
-        let before = (id.filter(|_| self.purpose == Purpose::Edit))
+        let before = (id.filter(|_| self.is_edit))
             .and_then(|id| M::find(AppState::get(cx), id))
             .map(|work| work.data().clone());
         self.saving = true;
@@ -429,7 +401,11 @@ impl<M: Media> MediaForm<M> {
         let button = Button::new("namesake")
             .glassy()
             .label(match is_done {
-                true => "Registrar nele".to_owned(),
+                true => format!(
+                    "Marcar {} como {}",
+                    M::GROUP.agree("esse", "essa"),
+                    M::GROUP.done().0
+                ),
                 false => format!("Ver {}", M::GROUP.names().0),
             })
             .on_click(move |_, window, cx| {
@@ -439,40 +415,32 @@ impl<M: Media> MediaForm<M> {
                     false => AppState::navigate(M::page(found.id()), cx),
                 }
             });
-        Some(namesake_warning(M::GROUP.names().0, button))
+        Some(namesake_warning(M::GROUP, button))
     }
 
-    /// Where it enters the library. One of the catalogue changes shelf on its page, not here.
-    fn standing(&self, cx: &mut Context<Self>) -> Div {
-        let form = cx.entity().downgrade();
-        let pick = move |shelf: MediaShelf, window: &mut Window, cx: &mut App| {
-            form.update(cx, |this, cx| {
-                this.shelf = shelf;
-                // The same field holds the review of one seen and a note about any other.
-                let hint = notes_hint::<M>(shelf == MediaShelf::Done);
-                (this.notes).update(cx, |notes, cx| notes.set_placeholder(hint, window, cx));
-                cx.notify();
-            })
-            .ok();
-        };
-        field(
-            "Em que pé você está com ele?",
-            standings::<M>(self.shelf, pick),
-        )
+    /// Where one being added goes. One of the catalogue changes shelf on its page, not here.
+    pub fn stand(&mut self, shelf: MediaShelf, window: &mut Window, cx: &mut Context<Self>) {
+        self.shelf = shelf;
+        // The same field holds the review of one seen and a note about any other.
+        let hint = notes_hint::<M>(shelf == MediaShelf::Done);
+        (self.notes).update(cx, |notes, cx| notes.set_placeholder(hint, window, cx));
+        cx.notify();
+    }
+
+    /// One found in a search has its name in the title of the dialog; a typed one, in a field.
+    pub fn name(&self) -> Option<SharedString> {
+        (self.id.is_some() || !self.is_typed).then(|| self.input.fields().title.clone().into())
     }
 
     /// One of the catalogue changes its art in the tab "Arte", where it is chosen by sight.
     fn asks_cover(&self) -> bool {
-        self.is_typed && self.purpose != Purpose::Edit
+        self.is_typed && !self.is_edit
     }
 
-    /// The title of the dialog that shows `form`. One found in a search has its name there; a typed one
-    /// has it in a field.
+    /// The title of the dialog that changes the one of `form`.
     pub fn title(form: &Entity<Self>, cx: &App) -> AnyElement {
-        let this = form.read(cx);
-        let name = (this.id.is_some() || !this.is_typed)
-            .then(|| this.shown(cx).fields().title.clone().into());
-        dialog_title(this.purpose.action::<M>(), name)
+        let name = form.read(cx).shown(cx).fields().title.clone();
+        dialog_title(format!("Editar {}", M::GROUP.names().0), Some(name.into()))
     }
 
     /// The buttons, for the foot of the dialog that shows `form`.
@@ -481,7 +449,10 @@ impl<M: Media> MediaForm<M> {
         let back = (this.on_back.clone())
             .filter(|_| this.id.is_none())
             .map(|back| back_to_search(this.saving, move |cx| back(cx)));
-        let label = this.purpose.save_label::<M>();
+        let label = match this.is_edit {
+            true => "Salvar",
+            false => "Adicionar",
+        };
         let form = form.clone();
         form_footer(back, label, this.saving, move |window, cx| {
             form.update(cx, |form, cx| form.save(window, cx));
@@ -502,14 +473,11 @@ impl<M: Media> Render for MediaForm<M> {
                 this.child(field("Título", InputField::new(&self.title)))
             })
             .children(self.namesake_line(cx))
-            .when(self.purpose == Purpose::Library, |this| {
-                this.child(self.standing(cx))
-            })
             .when(is_done, |this| {
                 this.child(self.rating.clone())
                     .child(playthrough_dates(&self.started_on, &self.finished_on))
             })
-            .when(self.is_typed, |this| {
+            .when(self.is_typed && !self.counts.is_empty(), |this| {
                 this.child(h_flex().gap_3().children(counts))
                     .children(self.ongoing.clone())
             })
@@ -601,7 +569,7 @@ pub fn standings<M: Media>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Purpose, asks_start, parse_count};
+    use super::{asks_start, parse_count};
     use crate::nav::MediaShelf;
 
     #[test]
@@ -615,14 +583,6 @@ mod tests {
             assert!(asks_start(shelf));
         }
         assert!(!asks_start(MediaShelf::Planning));
-    }
-
-    #[test]
-    fn one_already_seen_is_recorded_and_the_rest_enter_the_library() {
-        assert_eq!(Purpose::of(MediaShelf::Done), Purpose::Done);
-        for shelf in MediaShelf::CHOSEN {
-            assert_eq!(Purpose::of(shelf), Purpose::Library);
-        }
     }
 
     #[test]

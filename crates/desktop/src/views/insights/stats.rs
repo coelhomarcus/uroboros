@@ -1,5 +1,5 @@
-//! What the profile counts: what each year finished, and where the games, the anime, the manga and the
-//! comics stand now, whatever the year.
+//! What the profile counts: what each year finished, and where the games and each kind of media stand
+//! now, whatever the year.
 use super::year::{Done, Year};
 use crate::{
     nav::{Group, MediaShelf},
@@ -10,7 +10,9 @@ use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
 };
-use uroboros_shared::{Anime, Comic, Completion, GameInput, GameStatus, Library, Manga, MediaKind};
+use uroboros_shared::{
+    Anime, Comic, Completion, Film, GameInput, GameStatus, Library, Manga, MediaKind, Series,
+};
 
 #[derive(Default)]
 pub(super) struct Stats {
@@ -21,6 +23,8 @@ pub(super) struct Stats {
     pub anime: Year,
     pub manga: Year,
     pub comics: Year,
+    pub films: Year,
+    pub series: Year,
     /// The playthroughs of the year by how far they went, in the order of [`Completion::ALL`].
     pub completion: [usize; 3],
     pub backlog: usize,
@@ -29,9 +33,11 @@ pub(super) struct Stats {
     pub watch: Counted,
     pub reading: Counted,
     pub issues: Counted,
+    pub screenings: Counted,
+    pub viewing: Counted,
 }
 
-/// What the anime, the manga or the comics add up to in what they are counted by.
+/// What the anime, the manga and the rest add up to in what they are counted by.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Counted {
     /// Those seen or begun: what is only wanted is not of the collection yet.
@@ -49,7 +55,7 @@ pub(super) struct Counted {
 /// How long some anime, manga or comics are together.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(super) struct Length {
-    /// Episodes, chapters or issues.
+    /// Episodes, chapters or issues, and minutes of the films and the series.
     pub parts: u64,
     /// Of the light novels, whose chapters nobody counts.
     pub volumes: u64,
@@ -79,6 +85,8 @@ impl Stats {
         (stats.anime, stats.watch) = Self::count_media::<Anime>(library, year);
         (stats.manga, stats.reading) = Self::count_media::<Manga>(library, year);
         (stats.comics, stats.issues) = Self::count_media::<Comic>(library, year);
+        (stats.films, stats.screenings) = Self::count_media::<Film>(library, year);
+        (stats.series, stats.viewing) = Self::count_media::<Series>(library, year);
         stats
     }
 
@@ -88,6 +96,8 @@ impl Stats {
             Group::Anime => &self.anime,
             Group::Manga => &self.manga,
             Group::Comics => &self.comics,
+            Group::Films => &self.films,
+            Group::Series => &self.series,
         }
     }
 
@@ -97,6 +107,8 @@ impl Stats {
             MediaKind::Anime => &self.watch,
             MediaKind::Manga => &self.reading,
             MediaKind::Comic => &self.issues,
+            MediaKind::Film => &self.screenings,
+            MediaKind::Series => &self.viewing,
         }
     }
 
@@ -174,7 +186,7 @@ impl Stats {
                 MediaShelf::Current => current.push((work.updated_at(), work.id())),
                 MediaShelf::Planning => {
                     counted.wanted += 1;
-                    (counted.wanted_length).add(M::total(data), M::counts_volumes(data));
+                    (counted.wanted_length).add(M::length(data), M::counts_volumes(data));
                 }
                 _ => {}
             }
@@ -188,7 +200,7 @@ impl Stats {
                 && let Some(work) = works.get(&seen.work)
             {
                 let data = work.data();
-                counted.finish(seen.work, M::total(data), M::counts_volumes(data));
+                counted.finish(seen.work, M::length(data), M::counts_volumes(data));
             }
         }
         let done = seen.iter().filter_map(|seen| {
@@ -202,8 +214,8 @@ impl Stats {
                 kind: M::format(data).map(Cow::Owned),
                 makers: match M::KIND {
                     MediaKind::Anime => by.into_iter().collect(),
-                    // Written as one line, whoever wrote and whoever drew it.
-                    MediaKind::Manga | MediaKind::Comic => {
+                    // Written as one line, whoever wrote and whoever drew it, or directed it.
+                    MediaKind::Manga | MediaKind::Comic | MediaKind::Film | MediaKind::Series => {
                         by.map_or_else(Vec::new, |by| by.split(", ").collect())
                     }
                 },

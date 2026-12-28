@@ -7,7 +7,7 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, WindowExt as _, h_flex,
+    Disableable as _, Icon, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
     spinner::Spinner,
@@ -23,7 +23,8 @@ use crate::{
     state::{AppState, flatten},
     theme::{self, TypeScale as _, color},
     widgets::{
-        Glassy as _, Shape, artwork, choice, choices, empty_state, logo_choice, placeholder, tag,
+        Glassy as _, Shape, artwork, block_title, choices, empty_state, logo_choice, placeholder,
+        tag,
     },
 };
 
@@ -43,7 +44,7 @@ pub trait Finds: 'static {
     /// The site it starts on.
     fn usual(state: &AppState) -> Self::Source;
     /// The name of a site, and its logo when it has one here.
-    fn site(source: Self::Source) -> (Option<Logo>, &'static str);
+    fn site(source: Self::Source) -> (Logo, &'static str);
     fn search(
         api: Api,
         source: Self::Source,
@@ -96,13 +97,13 @@ impl Finds for Games {
         }
     }
 
-    fn site(provider: Provider) -> (Option<Logo>, &'static str) {
+    fn site(provider: Provider) -> (Logo, &'static str) {
         let logo = match provider {
             Provider::Igdb => Logo::Igdb,
             Provider::Vndb => Logo::Vndb,
             Provider::Steam => Logo::Steam,
         };
-        (Some(logo), format::provider(provider))
+        (logo, format::provider(provider))
     }
 
     async fn search(api: Api, provider: Provider, query: String) -> ApiResult<Vec<SearchResult>> {
@@ -145,6 +146,8 @@ impl Finds for Games {
 }
 
 type OnPick<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
+/// The rows of those of the catalogue called what was typed, or that a site found.
+type OnMine = Rc<dyn Fn(&str, &[i64], &mut App) -> Vec<AnyElement>>;
 type OnKnown = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 
 /// A button beside each result.
@@ -162,6 +165,8 @@ pub struct SearchPanel<F: Finds = Games> {
     pick: Pick<F::Found>,
     /// Takes the place of the pick in a result that is already in the catalogue.
     known: Option<(&'static str, OnKnown)>,
+    /// Shown over the results, which then leave them out.
+    mine: Option<OnMine>,
     /// The one of the catalogue the search is for, which may be picked again.
     of: Option<i64>,
     /// Asked while nothing is typed.
@@ -203,6 +208,7 @@ impl<F: Finds> SearchPanel<F> {
                 run: Rc::new(on_pick),
             },
             known: None,
+            mine: None,
             of: None,
             question: "O que você procura?".into(),
             search: None,
@@ -223,6 +229,15 @@ impl<F: Finds> SearchPanel<F> {
         on_known: impl Fn(i64, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.known = Some((label, Rc::new(on_known)));
+        self
+    }
+
+    /// Looks in the catalogue too, and shows what is there first.
+    pub fn with_mine(
+        mut self,
+        mine: impl Fn(&str, &[i64], &mut App) -> Vec<AnyElement> + 'static,
+    ) -> Self {
+        self.mine = Some(Rc::new(mine));
         self
     }
 
@@ -288,7 +303,73 @@ impl<F: Finds> SearchPanel<F> {
         cx.notify();
     }
 
+    /// Those of the catalogue, over what the sites answer. While they are there the rest is told in a
+    /// line, not in the middle of the dialog.
     fn results(&self, cx: &mut Context<Self>) -> AnyElement {
+        let found: Vec<F::Found> = match &self.results {
+            Results::Ready(_, found) => found.clone(),
+            _ => vec![],
+        };
+        let known: Vec<i64> = (found.iter())
+            .filter_map(|found| F::known(found, AppState::get(cx)))
+            .collect();
+        let query = self.input.read(cx).value().trim().to_owned();
+        let mine = (self.mine.clone())
+            .map(|mine| mine(&query, &known, cx))
+            .unwrap_or_default();
+        if mine.is_empty() {
+            return self.answers(cx);
+        }
+        let title = |text: &'static str| block_title(text).flex_none().pb_1();
+        let told = |text: String| {
+            div()
+                .py_2()
+                .text_step(theme::CAPTION)
+                .text_color(color(theme::MUTED))
+                .child(text)
+                .into_any_element()
+        };
+        let others: Vec<AnyElement> = match &self.results {
+            Results::Idle => vec![],
+            Results::Refused(what, why) => vec![told(format!("{what}. {why}"))],
+            Results::Failed(ApiError::NotConfigured(_)) => {
+                vec![told(F::missing_key(self.source(cx)))]
+            }
+            Results::Failed(error) => vec![told(format!("A busca não funcionou: {error}"))],
+            Results::Loading => (0..WAITING_ROWS)
+                .map(|index| waiting_row(index, F::SHAPE).into_any_element())
+                .collect(),
+            Results::Ready(asked, _) => {
+                let rows: Vec<AnyElement> = (found.iter().enumerate())
+                    .filter(|(_, found)| F::known(found, AppState::get(cx)).is_none())
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|(index, found)| self.row(index, found, cx))
+                    .collect();
+                match rows.is_empty() {
+                    true => vec![told(format!("Nada além disso. {}", F::try_instead()))],
+                    false => (F::caveat(*asked, &found).map(|text| told(text.into())))
+                        .into_iter()
+                        .chain(rows)
+                        .collect(),
+                }
+            }
+        };
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .pr(theme::SCROLL_GUTTER)
+            .child(title("No seu catálogo"))
+            .child(v_flex().flex_none().children(mine))
+            .when(!others.is_empty(), |this| {
+                this.child(title("Para adicionar").pt_4()).children(others)
+            })
+            .into_any_element()
+    }
+
+    /// What the sites answer, where the catalogue has nothing to show.
+    fn answers(&self, cx: &mut Context<Self>) -> AnyElement {
         match &self.results {
             Results::Idle => empty_state(
                 IconName::Search,
@@ -507,11 +588,7 @@ impl<F: Finds> Render for SearchPanel<F> {
                             F::SOURCES.iter().map(|&source| {
                                 let (logo, name) = F::site(source);
                                 let is_current = source == current;
-                                match logo {
-                                    Some(logo) => logo_choice(name, logo, name, is_current),
-                                    None => choice(name, name, is_current),
-                                }
-                                .on_click(cx.listener(
+                                logo_choice(name, logo, name, is_current).on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         this.source = Some(source);
                                         this.run(cx);
@@ -531,15 +608,6 @@ impl<F: Finds> Render for SearchPanel<F> {
                     .child(self.results(cx)),
             )
     }
-}
-
-/// Goes to the page of a game the search found in the catalogue.
-pub fn open_known(id: i64, window: &mut Window, cx: &mut App) {
-    // The search may be in a dialog, which would stay over the page.
-    if window.has_active_dialog(cx) {
-        window.close_dialog(cx);
-    }
-    AppState::open_game(id, cx);
 }
 
 fn known_game(result: &SearchResult, state: &AppState) -> Option<i64> {

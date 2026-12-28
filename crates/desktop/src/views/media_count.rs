@@ -55,7 +55,8 @@ impl Unit {
     /// What the user counts of it.
     pub fn of<M: Media>(data: &M::Input) -> Self {
         match M::KIND {
-            MediaKind::Anime => Self::Episodes,
+            // A film has nothing to count: nobody reads its unit.
+            MediaKind::Anime | MediaKind::Film | MediaKind::Series => Self::Episodes,
             MediaKind::Manga if M::counts_volumes(data) => Self::Volumes,
             MediaKind::Manga => Self::Chapters,
             MediaKind::Comic => Self::Issues,
@@ -143,6 +144,8 @@ struct Count {
     unit: Unit,
     progress: u32,
     total: Option<u32>,
+    /// The season and the episode that is, when the number alone does not say.
+    place: Option<(u32, u32)>,
     stand: Stand,
 }
 
@@ -177,6 +180,7 @@ impl Count {
             unit: Unit::of::<M>(data),
             progress: data.fields().progress,
             total: M::total(data),
+            place: M::place(data),
             stand: match data.shelf() {
                 MediaShelf::Current => Stand::Current,
                 MediaShelf::Paused | MediaShelf::Dropped => Stand::Stopped,
@@ -262,7 +266,9 @@ fn count_in<M: Media>(
     let Some(mut input) = M::find(AppState::get(cx), id).map(|work| work.data().clone()) else {
         return;
     };
-    *input.fields_mut().progress = to;
+    if let Some(progress) = input.fields_mut().progress {
+        *progress = to;
+    }
     if change.began_today {
         input.begin(Local::now().date_naive());
     }
@@ -451,10 +457,18 @@ impl Render for CountField {
         v_flex()
             .gap_1()
             .child(
-                div()
+                h_flex()
+                    .justify_between()
+                    .gap_2()
                     .text_step(theme::LABEL)
                     .text_color(color(theme::MUTED))
-                    .child(now.unit.title()),
+                    .child(now.unit.title())
+                    .children(now.place.map(|(season, episode)| {
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("Temporada {season}, episódio {episode}"))
+                    })),
             )
             .child(
                 h_flex()
@@ -580,6 +594,7 @@ mod tests {
 
     fn at(progress: u32, total: Option<u32>, stand: Stand) -> Count {
         Count {
+            place: None,
             unit: Unit::Chapters,
             progress,
             total,

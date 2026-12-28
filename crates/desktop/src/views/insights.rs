@@ -27,7 +27,7 @@ use crate::{
 };
 use stats::Stats;
 use std::rc::Rc;
-use uroboros_shared::{Anime, Comic, Manga, MediaKind};
+use uroboros_shared::{Anime, Comic, Film, Manga, MediaKind, Series};
 
 fn detail(s: impl Into<SharedString>) -> Div {
     div()
@@ -61,6 +61,11 @@ impl Grid {
     /// The width of a card over `n` columns, the gutters between them included.
     fn span(self, n: u8) -> Pixels {
         self.column * f32::from(n) + GUTTER * f32::from(n.saturating_sub(1))
+    }
+
+    /// Of two that share the row.
+    fn half(self) -> Pixels {
+        (self.span(3) - GUTTER) / 2.
     }
 }
 
@@ -110,6 +115,7 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
             .h(height)
     };
     let cards = |widths: &[Pixels]| row(widths.iter().map(|&width| block(width, CARD)));
+    let half = || block(grid.half(), super::up_next::SECTION_HEIGHT);
     centred(
         page(grid)
             .child(showcase::header(&me, None, cx))
@@ -117,11 +123,8 @@ pub fn loading(w: &mut Window, cx: &mut App) -> Div {
                 el.child(block(grid.span(3), friends::SECTION_HEIGHT))
             })
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
-            .child(row([
-                block(grid.span(1), super::up_next::SECTION_HEIGHT),
-                block(grid.span(1), super::up_next::SECTION_HEIGHT),
-                block(grid.span(1), super::up_next::SECTION_HEIGHT),
-            ]))
+            .child(row([half(), half()]))
+            .child(row([half(), half()]))
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(block(grid.span(3), super::up_next::SECTION_HEIGHT))
             .child(block(grid.span(3), screenshots::SECTION_HEIGHT))
@@ -140,7 +143,14 @@ fn years(library: &uroboros_shared::Library, today: i32) -> std::ops::RangeInclu
     let watched = (library.watched.iter()).filter_map(|entry| entry.data.finished_on);
     let read = (library.read.iter()).filter_map(|entry| entry.data.finished_on);
     let comics = (library.comic_reads.iter()).filter_map(|entry| entry.data.finished_on);
-    let dated = played.chain(watched).chain(read).chain(comics);
+    let films = (library.film_watches.iter()).filter_map(|entry| entry.data.finished_on);
+    let series = (library.series_watches.iter()).filter_map(|entry| entry.data.finished_on);
+    let dated = played
+        .chain(watched)
+        .chain(read)
+        .chain(comics)
+        .chain(films)
+        .chain(series);
     let (first, last) = dated.fold((today, today), |(first, last), date| {
         (first.min(date.year()), last.max(date.year()))
     });
@@ -232,6 +242,8 @@ fn year_cards(group: Group, s: &Stats, grid: Grid, cx: &App) -> [Div; 2] {
         }
         Group::Anime => MediaKind::Anime,
         Group::Manga => MediaKind::Manga,
+        Group::Films => MediaKind::Film,
+        Group::Series => MediaKind::Series,
     };
     let counted = s.counted(kind);
     [
@@ -264,7 +276,7 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
     });
     let s = stats.read(cx).clone();
     let grid = Grid::new(w);
-    let one = grid.span(1);
+    let (half, third) = (grid.half(), grid.span(1));
     let shown = w.use_keyed_state("stats-of", cx, |_, _| Group::Games);
     let group = *shown.read(cx);
     let told = s.year(group);
@@ -273,9 +285,13 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
         .children(friends::section(cx).map(|section| section.w(grid.span(3))))
         .child(showcase::now_playing(&s, cx).w(grid.span(3)))
         .child(row([
-            current::going_on::<Anime>(&s, cx).w(one),
-            current::going_on::<Manga>(&s, cx).w(one),
-            current::going_on::<Comic>(&s, cx).w(one),
+            current::going_on::<Anime>(&s, cx).w(third),
+            current::going_on::<Film>(&s, cx).w(third),
+            current::going_on::<Series>(&s, cx).w(third),
+        ]))
+        .child(row([
+            current::going_on::<Manga>(&s, cx).w(half),
+            current::going_on::<Comic>(&s, cx).w(half),
         ]))
         .child(super::up_next::section(cx).w(grid.span(3)))
         .child(awaited::section(cx).w(grid.span(3)))

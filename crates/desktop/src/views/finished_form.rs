@@ -75,7 +75,7 @@ impl FinishedForm {
             ..Default::default()
         };
         let game = Subject::Known(game.id, game.data.title.clone().into());
-        Self::open("Registrar jogo zerado", game, None, input, window, cx);
+        Self::open("Marcar como zerado", game, None, input, window, cx);
     }
 
     /// Starts from the dates and vote of an account. The user still reviews them, and nothing is
@@ -95,7 +95,7 @@ impl FinishedForm {
             Some(game) => Subject::Known(game.id, game.data.title.clone().into()),
             None => Subject::Account(Box::new(source.clone())),
         };
-        let form = Self::open("Registrar jogo zerado", game, None, input, window, cx);
+        let form = Self::open("Marcar como zerado", game, None, input, window, cx);
         form.update(cx, |form, _| {
             form.source = Some((source.platform, source.external_id.clone()));
         });
@@ -298,7 +298,7 @@ impl FinishedForm {
                         let game = finished.and_then(|id| AppState::get(cx).game(id));
                         let message = match game {
                             Some(game) => toast::Message::zerado(&game.data, rating),
-                            None => "Zerado registrado".into(),
+                            None => "Marcado como zerado".into(),
                         };
                         toast::finished(message, window, cx);
                     }
@@ -315,7 +315,7 @@ impl FinishedForm {
         let saving = this.saving;
         let label = match this.entry_id {
             Some(_) => "Salvar",
-            None => "Registrar zerado",
+            None => "Marcar como zerado",
         };
         let form = form.clone();
         form_footer(None, label, saving, move |window, cx| {

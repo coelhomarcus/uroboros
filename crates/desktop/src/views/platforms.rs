@@ -129,8 +129,8 @@ impl Join {
             Self::Add(GameStatus::Paused) => "Pôr em pausados",
             Self::Add(GameStatus::Dropped) => "Pôr em largados",
             Self::Add(_) => "Pôr no backlog",
-            Self::Finish => "Registrar como zerado",
-            Self::Which => "Qual registro é?",
+            Self::Finish => "Marcar como zerado",
+            Self::Which => "Qual das vezes é essa?",
             Self::Link => "Vincular ao jogo do catálogo",
         }
     }

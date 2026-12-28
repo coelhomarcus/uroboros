@@ -58,6 +58,19 @@ pub fn logo_choice(
         .hint(name)
 }
 
+/// One of [`choices`] led by its icon.
+pub fn icon_choice(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    label: impl Into<SharedString>,
+    selected: bool,
+) -> Stateful<Div> {
+    bare_choice(id, selected)
+        .gap_1p5()
+        .child(Icon::new(icon).size_4())
+        .child(label.into())
+}
+
 /// The logo of a [`logo_choice`], as large as the text of the others.
 const LOGO_CHOICE: Pixels = px(18.);
 

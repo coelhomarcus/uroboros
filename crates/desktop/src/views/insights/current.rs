@@ -1,5 +1,5 @@
-//! "Assistindo", "Lendo mangás" and "Lendo quadrinhos": what is going on now, side by side under the
-//! games, each a row of covers with how far the user is, the latest touched first.
+//! What is being watched and read now, two kinds side by side under the games, each a row of covers with
+//! how far the user is, the latest touched first.
 use super::{Stats, detail};
 use crate::{
     format,
@@ -28,8 +28,9 @@ struct Shown {
     title: String,
     cover_url: Option<String>,
     explicit: bool,
-    /// "12/28", or the count alone when nobody knows how many there are.
-    progress: String,
+    /// "12/28", or the count alone when nobody knows how many there are. `None` of what has one part
+    /// only.
+    progress: Option<String>,
     /// The same, said whole under the pointer.
     said: String,
     /// The episode that airs next, or that aired and was not watched.
@@ -85,8 +86,11 @@ pub(super) fn going_on<M: Media>(stats: &Stats, cx: &mut App) -> Div {
                 title: data.title.clone(),
                 cover_url: data.cover_url.cloned(),
                 explicit: data.cover_explicit,
-                progress: progress(data.progress, total),
-                said: Unit::of::<M>(input).progress(data.progress, total),
+                progress: (total != Some(1)).then(|| progress(data.progress, total)),
+                said: match total {
+                    Some(1) => MediaShelf::Current.title(M::KIND).to_owned(),
+                    _ => Unit::of::<M>(input).progress(data.progress, total),
+                },
                 next: (M::KIND == MediaKind::Anime)
                     .then(|| next(state.anime(id)?, state))
                     .flatten(),
@@ -95,8 +99,10 @@ pub(super) fn going_on<M: Media>(stats: &Stats, cx: &mut App) -> Div {
         })
         .collect();
     let title = match M::KIND {
-        MediaKind::Anime => "Assistindo",
-        // Two of the three are read: each says which.
+        // Some are watched and some are read: each says which.
+        MediaKind::Anime => "Assistindo animes",
+        MediaKind::Film => "Assistindo filmes",
+        MediaKind::Series => "Assistindo séries",
         MediaKind::Manga => "Lendo mangás",
         MediaKind::Comic => "Lendo quadrinhos",
     };
@@ -104,7 +110,8 @@ pub(super) fn going_on<M: Media>(stats: &Stats, cx: &mut App) -> Div {
         M::GROUP,
         title,
         format!(
-            "Um {one} entra aqui ao ir para “{}”.",
+            "{} {one} entra aqui ao ir para “{}”.",
+            M::GROUP.agree("Um", "Uma"),
             MediaShelf::Current.title(M::KIND)
         ),
         M::on_shelf(MediaShelf::Current),
@@ -134,7 +141,7 @@ fn section(
         .child(div().flex_1())
         .when(count > 0, |el| {
             el.child(
-                // Three share the row: its name would not fit beside the title in a small window.
+                // Others share the row: its name would not fit beside the title in a small window.
                 widgets::icon_only(Button::new(title).glassy(), IconName::ArrowRight, 28.)
                     .tooltip("Ver todos")
                     .on_click(move |_, _, cx| AppState::navigate(shelf, cx)),
@@ -186,9 +193,8 @@ fn cover(group: Group, shown: Shown, cx: &mut App) -> impl IntoElement + use<> {
         .font_weight(FontWeight::BOLD)
         .text_color(color(theme::STRONG))
     };
-    let badge = pill()
-        .top_1p5()
-        .child(div().truncate().child(shown.progress));
+    let badge =
+        (shown.progress).map(|progress| pill().top_1p5().child(div().truncate().child(progress)));
     let said = match &shown.next {
         Some(next) => format!("{} · {} · {}", shown.title, shown.said, next.said),
         None => format!("{} · {}", shown.title, shown.said),
@@ -229,7 +235,7 @@ fn cover(group: Group, shown: Shown, cx: &mut App) -> impl IntoElement + use<> {
             COVER,
             cx,
         ))
-        .child(badge)
+        .children(badge)
         .children(next)
         .on_click(move |_, _, cx| AppState::navigate(opens, cx))
 }

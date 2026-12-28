@@ -6,8 +6,9 @@
 use std::cmp::Reverse;
 
 use uroboros_shared::{
-    Anime, ChosenArtwork, Collection, Comic, ComicReadEntry, FinishedEntry, GalleryImage,
-    GalleryOwner, Game, Library, Manga, Platform, PlatformGame, ReadEntry, WatchEntry,
+    Anime, ChosenArtwork, Collection, Comic, ComicReadEntry, Film, FilmWatchEntry, FinishedEntry,
+    GalleryImage, GalleryOwner, Game, Library, Manga, Platform, PlatformGame, ReadEntry, Series,
+    SeriesWatchEntry, WatchEntry,
 };
 
 #[derive(Debug, Clone)]
@@ -60,6 +61,20 @@ pub enum Edit {
     /// A new read: the server also takes its comic off its shelf and starts its count over.
     ComicReadCreated(ComicReadEntry),
     ComicReadRemoved(i64),
+    Film(Box<Film>),
+    /// Its watches and images go with it.
+    FilmRemoved(i64),
+    FilmWatch(FilmWatchEntry),
+    /// A new watch: the server also takes its film off its shelf.
+    FilmWatchCreated(FilmWatchEntry),
+    FilmWatchRemoved(i64),
+    Series(Box<Series>),
+    /// Its watches and images go with it.
+    SeriesRemoved(i64),
+    SeriesWatch(SeriesWatchEntry),
+    /// A new watch: the server also takes its series off its shelf and starts its count over.
+    SeriesWatchCreated(SeriesWatchEntry),
+    SeriesWatchRemoved(i64),
 }
 
 impl Edit {
@@ -82,9 +97,33 @@ impl From<Comic> for Edit {
     }
 }
 
+impl From<Film> for Edit {
+    fn from(film: Film) -> Self {
+        Self::Film(Box::new(film))
+    }
+}
+
+impl From<Series> for Edit {
+    fn from(series: Series) -> Self {
+        Self::Series(Box::new(series))
+    }
+}
+
 impl From<ComicReadEntry> for Edit {
     fn from(entry: ComicReadEntry) -> Self {
         Self::ComicRead(entry)
+    }
+}
+
+impl From<FilmWatchEntry> for Edit {
+    fn from(entry: FilmWatchEntry) -> Self {
+        Self::FilmWatch(entry)
+    }
+}
+
+impl From<SeriesWatchEntry> for Edit {
+    fn from(entry: SeriesWatchEntry) -> Self {
+        Self::SeriesWatch(entry)
     }
 }
 
@@ -315,6 +354,41 @@ pub fn apply(library: &mut Library, edit: Edit) {
             put_comic_read(library, entry);
         }
         Edit::ComicReadRemoved(id) => library.comic_reads.retain(|entry| entry.id != id),
+        Edit::Film(film) => put_film(library, *film),
+        Edit::FilmRemoved(id) => {
+            library.films.retain(|film| film.id != id);
+            (library.film_watches).retain(|entry| entry.data.film_id != id);
+            (library.gallery).retain(|image| image.owner != GalleryOwner::Film(id));
+        }
+        Edit::FilmWatch(entry) => put_film_watch(library, entry),
+        Edit::FilmWatchCreated(entry) => {
+            if let Some(film) =
+                (library.films.iter_mut()).find(|film| film.id == entry.data.film_id)
+            {
+                film.data.status = None;
+                film.data.started_on = None;
+            }
+            put_film_watch(library, entry);
+        }
+        Edit::FilmWatchRemoved(id) => library.film_watches.retain(|entry| entry.id != id),
+        Edit::Series(series) => put_series(library, *series),
+        Edit::SeriesRemoved(id) => {
+            library.series.retain(|series| series.id != id);
+            (library.series_watches).retain(|entry| entry.data.series_id != id);
+            (library.gallery).retain(|image| image.owner != GalleryOwner::Series(id));
+        }
+        Edit::SeriesWatch(entry) => put_series_watch(library, entry),
+        Edit::SeriesWatchCreated(entry) => {
+            if let Some(series) =
+                (library.series.iter_mut()).find(|series| series.id == entry.data.series_id)
+            {
+                series.data.status = None;
+                series.data.started_on = None;
+                series.data.progress = 0;
+            }
+            put_series_watch(library, entry);
+        }
+        Edit::SeriesWatchRemoved(id) => library.series_watches.retain(|entry| entry.id != id),
     }
 }
 
@@ -326,6 +400,26 @@ fn put_comic(library: &mut Library, comic: Comic) {
     let new = key(&comic);
     let at = all.partition_point(|other| key(other) < new);
     all.insert(at, comic);
+}
+
+/// The server orders the films by title.
+fn put_film(library: &mut Library, film: Film) {
+    let all = &mut library.films;
+    all.retain(|other| other.id != film.id);
+    let key = |film: &Film| (film.data.title.to_lowercase(), film.id);
+    let new = key(&film);
+    let at = all.partition_point(|other| key(other) < new);
+    all.insert(at, film);
+}
+
+/// The server orders the series by title.
+fn put_series(library: &mut Library, series: Series) {
+    let all = &mut library.series;
+    all.retain(|other| other.id != series.id);
+    let key = |series: &Series| (series.data.title.to_lowercase(), series.id);
+    let new = key(&series);
+    let at = all.partition_point(|other| key(other) < new);
+    all.insert(at, series);
 }
 
 /// The server orders the manga by title.
@@ -358,6 +452,34 @@ fn put_comic_read(library: &mut Library, entry: ComicReadEntry) {
     read.retain(|other| other.id != entry.id);
     read.push(entry);
     read.sort_by_key(|entry| {
+        (
+            Reverse(entry.data.finished_on),
+            Reverse(entry.data.started_on),
+            Reverse(entry.id),
+        )
+    });
+}
+
+/// The latest watched first.
+fn put_film_watch(library: &mut Library, entry: FilmWatchEntry) {
+    let watched = &mut library.film_watches;
+    watched.retain(|other| other.id != entry.id);
+    watched.push(entry);
+    watched.sort_by_key(|entry| {
+        (
+            Reverse(entry.data.finished_on),
+            Reverse(entry.data.started_on),
+            Reverse(entry.id),
+        )
+    });
+}
+
+/// The latest watched first.
+fn put_series_watch(library: &mut Library, entry: SeriesWatchEntry) {
+    let watched = &mut library.series_watches;
+    watched.retain(|other| other.id != entry.id);
+    watched.push(entry);
+    watched.sort_by_key(|entry| {
         (
             Reverse(entry.data.finished_on),
             Reverse(entry.data.started_on),

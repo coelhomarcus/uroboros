@@ -12,20 +12,21 @@ use uroboros_shared::{
 
 use super::media::{self, Media, Record, Seen, Sorts, Text};
 use crate::{
-    api::{Api, ApiError, ApiResult},
+    api::{Api, ApiError, ApiResult, OnSites},
     edit::Edit,
     format,
     nav::{Group, MediaShelf, Route},
     state::{AppState, remove_manga},
 };
 
-media::input!(MangaInput, MangaStatus, Reading, |data| {
+media::input!(MangaInput, MangaStatus, Reading, progress, |data| {
     title_romaji: data.title_romaji.as_ref(),
     title_native: data.title_native.as_ref(),
     genres: &data.genres,
     anilist_id: data.anilist_id,
     mal_id: data.mal_id,
     comicvine_id: None,
+    tmdb_id: None,
 });
 
 static TEXT: Text = Text {
@@ -35,8 +36,8 @@ static TEXT: Text = Text {
     name_it: "Nome do mangá",
     finds: "Ela traz light novels, manhwas e manhuas também.",
     no_catalogue: "Procure um no AniList, light novels também, e diga onde ele está para você.",
-    how_done: "Um mangá entra aqui quando você registra que o leu até o fim, na página dele.",
-    never_done: "Você ainda não registrou que leu este mangá.",
+    how_done: "Um mangá entra aqui quando você o marca como lido.",
+    never_done: "Você ainda não marcou este mangá como lido.",
     done_again: "Leu de novo",
     begin_again: "Ler novamente",
     records: ("registro de leitura", "registros de leitura"),
@@ -189,11 +190,11 @@ impl Media for Manga {
         Ok((found.iter().map(|one| (one.source, one.input()))).collect())
     }
 
-    async fn look_up(api: Api, source: MediaSource, id: i64) -> ApiResult<MangaInput> {
-        let found = match source {
-            MediaSource::Anilist => api.anilist_manga(id).await,
-            MediaSource::Mal => api.mal_manga(id).await,
-            MediaSource::ComicVine => Err(ApiError::NotFound),
+    async fn look_up(api: Api, on: OnSites) -> ApiResult<MangaInput> {
+        let found = match on.source() {
+            Some((MediaSource::Anilist, id)) => api.anilist_manga(id).await,
+            Some((MediaSource::Mal, id)) => api.mal_manga(id).await,
+            _ => Err(ApiError::NotFound),
         };
         found.as_ref().map(MangaResult::input).map_err(Clone::clone)
     }

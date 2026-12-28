@@ -35,7 +35,11 @@ pub fn render<M: Media>(id: i64, window: &mut Window, cx: &mut App) -> AnyElemen
     let Some(work) = M::find(state, id).cloned() else {
         return empty_state(
             M::GROUP.icon(),
-            format!("{} não encontrado", M::TEXT.name),
+            format!(
+                "{} não {}",
+                M::TEXT.name,
+                M::GROUP.agree("encontrado", "encontrada")
+            ),
             "Ele pode ter saído do catálogo.",
         )
         .into_any_element();
@@ -124,7 +128,7 @@ fn action<M: Media>(work: &M, times: usize) -> Div {
     let record = action_button(Button::new("record").glassy())
         .icon(IconName::CircleCheck)
         .label(match times {
-            0 => format!("Registrar {}", M::GROUP.done().0),
+            0 => format!("Marcar como {}", M::GROUP.done().0),
             _ => M::TEXT.done_again.to_owned(),
         })
         .on_click(move |_, window, cx| WatchForm::open_new(&recorded, window, cx));
@@ -166,12 +170,11 @@ fn synopsis<M: Media>(
     }
     // Where it came from is where the synopsis would have come from.
     let text = match data.source() {
-        Some((source, _)) => format!(
-            "O {} não tem sinopse deste {}.",
-            media::site(source).1,
-            M::GROUP.names().0
+        Some((source, _)) => format!("O {} não tem a sinopse.", media::site(source).1),
+        None => format!(
+            "Sem sinopse: foi {} só pelo nome.",
+            M::GROUP.agree("adicionado", "adicionada")
         ),
-        None => "Sem sinopse: foi adicionado só pelo nome.".into(),
     };
     translation::Readable {
         text,
@@ -187,7 +190,7 @@ fn history<M: Media>(work: &M, entries: &[Seen]) -> Div {
             .text_step(theme::BODY)
             .text_color(color(theme::MUTED))
             .child(match work.data().shelf() {
-                MediaShelf::Current => "Quando chegar ao fim, registre aqui como foi.",
+                MediaShelf::Current => "Quando chegar ao fim, conte aqui como foi.",
                 _ => M::TEXT.never_done,
             })
     } else {
@@ -329,7 +332,7 @@ fn facts<M: Media>(input: &M::Input) -> Div {
                 .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
                 .child(format!(
-                    "Adicionado só pelo nome. “Editar {}”, na engrenagem, busca os dados dele no {}.",
+                    "Adicionado só pelo nome. “Editar {}”, na engrenagem, busca os dados no {}.",
                     M::GROUP.names().0,
                     media::sites::<M>()
                 )),

@@ -1,5 +1,5 @@
-//! The anime, the manga or the comics: the whole catalogue of them on one page, as a wall of covers,
-//! laid out as the diary of the games. Its tabs are the shelves.
+//! The anime, the manga, the comics, the films or the series: the whole catalogue of them on one page,
+//! as a wall of covers, laid out as the diary of the games. Its tabs are the shelves.
 
 use std::{cmp::Reverse, collections::HashMap, marker::PhantomData};
 
@@ -18,21 +18,22 @@ use crate::{
     nav::{MediaShelf, Route},
     state::{AppState, Phase},
     views::{
-        add_media::AddMedia,
+        add,
         game_form::text_input,
         page_head,
-        record_media::RecordMedia,
         tiles::{self, Group, Head, PAGE_PADDING, Tile},
     },
     widgets::{Button, Glassy as _, empty_state, layout_toggle, sort_menu, tab, tab_bar},
 };
 
-/// The shelf in sight, when the page of the anime, the manga or the comics is on one.
+/// The shelf in sight, when the page of the anime, the manga and the rest is on one.
 pub fn shelf_in_sight(cx: &App) -> Option<MediaShelf> {
     match AppState::get(cx).route {
-        Route::AnimeShelf(shelf) | Route::MangaShelf(shelf) | Route::ComicShelf(shelf) => {
-            Some(shelf)
-        }
+        Route::AnimeShelf(shelf)
+        | Route::MangaShelf(shelf)
+        | Route::ComicShelf(shelf)
+        | Route::FilmShelf(shelf)
+        | Route::SeriesShelf(shelf) => Some(shelf),
         _ => None,
     }
 }
@@ -167,7 +168,7 @@ impl<M: Media> MediaWall<M> {
             .child(layout_toggle(cx));
         page_head::layout(
             shelves::<M>(shelf, counts),
-            Some(action::<M>(cx)),
+            Some(action(cx)),
             page_head::filters(left, right),
         )
     }
@@ -175,10 +176,11 @@ impl<M: Media> MediaWall<M> {
     fn nothing(&self, shelf: Option<MediaShelf>, cx: &mut Context<Self>) -> Div {
         let state = AppState::get(cx);
         let name = M::GROUP.names().0;
+        let (none, a, its) = M::GROUP.agree(("Nenhum", "um", "dele"), ("Nenhuma", "uma", "dela"));
         if M::all(&state.library).is_empty() {
             return empty_state(
                 M::GROUP.icon(),
-                format!("Nenhum {name} ainda"),
+                format!("{none} {name} ainda"),
                 M::TEXT.no_catalogue,
             )
             .child(
@@ -187,14 +189,14 @@ impl<M: Media> MediaWall<M> {
                     .mt_2()
                     .icon(IconName::Plus)
                     .label(format!("Adicionar {name}"))
-                    .on_click(|_, window, cx| AddMedia::<M>::open(None, window, cx)),
+                    .on_click(|_, window, cx| add::open_in_sight(window, cx)),
             );
         }
         if !self.search.read(cx).value().trim().is_empty() {
             return empty_state(
                 IconName::Search,
                 "Nada encontrado",
-                format!("Nenhum {name} daqui tem esse nome."),
+                format!("{none} {name} daqui tem esse nome."),
             )
             .child(
                 Button::new("clear-search")
@@ -209,13 +211,13 @@ impl<M: Media> MediaWall<M> {
         }
         let (title, text) = match shelf {
             Some(MediaShelf::Done) => (
-                format!("Nenhum {name} {}", M::GROUP.done().0),
+                format!("{none} {name} {}", M::GROUP.done().0),
                 M::TEXT.how_done.to_owned(),
             ),
             Some(shelf) => (
                 shelf.title(M::KIND).to_owned(),
                 format!(
-                    "Nenhum {name} está aqui agora. A situação de um {name} muda na página dele."
+                    "{none} {name} está aqui agora. A situação de {a} {name} muda na página {its}."
                 ),
             ),
             None => ("Nada aqui".to_owned(), String::new()),
@@ -314,18 +316,15 @@ fn done_groups<M: Media>(
         .collect()
 }
 
-/// What the page leads with, at the right of its tabs, as the diary does: recording where one stands,
-/// starting from the shelf in sight.
-fn action<M: Media>(cx: &App) -> AnyElement {
+/// What the page leads with, at the right of its tabs, as the diary does.
+fn action(cx: &App) -> AnyElement {
     let is_ready = AppState::get(cx).phase == Phase::Ready;
-    Button::new("record-media")
+    Button::new("add-media")
         .accented()
-        .icon(IconName::NotebookPen)
-        .label("Registrar")
+        .icon(IconName::Plus)
+        .label("Adicionar")
         .disabled(!is_ready)
-        .on_click(|_, window, cx| {
-            RecordMedia::<M>::open(shelf_in_sight(cx), window, cx);
-        })
+        .on_click(|_, window, cx| add::open_in_sight(window, cx))
         .into_any_element()
 }
 
@@ -347,7 +346,9 @@ fn shelves<M: Media>(current: Option<MediaShelf>, counts: &[(Option<MediaShelf>,
                 active = Some(index);
             }
             index += 1;
-            let title = shelf.map_or("Todos", |shelf| shelf.title(M::KIND));
+            let title = shelf.map_or(M::GROUP.agree("Todos", "Todas"), |shelf| {
+                shelf.title(M::KIND)
+            });
             let target = shelf.map_or(M::HOME, M::on_shelf);
             Some(
                 tab(title, None, title, Some(count.to_string()), is_current)

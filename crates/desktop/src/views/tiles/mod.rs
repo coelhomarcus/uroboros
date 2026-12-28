@@ -207,6 +207,8 @@ pub enum Medium {
     Anime,
     Manga,
     Comic,
+    Film,
+    Series,
 }
 
 impl From<MediaKind> for Medium {
@@ -215,6 +217,8 @@ impl From<MediaKind> for Medium {
             MediaKind::Anime => Self::Anime,
             MediaKind::Manga => Self::Manga,
             MediaKind::Comic => Self::Comic,
+            MediaKind::Film => Self::Film,
+            MediaKind::Series => Self::Series,
         }
     }
 }
@@ -225,22 +229,45 @@ impl Medium {
             Self::Anime => (IconName::Tv, "Anime"),
             Self::Manga => (IconName::BookOpen, "Mangá"),
             Self::Comic => (IconName::BookImage, "Quadrinho"),
+            Self::Film => (IconName::Film, "Filme"),
+            Self::Series => (IconName::MonitorPlay, "Série"),
         }
     }
 
     /// Seen to its end.
     fn done(self) -> &'static str {
         match self {
-            Self::Anime => "Assistido",
+            Self::Anime | Self::Film => "Assistido",
+            Self::Series => "Assistida",
             Self::Manga | Self::Comic => "Lido",
         }
     }
 
-    fn columns(self) -> [&'static str; 2] {
+    /// What [`Media::format`] says of it.
+    fn kind(self) -> &'static str {
         match self {
-            Self::Anime => ["Episódios", "Assistido em"],
-            Self::Manga => ["Capítulos", "Lido em"],
-            Self::Comic => ["Edições", "Lido em"],
+            Self::Anime | Self::Manga => "Formato",
+            Self::Comic => "Editora",
+            Self::Film => "Produção",
+            Self::Series => "Canal",
+        }
+    }
+
+    /// What it is counted by. `None` of a film, which has nothing to count.
+    fn parts(self) -> Option<&'static str> {
+        match self {
+            Self::Anime | Self::Series => Some("Episódios"),
+            Self::Manga => Some("Capítulos"),
+            Self::Comic => Some("Edições"),
+            Self::Film => None,
+        }
+    }
+
+    fn done_on(self) -> &'static str {
+        match self {
+            Self::Anime | Self::Film => "Assistido em",
+            Self::Series => "Assistida em",
+            Self::Manga | Self::Comic => "Lido em",
         }
     }
 }

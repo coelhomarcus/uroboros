@@ -50,8 +50,8 @@ pub fn section(cx: &mut App) -> Div {
                     .text_step(theme::CAPTION)
                     .text_color(color(theme::MUTED))
                     .child(
-                        "Elas entram pela engrenagem da página de um jogo, anime, mangá ou \
-                         quadrinho, ou arrastando imagens até ela.",
+                        "Elas entram pela engrenagem da página de cada um, ou arrastando \
+                         imagens até ela.",
                     ),
             )
             .into_any_element()

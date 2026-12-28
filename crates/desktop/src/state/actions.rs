@@ -3,7 +3,8 @@
 use gpui_kit::{App, Window};
 use uroboros_shared::{
     AddPlatformGame, GalleryOwner, GameInput, GameLink, HidePlatformGame, LogoPlace, MediaKind,
-    Platform, PlatformGame, RemovedAnime, RemovedComic, RemovedGame, RemovedManga,
+    Platform, PlatformGame, RemovedAnime, RemovedComic, RemovedFilm, RemovedGame, RemovedManga,
+    RemovedSeries,
 };
 
 use super::{AppState, flatten, notify_error};
@@ -58,7 +59,7 @@ pub fn save_media<T, F>(
     F: Future<Output = ApiResult<T>> + Send + 'static,
 {
     let started = AppState::global(cx).update(cx, |state, cx| {
-        let started = state.saving_media.insert((kind, id));
+        let started = state.start_saving(kind, id);
         cx.notify();
         started
     });
@@ -67,7 +68,7 @@ pub fn save_media<T, F>(
     }
     submit(window, cx, request, move |result, window, cx| {
         AppState::global(cx).update(cx, |state, cx| {
-            state.saving_media.remove(&(kind, id));
+            state.done_saving(kind, id);
             cx.notify();
         });
         done(result, window, cx);
@@ -329,6 +330,103 @@ pub fn remove_comic(id: i64, window: &mut Window, cx: &mut App) {
                         let gallery = removed.gallery.into_iter().map(Edit::from);
                         Ok(std::iter::once(Edit::from(removed.comic))
                             .chain(read)
+                            .chain(gallery)
+                            .collect::<Vec<_>>())
+                    },
+                );
+            };
+            toast::success_with_undo(told, undo, window, cx);
+        },
+    );
+}
+
+/// Removes a film from the catalogue, and lets the user take it back while the toast is there, with
+/// its watches and images.
+pub fn remove_film(id: i64, window: &mut Window, cx: &mut App) {
+    let state = AppState::get(cx);
+    let Some(film) = state.film(id).cloned() else {
+        return;
+    };
+    let watched = state.film_watches_of(id).cloned().collect();
+    let gallery = state.images_of(GalleryOwner::Film(id));
+    let told = toast::Message::about(film.data.title.clone(), "Filme removido");
+    let removed = RemovedFilm {
+        film,
+        watched,
+        gallery,
+    };
+    submit(
+        window,
+        cx,
+        move |api| async move { api.delete_film(id).await },
+        move |result, window, cx| {
+            if result.is_err() {
+                return;
+            }
+            AppState::leave_media(Route::FilmPage(id), cx);
+            AppState::global(cx)
+                .update(cx, |state, cx| state.apply(vec![Edit::FilmRemoved(id)], cx));
+            let undo = move |window: &mut Window, cx: &mut App| {
+                let removed = removed.clone();
+                change(
+                    window,
+                    cx,
+                    "Filme de volta ao catálogo",
+                    move |api| async move {
+                        api.restore_film(&removed).await?;
+                        let watched = removed.watched.into_iter().map(Edit::FilmWatch);
+                        let gallery = removed.gallery.into_iter().map(Edit::from);
+                        Ok(std::iter::once(Edit::from(removed.film))
+                            .chain(watched)
+                            .chain(gallery)
+                            .collect::<Vec<_>>())
+                    },
+                );
+            };
+            toast::success_with_undo(told, undo, window, cx);
+        },
+    );
+}
+
+/// Removes a series from the catalogue, and lets the user take it back while the toast is there, with
+/// its watches and images.
+pub fn remove_series(id: i64, window: &mut Window, cx: &mut App) {
+    let state = AppState::get(cx);
+    let Some(series) = state.series(id).cloned() else {
+        return;
+    };
+    let watched = state.series_watches_of(id).cloned().collect();
+    let gallery = state.images_of(GalleryOwner::Series(id));
+    let told = toast::Message::about(series.data.title.clone(), "Série removida");
+    let removed = RemovedSeries {
+        series,
+        watched,
+        gallery,
+    };
+    submit(
+        window,
+        cx,
+        move |api| async move { api.delete_series(id).await },
+        move |result, window, cx| {
+            if result.is_err() {
+                return;
+            }
+            AppState::leave_media(Route::SeriesPage(id), cx);
+            AppState::global(cx).update(cx, |state, cx| {
+                state.apply(vec![Edit::SeriesRemoved(id)], cx)
+            });
+            let undo = move |window: &mut Window, cx: &mut App| {
+                let removed = removed.clone();
+                change(
+                    window,
+                    cx,
+                    "Série de volta ao catálogo",
+                    move |api| async move {
+                        api.restore_series(&removed).await?;
+                        let watched = removed.watched.into_iter().map(Edit::SeriesWatch);
+                        let gallery = removed.gallery.into_iter().map(Edit::from);
+                        Ok(std::iter::once(Edit::from(removed.series))
+                            .chain(watched)
                             .chain(gallery)
                             .collect::<Vec<_>>())
                     },

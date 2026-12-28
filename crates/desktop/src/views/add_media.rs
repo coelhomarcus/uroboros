@@ -1,173 +1,157 @@
-//! Dialog to add an anime, a manga or a comic to the catalogue, as that of a game
-//! ([`super::add_game`]): found in a search, which fills everything in, or typed by hand.
+//! What the dialog that adds ([`super::add`]) needs to add an anime, a manga, a comic and the rest.
 
-use std::rc::Rc;
+use std::{cmp::Reverse, rc::Rc};
 
-use gpui_kit::component::{WindowExt as _, input::InputState, v_flex};
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::MediaSource;
 
-use super::media::{self, Input as _, Media};
+use super::media::{self, Input as _, Media, stand};
 use crate::{
-    nav::MediaShelf,
+    format,
+    nav::{Group, MediaShelf},
     state::AppState,
-    theme,
+    toast,
     views::{
-        add_game::type_it_footer,
-        game_form::text_input,
-        media_form::{MediaForm, Purpose},
+        add::{Adds, Mine},
+        media_form::{MediaForm, standings},
         media_search::Works,
-        search_panel::SearchPanel,
         watch_form::WatchForm,
     },
-    widgets::{dialog_body_height, dialog_title, open_form_dialog},
+    widgets::poster,
 };
 
-pub struct AddMedia<M: Media> {
-    purpose: Purpose,
-    query: Entity<InputState>,
-    search: Entity<SearchPanel<Works<M>>>,
-    /// Where it goes, unless the user changes it.
-    shelf: MediaShelf,
-    /// Takes the place of the search once there is one to fill in.
-    form: Option<Entity<MediaForm<M>>>,
-}
+impl<M: Media> Adds for Works<M> {
+    type Standing = MediaShelf;
+    type New = M::Input;
+    type Form = MediaForm<M>;
 
-impl<M: Media> AddMedia<M> {
-    /// To the shelf in sight, else to those meant for later.
-    pub fn open(shelf: Option<MediaShelf>, window: &mut Window, cx: &mut App) {
-        let shelf =
-            (shelf.filter(|shelf| *shelf != MediaShelf::NoStatus)).unwrap_or(MediaShelf::Planning);
-        Self::open_named("", shelf, window, cx);
+    const GROUP: Group = M::GROUP;
+    const NAME_IT: &'static str = M::TEXT.name_it;
+
+    fn standing(shelf: MediaShelf) -> MediaShelf {
+        shelf
     }
 
-    /// The same, by the name the user already typed.
-    pub fn open_named(name: &str, shelf: MediaShelf, window: &mut Window, cx: &mut App) {
-        let purpose = Purpose::of(shelf);
-        let (one, _) = M::GROUP.names();
-        let query = text_input(name, M::TEXT.name_it, window, cx);
-        let focus = query.clone();
-        let view = cx.new(|cx| {
-            let this = cx.entity().downgrade();
-            let search = cx.new(|cx| {
-                let panel = SearchPanel::<Works<M>>::new(
-                    query.clone(),
-                    "Escolher",
-                    move |(_, found), window, cx| {
-                        let found = found.clone();
-                        this.update(cx, |this: &mut Self, cx| this.fill_in(found, window, cx))
-                            .ok();
+    fn shelf(standing: MediaShelf) -> MediaShelf {
+        standing
+    }
+
+    fn cards(
+        chosen: MediaShelf,
+        pick: impl Fn(MediaShelf, &mut Window, &mut App) + Clone + 'static,
+    ) -> Div {
+        standings::<M>(chosen, pick)
+    }
+
+    fn mine(shelf: MediaShelf, query: &str, known: &[i64], most: usize, cx: &mut App) -> Vec<Mine> {
+        let state = AppState::get(cx);
+        // One can be seen again, but not put where it already is.
+        let is_there = |work: &M| shelf != MediaShelf::Done && work.data().shelf() == shelf;
+        let mut works: Vec<&M> = (M::all(&state.library).iter())
+            .filter(|work| known.contains(&work.id()) || media::is_found(*work, query))
+            .collect();
+        // Somebody who got to the end of one was most likely at it, and touched it lately.
+        works.sort_by_cached_key(|work| {
+            (
+                is_there(work),
+                shelf == MediaShelf::Done && work.data().shelf() != MediaShelf::Current,
+                Reverse(work.updated_at()),
+                format::fold(work.data().fields().title),
+            )
+        });
+        let works: Vec<(M, usize)> = (works.into_iter().take(most))
+            .map(|work| (work.clone(), M::entries_of(state, work.id()).len()))
+            .collect();
+        (works.into_iter())
+            .map(|(work, times)| {
+                let stands = work.data().shelf();
+                let times = times_done::<M>(times);
+                let data = work.data().fields();
+                let cover = data.cover_url.map(String::as_str);
+                Mine {
+                    id: work.id(),
+                    title: data.title.clone(),
+                    details: match stands {
+                        MediaShelf::NoStatus => times,
+                        _ => format!("{} · {times}", stand::<M>(stands).label),
                     },
-                    cx,
-                );
-                match purpose {
-                    Purpose::Done => panel
-                        .asking(format!("Que {one} você terminou?"))
-                        .when_known("Registrar neste", |id, window, cx| {
-                            window.close_dialog(cx);
-                            if let Some(work) = M::find(AppState::get(cx), id).cloned() {
-                                WatchForm::open_new(&work, window, cx);
-                            }
-                        }),
-                    Purpose::Library | Purpose::Edit => panel
-                        .asking(format!("Que {one} entra na Biblioteca?"))
-                        .when_known("Já está no catálogo", media::open_known::<M>),
+                    cover: poster(data.title, cover, data.cover_explicit, px(32.), cx)
+                        .into_any_element(),
+                    action: match shelf {
+                        MediaShelf::Done => Some(format!("Marcar como {}", M::GROUP.done().0)),
+                        _ if is_there(&work) => None,
+                        _ => Some(format!("Mover para {}", shelf.title(M::KIND))),
+                    },
                 }
-            });
-            Self {
-                purpose,
-                query,
-                search,
-                shelf,
-                form: None,
-            }
-        });
-        let edited = view.clone();
-        // What is typed in the search is not worth a question.
-        let is_dirty = move |cx: &App| {
-            (edited.read(cx).form.as_ref()).is_some_and(|form| form.read(cx).is_dirty(cx))
-        };
-        open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
-            let on_enter = view.clone();
-            dialog
-                .title(match &view.read(cx).form {
-                    Some(form) => MediaForm::title(form, cx),
-                    None => dialog_title(purpose.action::<M>(), None),
-                })
-                // The search gives way to the form, of another height: held by its top, the
-                // dialog does not move under the pointer.
-                .w(theme::DIALOG_MD)
-                .footer(Self::footer(&view, cx))
-                .on_ok(move |_, window, cx| {
-                    // During the search, the field itself answers to Enter.
-                    if let Some(form) = on_enter.read(cx).form.clone() {
-                        form.update(cx, |form, cx| form.save(window, cx));
-                    }
-                    false
-                })
-                .child(view.clone())
-        });
-        // The dialog takes the focus when it opens.
-        window.defer(cx, move |window, cx| {
-            focus.update(cx, |input, cx| input.focus(window, cx));
-        });
-    }
-
-    /// The buttons, for the foot of the dialog that shows `view`: those of the form once there is
-    /// one, and during the search the way to type it in.
-    fn footer(view: &Entity<Self>, cx: &App) -> AnyElement {
-        if let Some(form) = &view.read(cx).form {
-            return MediaForm::footer(form, cx).into_any_element();
-        }
-        let view = view.clone();
-        type_it_footer(
-            M::GROUP.names().0,
-            "Preencher à mão",
-            move |window, cx| {
-                view.update(cx, |this, cx| {
-                    let mut typed = M::Input::default();
-                    *typed.fields_mut().title = this.query.read(cx).value().trim().to_owned();
-                    this.fill_in(typed, window, cx);
-                });
-            },
-        )
-        .into_any_element()
-    }
-
-    fn fill_in(&mut self, input: M::Input, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity().downgrade();
-        let on_back = Rc::new(move |cx: &mut App| {
-            this.update(cx, |this, cx| {
-                this.form = None;
-                cx.notify();
             })
-            .ok();
-        });
-        let (purpose, shelf) = (self.purpose, self.shelf);
-        self.form = Some(cx.new(|cx| MediaForm::add(purpose, input, shelf, on_back, window, cx)));
-        cx.notify();
+            .collect()
+    }
+
+    fn put(id: i64, shelf: MediaShelf, window: &mut Window, cx: &mut App) {
+        let Some(work) = M::find(AppState::get(cx), id).cloned() else {
+            return;
+        };
+        if shelf == MediaShelf::Done {
+            return WatchForm::open_new(&work, window, cx);
+        }
+        let fields = work.data().fields();
+        let what = format!("Agora em {}", shelf.title(M::KIND));
+        let message =
+            toast::Message::about(fields.title.clone(), what).covers([media::toast_cover(&fields)]);
+        media::put_on_saying::<M>(id, shelf, message, window, cx);
+    }
+
+    fn found((_, found): &(MediaSource, M::Input)) -> M::Input {
+        found.clone()
+    }
+
+    fn typed(title: &str) -> M::Input {
+        let mut typed = M::Input::default();
+        *typed.fields_mut().title = title.to_owned();
+        typed
+    }
+
+    fn form(
+        new: M::Input,
+        shelf: MediaShelf,
+        on_back: Rc<dyn Fn(&mut App)>,
+        window: &mut Window,
+        cx: &mut Context<MediaForm<M>>,
+    ) -> MediaForm<M> {
+        MediaForm::add(new, shelf, on_back, window, cx)
+    }
+
+    fn stand(
+        form: &mut MediaForm<M>,
+        shelf: MediaShelf,
+        window: &mut Window,
+        cx: &mut Context<MediaForm<M>>,
+    ) {
+        form.stand(shelf, window, cx);
+    }
+
+    fn is_dirty(form: &MediaForm<M>, cx: &App) -> bool {
+        form.is_dirty(cx)
+    }
+
+    fn save(form: &mut MediaForm<M>, window: &mut Window, cx: &mut Context<MediaForm<M>>) {
+        form.save(window, cx);
+    }
+
+    fn name(form: &MediaForm<M>) -> Option<SharedString> {
+        form.name()
+    }
+
+    fn footer(form: &Entity<MediaForm<M>>, cx: &App) -> Div {
+        MediaForm::footer(form, cx)
     }
 }
 
-impl<M: Media> Render for AddMedia<M> {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (_, t) = crate::motion::changed(
-            "form-step",
-            self.form.is_some(),
-            crate::motion::NORMAL,
-            window,
-            cx,
-        );
-        if let Some(form) = &self.form {
-            return div()
-                .relative()
-                .left(crate::motion::distance(cx, 8.) * (1. - t))
-                .opacity(t)
-                .child(form.clone())
-                .into_any_element();
-        }
-        v_flex()
-            .h(dialog_body_height(px(540.), true, window))
-            .child(div().flex_1().min_h_0().child(self.search.clone()))
-            .into_any_element()
+/// "Ainda não assistido", "Lido 2 vezes".
+fn times_done<M: Media>(count: usize) -> String {
+    match count {
+        0 => format!("Ainda não {}", M::GROUP.done().0),
+        1 => format!("{} 1 vez", M::TEXT.done),
+        count => format!("{} {count} vezes", M::TEXT.done),
     }
 }

@@ -17,6 +17,7 @@ use uroboros_shared::{Completion, FinishedInput, GameInput, GameStatus, Medium};
 use crate::{
     edit::Edit,
     format,
+    nav::Group,
     state::{AppState, notify_error, submit, undo_game},
     theme::{self, TypeScale as _, color},
     toast,
@@ -61,30 +62,12 @@ pub enum Purpose {
 }
 
 impl Purpose {
-    /// Why a new game would start with `status`.
-    pub fn of(status: GameStatus) -> Self {
-        match status {
-            GameStatus::Wishlist => Self::Wish,
-            _ => Self::Diary,
-        }
-    }
-
-    /// What the dialog says it does.
-    pub fn action(self) -> &'static str {
-        match self {
-            Self::Edit => "Editar jogo",
-            Self::Diary => "Adicionar à Biblioteca",
-            Self::Finished => "Registrar jogo zerado",
-            Self::Wish => "Adicionar à Lista de desejos",
-        }
-    }
-
-    fn save_label(self) -> &'static str {
-        match self {
-            Self::Edit => "Salvar",
-            Self::Diary => "Adicionar à Biblioteca",
-            Self::Finished => "Registrar zerado",
-            Self::Wish => "Adicionar à Lista de desejos",
+    /// What is asked of a new game that goes there.
+    fn of(standing: Standing) -> Self {
+        match standing {
+            Standing::Finished => Self::Finished,
+            Standing::On(GameStatus::Wishlist) => Self::Wish,
+            Standing::On(_) => Self::Diary,
         }
     }
 
@@ -133,8 +116,6 @@ pub struct GameForm {
     game: GameInput,
     /// Title and cover are typed. A game found in a search already has them.
     is_typed: bool,
-    /// The game being added is already finished, so saving also records the playthrough.
-    is_finished: bool,
     title: Entity<InputState>,
     system: Entity<SystemSelect>,
     /// Of a finished game.
@@ -156,7 +137,25 @@ pub struct GameForm {
 }
 
 impl GameForm {
-    pub fn new(
+    /// To change a game of the catalogue.
+    pub fn edit(id: i64, game: GameInput, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new(Purpose::Edit, Some(id), game, None, window, cx)
+    }
+
+    /// To add `game` where it stands, until [`Self::stand`] says otherwise.
+    pub fn add(
+        mut game: GameInput,
+        standing: Standing,
+        on_back: OnBack,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        game.status = standing.status();
+        let purpose = Purpose::of(standing);
+        Self::new(purpose, None, game, Some(on_back), window, cx)
+    }
+
+    fn new(
         purpose: Purpose,
         id: Option<i64>,
         game: GameInput,
@@ -191,7 +190,6 @@ impl GameForm {
             purpose,
             id,
             is_typed: id.is_some() || !was_found(&game),
-            is_finished: purpose == Purpose::Finished,
             title,
             system: system_select(game.platform.as_deref(), window, cx),
             played_on: system_select(game.platform.as_deref(), window, cx),
@@ -234,8 +232,13 @@ impl GameForm {
             self.completion.read(cx).value,
             self.medium.read(cx).value,
             self.game.status,
-            self.is_finished,
+            self.is_finished(),
         )
+    }
+
+    /// The game being added is already finished, so saving also records the playthrough.
+    fn is_finished(&self) -> bool {
+        self.purpose == Purpose::Finished
     }
 
     /// Something was changed since the form opened.
@@ -254,7 +257,7 @@ impl GameForm {
 
     /// The day the game was begun is on screen, so what it says counts.
     fn asks_start(&self) -> bool {
-        self.is_finished || self.purpose.asks_start(self.game.status)
+        self.is_finished() || self.purpose.asks_start(self.game.status)
     }
 
     /// The game and, when it is already finished, its playthrough. Fails with what to tell the user.
@@ -271,7 +274,7 @@ impl GameForm {
             false => Ok(None),
         };
         let started_on = parse(self.asks_start(), &self.started_on)?;
-        let finished_on = parse(self.is_finished, &self.finished_on)?;
+        let finished_on = parse(self.is_finished(), &self.finished_on)?;
         if let (Some(start), Some(finish)) = (started_on, finished_on)
             && finish < start
         {
@@ -295,7 +298,7 @@ impl GameForm {
             },
             ..self.game.clone()
         };
-        if !self.is_finished {
+        if !self.is_finished() {
             return Ok((game, None));
         }
         // What was typed is about the playthrough, and a finished game has no status.
@@ -326,11 +329,7 @@ impl GameForm {
         let rating = (playthrough.as_ref()).and_then(|playthrough| playthrough.rating);
         // What an edit changes, for its undo. A new game has nothing to go back to.
         let before = id.and_then(|id| AppState::get(cx).game(id).map(|game| game.data.clone()));
-        // Where the game went, whatever the dialog was first opened for.
-        let went_to = match self.is_finished {
-            true => Purpose::Finished,
-            false => self.purpose,
-        };
+        let went_to = self.purpose;
         self.saving = true;
         cx.notify();
 
@@ -400,11 +399,11 @@ impl GameForm {
     /// The warning about the game of the same title, and what to do with that one instead.
     fn namesake_line(&self, cx: &App) -> Option<Div> {
         let id = self.namesake(cx)?;
-        let is_finished = self.is_finished;
+        let is_finished = self.is_finished();
         let button = Button::new("namesake")
             .glassy()
             .label(match is_finished {
-                true => "Registrar nele",
+                true => "Marcar esse como zerado",
                 false => "Ver jogo",
             })
             .on_click(move |_, window, cx| {
@@ -414,52 +413,29 @@ impl GameForm {
                     false => AppState::open_game(id, cx),
                 }
             });
-        Some(namesake_warning("jogo", button))
+        Some(namesake_warning(Group::Games, button))
     }
 
-    fn stand(
-        &mut self,
-        status: Option<GameStatus>,
-        is_finished: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.game.status = status;
-        self.is_finished = is_finished;
+    /// Where a game being added goes. One of the catalogue changes shelf on its page, beside its
+    /// "Histórico", and not in this form.
+    pub fn stand(&mut self, standing: Standing, window: &mut Window, cx: &mut Context<Self>) {
+        self.purpose = Purpose::of(standing);
+        self.game.status = standing.status();
         // The same field holds the review of a finished game and a note about any other.
-        let hint = match is_finished {
-            true => Purpose::Finished.notes_hint(),
-            false => self.purpose.notes_hint(),
-        };
+        let hint = self.purpose.notes_hint();
         self.notes
             .update(cx, |notes, cx| notes.set_placeholder(hint, window, cx));
         cx.notify();
     }
 
-    /// Where a game enters the diary. One of the catalogue changes shelf on its page, beside its
-    /// "Histórico", and not in this form.
-    fn standing(&self, cx: &mut Context<Self>) -> Div {
-        let chosen = match (self.is_finished, self.game.status) {
-            (true, _) => Some(Standing::Finished),
-            (false, status) => status.map(Standing::On),
-        };
-        let form = cx.entity().downgrade();
-        let pick = move |standing: Standing, window: &mut Window, cx: &mut App| {
-            form.update(cx, |this, cx| match standing {
-                Standing::Finished => this.stand(this.game.status, true, window, cx),
-                Standing::On(status) => this.stand(Some(status), false, window, cx),
-            })
-            .ok();
-        };
-        field("Em que pé você está com ele?", standings(chosen, pick))
+    /// A game found in a search has its name in the title of the dialog; a typed one, in a field.
+    pub fn name(&self) -> Option<SharedString> {
+        (self.id.is_some() || !self.is_typed).then(|| self.game.title.clone().into())
     }
 
-    /// The title of the dialog that shows `form`. A game found in a search has its name there; a
-    /// typed one has it in a field.
+    /// The title of the dialog that changes the game of `form`.
     pub fn title(form: &Entity<Self>, cx: &App) -> AnyElement {
-        let this = form.read(cx);
-        let name = (this.id.is_some() || !this.is_typed).then(|| this.game.title.clone().into());
-        dialog_title(this.purpose.action(), name)
+        dialog_title("Editar jogo", form.read(cx).name())
     }
 
     /// The buttons, for the foot of the dialog that shows `form`.
@@ -470,7 +446,10 @@ impl GameForm {
             .clone()
             .filter(|_| this.id.is_none())
             .map(|back| back_to_search(this.saving, move |cx| back(cx)));
-        let label = this.purpose.save_label();
+        let label = match this.purpose {
+            Purpose::Edit => "Salvar",
+            _ => "Adicionar",
+        };
         let form = form.clone();
         form_footer(back, label, this.saving, move |window, cx| {
             form.update(cx, |form, cx| form.save(window, cx));
@@ -480,7 +459,7 @@ impl GameForm {
 
 impl Render for GameForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let asks_start = !self.is_finished && self.asks_start();
+        let asks_start = !self.is_finished() && self.asks_start();
         let fields = v_flex()
             .flex_1()
             .min_w_0()
@@ -492,15 +471,12 @@ impl Render for GameForm {
             .when(self.purpose == Purpose::Wish, |this| {
                 this.children(about(&self.game))
             })
-            .when(self.purpose == Purpose::Diary, |this| {
-                this.child(self.standing(cx))
-            })
-            .when(self.is_finished, |this| {
+            .when(self.is_finished(), |this| {
                 this.child(self.rating.clone())
                     .child(self.completion.clone())
                     .child(playthrough_dates(&self.started_on, &self.finished_on))
             })
-            .child(match self.is_finished {
+            .child(match self.is_finished() {
                 true => version_fields(&self.system, &self.played_on),
                 false => h_flex()
                     .items_end()
@@ -522,7 +498,7 @@ impl Render for GameForm {
                 ))
             })
             .child(field(
-                match self.is_finished {
+                match self.is_finished() {
                     true => "Avaliação",
                     false => "Observação",
                 },
@@ -595,16 +571,21 @@ pub enum Standing {
     On(GameStatus),
 }
 
+impl Standing {
+    pub fn status(self) -> Option<GameStatus> {
+        match self {
+            Self::Finished => None,
+            Self::On(status) => Some(status),
+        }
+    }
+}
+
 /// Every [`Standing`] a game can be given, side by side, with the one that is `chosen` lit.
 pub fn standings(
-    chosen: Option<Standing>,
+    chosen: Standing,
     pick: impl Fn(Standing, &mut Window, &mut App) + Clone + 'static,
 ) -> Div {
-    let statuses = GameStatus::ALL
-        .into_iter()
-        // A wish belongs to the store, which has a dialog of its own for it.
-        .filter(|status| *status != GameStatus::Wishlist)
-        .map(Standing::On);
+    let statuses = GameStatus::ALL.into_iter().map(Standing::On);
     let cards = std::iter::once(Standing::Finished)
         .chain(statuses)
         .map(|standing| {
@@ -617,7 +598,7 @@ pub fn standings(
                 ),
             };
             let pick = pick.clone();
-            standing_card(label, icon, label, tint, chosen == Some(standing))
+            standing_card(label, icon, label, tint, chosen == standing)
                 .on_click(move |_, window, cx| pick(standing, window, cx))
         });
     h_flex().gap_2().children(cards)
@@ -691,20 +672,19 @@ pub fn namesake(title: &str, cx: &App) -> Option<i64> {
         .map(|game| game.id)
 }
 
-/// Says the catalogue has a game, or another `thing`, of the same title, beside the `button` that turns
+/// Says the catalogue has one of `group` of the same title, beside the `button` that turns
 /// to that one.
-pub fn namesake_warning(thing: &str, button: Button) -> Div {
+pub fn namesake_warning(group: Group, button: Button) -> Div {
     h_flex()
         .justify_between()
         .gap_3()
         .text_step(theme::CAPTION)
         .text_color(color(theme::GOLD))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(format!("Já existe um {thing} com esse título no catálogo.")),
-        )
+        .child(div().flex_1().min_w_0().child(format!(
+            "Já existe {} {} com esse título no catálogo.",
+            group.agree("um", "uma"),
+            group.names().0
+        )))
         .child(button)
 }
 
@@ -739,7 +719,7 @@ pub fn date_input(date: Option<NaiveDate>, window: &mut Window, cx: &mut App) ->
 mod tests {
     use uroboros_shared::GameStatus;
 
-    use super::Purpose;
+    use super::{Purpose, Standing};
 
     #[test]
     fn asks_when_a_game_was_begun_only_if_it_was() {
@@ -754,13 +734,14 @@ mod tests {
     }
 
     #[test]
-    fn a_wish_goes_to_the_wishes_and_the_rest_to_the_diary() {
+    fn asks_what_matters_where_a_game_goes() {
+        assert_eq!(Purpose::of(Standing::Finished), Purpose::Finished);
         for status in GameStatus::ALL {
             let expected = match status {
                 GameStatus::Wishlist => Purpose::Wish,
                 _ => Purpose::Diary,
             };
-            assert_eq!(Purpose::of(status), expected);
+            assert_eq!(Purpose::of(Standing::On(status)), expected);
         }
     }
 }

@@ -1,190 +1,192 @@
-//! Dialog to add a game to the catalogue: found in a search, which fills everything in, or typed by
-//! hand. What it then asks depends on where the game goes: the diary, "Zerados" or the wishes. A
-//! game of this computer has a dialog of its own, [`super::add_pc_game`].
+//! What the dialog that adds ([`super::add`]) needs to add a game: found in a search, which fills
+//! everything in, or typed by hand.
 
-use crate::widgets::Button;
-use std::rc::Rc;
+use std::{cmp::Reverse, rc::Rc};
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{WindowExt as _, h_flex, input::InputState, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{GameInput, GameStatus, SearchResult};
+use uroboros_shared::{Game, GameInput, GameStatus, SearchResult};
 
 use crate::{
-    systems,
-    theme::{self, TypeScale as _, color},
+    format,
+    nav::{Group, MediaShelf},
+    state::{AppState, change_game},
+    systems, toast,
     views::{
+        add::{Adds, Mine},
         finished_form::FinishedForm,
-        game_form::{GameForm, Purpose, text_input},
-        search_panel::{Games, SearchPanel, open_known},
+        game_form::{GameForm, Standing, standings},
+        link::times_finished,
+        search_panel::Games,
     },
-    widgets::{Glassy as _, dialog_body_height, dialog_title, open_form_dialog},
+    widgets::cover,
 };
 
-pub struct AddGame {
-    purpose: Purpose,
-    query: Entity<InputState>,
-    search: Entity<SearchPanel>,
-    /// What the game starts as, unless the user changes it. A finished one has none.
-    status: Option<GameStatus>,
-    /// Takes the place of the search once there is a game to fill in.
-    form: Option<Entity<GameForm>>,
-}
+impl Adds for Games {
+    type Standing = Standing;
+    type New = GameInput;
+    type Form = GameForm;
 
-impl AddGame {
-    /// To the shelf of `status`: one of the diary, or the wishes.
-    pub fn open(status: GameStatus, window: &mut Window, cx: &mut App) {
-        Self::open_named("", status, window, cx);
-    }
+    const GROUP: Group = Group::Games;
+    const NAME_IT: &'static str = "Nome do jogo";
 
-    /// The same, by the name the user already typed.
-    pub fn open_named(name: &str, status: GameStatus, window: &mut Window, cx: &mut App) {
-        Self::show(Purpose::of(status), Some(status), name, window, cx);
-    }
-
-    /// A finished game the catalogue does not have yet, by the name the user already typed.
-    pub fn open_finished(name: &str, window: &mut Window, cx: &mut App) {
-        Self::show(Purpose::Finished, None, name, window, cx);
-    }
-
-    fn show(
-        purpose: Purpose,
-        status: Option<GameStatus>,
-        name: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let query = text_input(name, "Nome do jogo", window, cx);
-        let focus = query.clone();
-        let view = cx.new(|cx| {
-            let this = cx.entity().downgrade();
-            let search = cx.new(|cx| {
-                let panel = SearchPanel::<Games>::new(
-                    query.clone(),
-                    "Escolher",
-                    move |result, window, cx| {
-                        let game = found_game(result, status);
-                        this.update(cx, |this: &mut Self, cx| this.fill_in(game, window, cx))
-                            .ok();
-                    },
-                    cx,
-                );
-                match purpose {
-                    Purpose::Finished => panel.asking("Que jogo você zerou?").when_known(
-                        "Registrar neste",
-                        |id, window, cx| {
-                            window.close_dialog(cx);
-                            FinishedForm::open_new(id, window, cx);
-                        },
-                    ),
-                    Purpose::Wish => panel
-                        .asking("Que jogo você quer ter?")
-                        .when_known("Já está no catálogo", open_known),
-                    Purpose::Diary | Purpose::Edit => panel
-                        .asking("Que jogo entra na Biblioteca?")
-                        .when_known("Já está no catálogo", open_known),
-                }
-            });
-            Self {
-                purpose,
-                query,
-                search,
-                status,
-                form: None,
-            }
-        });
-        let edited = view.clone();
-        // What is typed in the search is not worth a question.
-        let is_dirty = move |cx: &App| {
-            (edited.read(cx).form.as_ref()).is_some_and(|form| form.read(cx).is_dirty(cx))
-        };
-        open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
-            let on_enter = view.clone();
-            dialog
-                .title(match &view.read(cx).form {
-                    Some(form) => GameForm::title(form, cx),
-                    None => dialog_title(purpose.action(), None),
-                })
-                // The search gives way to the form, of another height: held by its top, the
-                // dialog does not move under the pointer.
-                .w(theme::DIALOG_MD)
-                .footer(Self::footer(&view, cx))
-                .on_ok(move |_, window, cx| {
-                    // During the search, the field itself answers to Enter.
-                    if let Some(form) = on_enter.read(cx).form.clone() {
-                        form.update(cx, |form, cx| form.save(window, cx));
-                    }
-                    false
-                })
-                .child(view.clone())
-        });
-        // The dialog takes the focus when it opens.
-        window.defer(cx, move |window, cx| {
-            focus.update(cx, |input, cx| input.focus(window, cx));
-        });
-    }
-
-    /// The buttons, for the foot of the dialog that shows `view`: those of the form once there is
-    /// one, and during the search the way to type the game in.
-    fn footer(view: &Entity<Self>, cx: &App) -> AnyElement {
-        if let Some(form) = &view.read(cx).form {
-            return GameForm::footer(form, cx).into_any_element();
-        }
-        let view = view.clone();
-        type_it_footer("jogo", "Preencher à mão", move |window, cx| {
-            view.update(cx, |this, cx| {
-                let game = typed_game(&this.query.read(cx).value(), this.status);
-                this.fill_in(game, window, cx);
-            });
+    fn standing(shelf: MediaShelf) -> Standing {
+        Standing::On(match shelf {
+            MediaShelf::Done => return Standing::Finished,
+            MediaShelf::Current => GameStatus::Playing,
+            MediaShelf::Planning | MediaShelf::NoStatus => GameStatus::Backlog,
+            MediaShelf::Paused => GameStatus::Paused,
+            MediaShelf::Dropped => GameStatus::Dropped,
         })
-        .into_any_element()
     }
 
-    fn fill_in(&mut self, game: GameInput, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity().downgrade();
-        let on_back = Rc::new(move |cx: &mut App| {
-            this.update(cx, |this, cx| {
-                this.form = None;
-                cx.notify();
-            })
-            .ok();
+    fn shelf(standing: Standing) -> MediaShelf {
+        match standing {
+            Standing::Finished => MediaShelf::Done,
+            Standing::On(GameStatus::Playing | GameStatus::Ongoing) => MediaShelf::Current,
+            Standing::On(GameStatus::Backlog | GameStatus::Wishlist) => MediaShelf::Planning,
+            Standing::On(GameStatus::Paused) => MediaShelf::Paused,
+            Standing::On(GameStatus::Dropped) => MediaShelf::Dropped,
+        }
+    }
+
+    fn cards(
+        chosen: Standing,
+        pick: impl Fn(Standing, &mut Window, &mut App) + Clone + 'static,
+    ) -> Div {
+        standings(chosen, pick)
+    }
+
+    fn mine(
+        standing: Standing,
+        query: &str,
+        known: &[i64],
+        most: usize,
+        cx: &mut App,
+    ) -> Vec<Mine> {
+        let state = AppState::get(cx);
+        // One can be finished again, but not put where it already is.
+        let is_there = |game: &Game| match standing {
+            Standing::Finished => false,
+            Standing::On(status) => game.data.status == Some(status),
+        };
+        let mut games: Vec<&Game> = (state.library.games.iter())
+            .filter(|game| known.contains(&game.id) || format::matches(&game.data.title, query))
+            .collect();
+        // Somebody who finished a game was most likely playing it, and touched it lately.
+        games.sort_by_cached_key(|game| {
+            (
+                is_there(game),
+                standing == Standing::Finished && game.data.status != Some(GameStatus::Playing),
+                Reverse(game.updated_at),
+                format::fold(&game.data.title),
+            )
         });
-        let purpose = self.purpose;
-        self.form =
-            Some(cx.new(|cx| GameForm::new(purpose, None, game, Some(on_back), window, cx)));
-        cx.notify();
+        let games: Vec<(Game, usize)> = (games.into_iter().take(most))
+            .map(|game| (game.clone(), state.finished_of(game.id).count()))
+            .collect();
+        (games.into_iter())
+            .map(|(game, times)| {
+                let action = match standing {
+                    Standing::Finished => Some("Marcar como zerado".into()),
+                    Standing::On(_) if is_there(&game) => None,
+                    Standing::On(status) => Some(format!("Mover para {}", place(status))),
+                };
+                Mine {
+                    id: game.id,
+                    details: match game.data.status {
+                        Some(status) => {
+                            format!("{} · {}", format::status(status), times_finished(times))
+                        }
+                        None => times_finished(times),
+                    },
+                    cover: cover(&game.data, px(32.), cx).into_any_element(),
+                    title: game.data.title,
+                    action,
+                }
+            })
+            .collect()
+    }
+
+    fn put(id: i64, standing: Standing, window: &mut Window, cx: &mut App) {
+        let status = match standing {
+            Standing::Finished => return FinishedForm::open_new(id, window, cx),
+            Standing::On(status) => status,
+        };
+        let state = AppState::get(cx);
+        let Some(mut input) = state.game(id).map(|game| game.data.clone()) else {
+            return;
+        };
+        // Back to one that was finished: this playthrough starts now.
+        let is_replay = input.status.is_none() && state.finished_of(id).next().is_some();
+        if status == GameStatus::Playing && is_replay {
+            input.started_on = Some(chrono::Local::now().date_naive());
+        }
+        input.status = Some(status);
+        let message =
+            toast::Message::about(input.title.clone(), format!("Agora em {}", place(status)))
+                .covers([toast::Cover::of(&input)]);
+        change_game(id, input, message, window, cx);
+    }
+
+    fn found(result: &SearchResult) -> GameInput {
+        found_game(result)
+    }
+
+    fn typed(title: &str) -> GameInput {
+        GameInput {
+            title: title.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    fn form(
+        new: GameInput,
+        standing: Standing,
+        on_back: Rc<dyn Fn(&mut App)>,
+        window: &mut Window,
+        cx: &mut Context<GameForm>,
+    ) -> GameForm {
+        GameForm::add(new, standing, on_back, window, cx)
+    }
+
+    fn stand(
+        form: &mut GameForm,
+        standing: Standing,
+        window: &mut Window,
+        cx: &mut Context<GameForm>,
+    ) {
+        form.stand(standing, window, cx);
+    }
+
+    fn is_dirty(form: &GameForm, cx: &App) -> bool {
+        form.is_dirty(cx)
+    }
+
+    fn save(form: &mut GameForm, window: &mut Window, cx: &mut Context<GameForm>) {
+        form.save(window, cx);
+    }
+
+    fn name(form: &GameForm) -> Option<SharedString> {
+        form.name()
+    }
+
+    fn footer(form: &Entity<GameForm>, cx: &App) -> Div {
+        GameForm::footer(form, cx)
     }
 }
 
-/// Under a search: the way on for a game, or another `thing`, nobody has heard of.
-pub fn type_it_footer(
-    thing: &str,
-    label: &'static str,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> Div {
-    h_flex()
-        .w_full()
-        .justify_between()
-        .child(
-            div()
-                .text_step(theme::CAPTION)
-                .text_color(color(theme::MUTED))
-                .child(format!("Não achou o {thing}?")),
-        )
-        .child(
-            Button::new("type-it")
-                .glassy()
-                .icon(IconName::Pencil)
-                .label(label)
-                .on_click(move |_, window, cx| on_click(window, cx)),
-        )
+/// A shelf, as the place a game goes to.
+fn place(status: GameStatus) -> &'static str {
+    match status {
+        GameStatus::Wishlist => "Lista de desejos",
+        status => format::status_group(status),
+    }
 }
 
 /// A new game with everything the provider knows about it.
-pub fn found_game(result: &SearchResult, status: impl Into<Option<GameStatus>>) -> GameInput {
+fn found_game(result: &SearchResult) -> GameInput {
     let mut game = GameInput {
         title: result.title.clone(),
-        status: status.into(),
         // Where there is more than one system, only the user knows which one is theirs.
         platform: match result.platforms.as_slice() {
             [only] => systems::find(only).map(|system| system.code.to_owned()),
@@ -196,44 +198,15 @@ pub fn found_game(result: &SearchResult, status: impl Into<Option<GameStatus>>) 
     game
 }
 
-/// A new game of which only the title is known, if that.
-pub fn typed_game(title: &str, status: impl Into<Option<GameStatus>>) -> GameInput {
-    GameInput {
-        title: title.trim().to_owned(),
-        status: status.into(),
-        ..Default::default()
-    }
-}
-
-impl Render for AddGame {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (_, t) = crate::motion::changed(
-            "form-step",
-            self.form.is_some(),
-            crate::motion::NORMAL,
-            window,
-            cx,
-        );
-        if let Some(form) = &self.form {
-            return div()
-                .relative()
-                .left(crate::motion::distance(cx, 8.) * (1. - t))
-                .opacity(t)
-                .child(form.clone())
-                .into_any_element();
-        }
-        v_flex()
-            .h(dialog_body_height(px(540.), true, window))
-            .child(div().flex_1().min_h_0().child(self.search.clone()))
-            .into_any_element()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use uroboros_shared::{GameStatus, Provider, SearchResult};
 
     use super::found_game;
+    use crate::{
+        nav::MediaShelf,
+        views::{add::Adds as _, game_form::Standing, search_panel::Games},
+    };
 
     #[test]
     fn fills_in_the_system_only_when_there_is_one() {
@@ -252,11 +225,21 @@ mod tests {
                 genres: vec![],
                 platforms: platforms.iter().map(|name| name.to_string()).collect(),
             };
-            found_game(&result, GameStatus::Backlog)
+            found_game(&result)
         };
         assert_eq!(on(&["Wii"]).platform.as_deref(), Some("WII"));
         assert_eq!(on(&["Wii"]).igdb_id, Some(7));
         assert_eq!(on(&["PS4", "PC"]).platform, None);
         assert_eq!(on(&["Dreamcast"]).platform, None);
+    }
+
+    #[test]
+    fn where_it_goes_is_kept_when_the_kind_changes() {
+        for shelf in (MediaShelf::CHOSEN.into_iter()).chain([MediaShelf::Done]) {
+            assert_eq!(Games::shelf(Games::standing(shelf)), shelf);
+        }
+        // Of what the other kinds have no word for, the nearest.
+        let wish = Games::shelf(Standing::On(GameStatus::Wishlist));
+        assert_eq!(wish, MediaShelf::Planning);
     }
 }

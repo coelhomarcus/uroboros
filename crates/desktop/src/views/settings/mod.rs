@@ -176,7 +176,7 @@ impl Render for SettingsView {
             SettingsTab::General => ("Geral", "Como o aplicativo se comporta"),
             SettingsTab::Catalogue => (
                 "Catálogo",
-                "O que falta aos seus jogos, e a busca para completar tudo de uma vez",
+                "O que falta no seu catálogo, e a busca para completar tudo de uma vez",
             ),
             SettingsTab::Appearance => ("Aparência", "As cores e o que a barra do topo mostra"),
             SettingsTab::Integrations => ("Integrações", "As chaves e as contas de cada serviço"),
@@ -208,11 +208,7 @@ impl Render for SettingsView {
                 self.image_cache(window, cx).into_any_element(),
                 diagnostics().into_any_element(),
             ],
-            SettingsTab::Catalogue => vec![
-                catalogue::catalogue(window, cx).into_any_element(),
-                duplicates::duplicates(cx).into_any_element(),
-                catalogue::media_covers(window, cx).into_any_element(),
-            ],
+            SettingsTab::Catalogue => catalogue::catalogue(window, cx),
             SettingsTab::Appearance => appearance(cx).map(IntoElement::into_any_element).into(),
             SettingsTab::Integrations => {
                 [Group::Accounts, Group::Metadata, Group::Media, Group::Boxes]

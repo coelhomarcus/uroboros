@@ -70,7 +70,10 @@ pub(super) fn genres(group: Group, s: &Year, width: Pixels) -> Div {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .child(detail(format!("Os {many} do ano não dizem seus gêneros."))),
+                    .child(detail(format!(
+                        "{} {many} do ano não dizem seus gêneros.",
+                        group.agree("Os", "As")
+                    ))),
             )
         })
         .child(v_flex().gap_1p5().children(rows))

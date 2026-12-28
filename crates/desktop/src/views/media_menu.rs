@@ -3,11 +3,10 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, Window, px};
-use uroboros_shared::MediaSource;
+use uroboros_shared::{MediaKind, MediaSource};
 
 use super::media::{self, Input as _, Media, Record, Seen, put_on, remove, stand};
 use crate::{
-    api::ApiError,
     menu::{Menu, MenuItem},
     nav::MediaShelf,
     state::{AppState, change, save_media},
@@ -28,7 +27,7 @@ pub fn items<M: Media>(menu: Menu, id: i64, cx: &App) -> Menu {
     };
     let source = work.data().fields().source();
     let on = work.data().fields().on_sites();
-    let (one, _) = M::GROUP.names();
+    let one = M::GROUP.names().0;
     let menu = menu
         .header("Editar")
         .item(
@@ -67,6 +66,16 @@ pub fn items<M: Media>(menu: Menu, id: i64, cx: &App) -> Menu {
                 format!("https://comicvine.gamespot.com/volume/4050-{id}/"),
             )
         }),
+        (on.tmdb_id).map(|id| {
+            let kind = match M::KIND {
+                MediaKind::Film => "movie",
+                _ => "tv",
+            };
+            (
+                MediaSource::Tmdb,
+                format!("https://www.themoviedb.org/{kind}/{id}"),
+            )
+        }),
     ];
     let menu = match source {
         Some(_) => menu.header("Abrir"),
@@ -101,8 +110,7 @@ fn refresh<M: Media>(id: i64, window: &mut Window, cx: &mut App) {
         cx,
         move |api| async move {
             let data = mine.fields();
-            let (source, on_site) = data.source().ok_or(ApiError::NotFound)?;
-            let mut found = M::look_up(api.clone(), source, on_site).await?;
+            let mut found = M::look_up(api.clone(), data.on_sites()).await?;
             let total = M::total(&found);
             found.keep(&mine, total);
             // The art is chosen in the tab "Arte" of "Editar": what the site shows only fills what is
@@ -118,7 +126,7 @@ fn refresh<M: Media>(id: i64, window: &mut Window, cx: &mut App) {
         },
         |result, window, cx| {
             if let Ok(updated) = result {
-                toast::success(format!("{} atualizado", M::TEXT.name), window, cx);
+                toast::success("Dados atualizados", window, cx);
                 AppState::global(cx).update(cx, |state, cx| state.apply(vec![updated.into()], cx));
             }
         },
@@ -145,7 +153,7 @@ pub fn tile_menu<M: Media>(id: i64, entry: Option<i64>, cx: &App) -> Menu {
     menu.separator()
         .item(
             MenuItem::new(
-                format!("Registrar {}", M::GROUP.done().0),
+                format!("Marcar como {}", M::GROUP.done().0),
                 IconName::CircleCheck,
             )
             .on_click(move |window, cx| WatchForm::open_new(&work, window, cx)),
@@ -157,7 +165,7 @@ pub fn tile_menu<M: Media>(id: i64, entry: Option<i64>, cx: &App) -> Menu {
         )
 }
 
-/// The shelves one can go to, with the one it is on checked.
+/// Where one can stand, as in the dialog that adds, with the shelf it is on checked.
 pub fn shelf_menu<M: Media>(work: &M) -> Menu {
     let (id, current) = (work.id(), work.data().shelf());
     let item = |shelf: MediaShelf| {
@@ -166,8 +174,14 @@ pub fn shelf_menu<M: Media>(work: &M) -> Menu {
             .checked(current == shelf)
             .on_click(move |window, cx| put_on::<M>(id, shelf, window, cx))
     };
+    // Not a shelf of its own but the record of having seen it, which has a form to save.
+    let done = {
+        let (stand, work) = (stand::<M>(MediaShelf::Done), work.clone());
+        MenuItem::new(stand.label, stand.icon)
+            .on_click(move |window, cx| WatchForm::open_new(&work, window, cx))
+    };
     (MediaShelf::CHOSEN.into_iter())
-        .fold(Menu::new(), |menu, shelf| menu.item(item(shelf)))
+        .fold(Menu::new().item(done), |menu, shelf| menu.item(item(shelf)))
         .separator()
         .item(item(MediaShelf::NoStatus))
 }

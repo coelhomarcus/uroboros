@@ -812,13 +812,17 @@ pub struct WatchEntry {
     pub data: WatchInput,
 }
 
-/// An anime, a manga or a comic, where something is the same for all but for which one it is.
+/// An anime, a manga, a comic, a film or a series, where something is the same for all but for which
+/// one it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaKind {
     Anime,
     Manga,
     Comic,
+    Film,
+    /// With all its seasons.
+    Series,
 }
 
 impl MediaKind {
@@ -828,6 +832,8 @@ impl MediaKind {
             Self::Anime => "anime",
             Self::Manga => "manga",
             Self::Comic => "comic",
+            Self::Film => "film",
+            Self::Series => "series",
         }
     }
 }
@@ -840,6 +846,7 @@ pub enum MediaArtSource {
     Mal,
     Kitsu,
     ComicVine,
+    Tmdb,
 }
 
 /// A cover or a banner one of the sites has for an anime or a manga.
@@ -873,16 +880,19 @@ pub enum MediaSource {
     Mal,
     /// Comic Vine, of the comics alone, which are nowhere else.
     ComicVine,
+    /// The Movie Database, of the films and the series alone.
+    Tmdb,
 }
 
 impl MediaSource {
-    pub const ALL: [Self; 3] = [Self::Mal, Self::Anilist, Self::ComicVine];
+    pub const ALL: [Self; 4] = [Self::Mal, Self::Anilist, Self::ComicVine, Self::Tmdb];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Anilist => "anilist",
             Self::Mal => "mal",
             Self::ComicVine => "comic_vine",
+            Self::Tmdb => "tmdb",
         }
     }
 
@@ -1429,6 +1439,330 @@ impl ComicResult {
     }
 }
 
+/// Where a film stands. As with [`AnimeStatus`], watching one to its end is recorded by
+/// hand as a [`FilmWatchEntry`], never derived from a status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilmStatus {
+    Watching,
+    /// Meant to be watched one day.
+    Planning,
+    Paused,
+    Dropped,
+}
+
+impl FilmStatus {
+    pub const ALL: [Self; 4] = [Self::Watching, Self::Planning, Self::Paused, Self::Dropped];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Watching => "watching",
+            Self::Planning => "planning",
+            Self::Paused => "paused",
+            Self::Dropped => "dropped",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == value)
+    }
+}
+
+/// The editable part of a film, which has nothing to count. Updates replace every field.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FilmInput {
+    pub title: String,
+    /// In the language it was made in.
+    #[serde(default)]
+    pub title_original: Option<String>,
+    #[serde(default)]
+    pub status: Option<FilmStatus>,
+    #[serde(default)]
+    pub started_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub cover_explicit: bool,
+    #[serde(default)]
+    pub banner_url: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// When it came out.
+    #[serde(default)]
+    pub released_on: Option<NaiveDate>,
+    /// How long it is.
+    #[serde(default)]
+    pub minutes: Option<u32>,
+    /// Who directed it, as one line.
+    #[serde(default)]
+    pub directors: Option<String>,
+    /// Who made it.
+    #[serde(default)]
+    pub studio: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub tmdb_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Film {
+    pub id: i64,
+    #[serde(flatten)]
+    pub data: FilmInput,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// One time a film was watched to its end. Recorded only by the user.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FilmWatchInput {
+    pub film_id: i64,
+    #[serde(default)]
+    pub started_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub finished_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub notes: String,
+    /// 1 to 10, half stars.
+    #[serde(default)]
+    pub rating: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FilmWatchEntry {
+    pub id: i64,
+    #[serde(flatten)]
+    pub data: FilmWatchInput,
+}
+
+/// A film as TMDB describes it, to add or to bring up to date. Nothing of it is saved
+/// until the user adds it. A search leaves out what takes more than one question: how long
+/// it is, who made it and its genres.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FilmResult {
+    pub tmdb_id: i64,
+    pub title: String,
+    pub title_original: Option<String>,
+    pub released_on: Option<NaiveDate>,
+    pub minutes: Option<u32>,
+    pub directors: Option<String>,
+    pub studio: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    pub summary: Option<String>,
+    pub cover_url: Option<String>,
+    /// TMDB marks it as for adults.
+    #[serde(default)]
+    pub cover_explicit: bool,
+    pub banner_url: Option<String>,
+}
+
+impl FilmResult {
+    /// What adding it saves, before the user says where it stands.
+    pub fn input(&self) -> FilmInput {
+        FilmInput {
+            title: self.title.clone(),
+            title_original: self.title_original.clone(),
+            cover_url: self.cover_url.clone(),
+            cover_explicit: self.cover_explicit,
+            banner_url: self.banner_url.clone(),
+            summary: self.summary.clone(),
+            released_on: self.released_on,
+            minutes: self.minutes,
+            directors: self.directors.clone(),
+            studio: self.studio.clone(),
+            genres: self.genres.clone(),
+            tmdb_id: Some(self.tmdb_id),
+            ..FilmInput::default()
+        }
+    }
+}
+
+/// Where a series stands. As with [`AnimeStatus`], watching one to its end is recorded by
+/// hand as a [`SeriesWatchEntry`], never derived from a status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeriesStatus {
+    Watching,
+    /// Meant to be watched one day.
+    Planning,
+    Paused,
+    Dropped,
+}
+
+impl SeriesStatus {
+    pub const ALL: [Self; 4] = [Self::Watching, Self::Planning, Self::Paused, Self::Dropped];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Watching => "watching",
+            Self::Planning => "planning",
+            Self::Paused => "paused",
+            Self::Dropped => "dropped",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == value)
+    }
+}
+
+/// The editable part of a series, all of whose seasons are one. Updates replace every field.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SeriesInput {
+    pub title: String,
+    /// In the language it was made in.
+    #[serde(default)]
+    pub title_original: Option<String>,
+    #[serde(default)]
+    pub status: Option<SeriesStatus>,
+    /// How many aired until now, of every season. `None` when nobody knows.
+    #[serde(default)]
+    pub episodes: Option<u32>,
+    /// How many episodes each season has, in order, to say which one a count is at. Without the
+    /// specials, which nobody counts.
+    #[serde(default)]
+    pub seasons: Vec<u32>,
+    /// More are coming, so the episodes there are now are not all there will be.
+    #[serde(default)]
+    pub is_ongoing: bool,
+    /// The episodes the user watched this time, counted by hand from the first of all.
+    #[serde(default)]
+    pub progress: u32,
+    #[serde(default)]
+    pub started_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub cover_explicit: bool,
+    #[serde(default)]
+    pub banner_url: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// The day of the first episode.
+    #[serde(default)]
+    pub released_on: Option<NaiveDate>,
+    /// How long an episode is.
+    #[serde(default)]
+    pub minutes: Option<u32>,
+    /// Who created it, as one line.
+    #[serde(default)]
+    pub creators: Option<String>,
+    /// Where it airs.
+    #[serde(default)]
+    pub network: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub tmdb_id: Option<i64>,
+}
+
+impl SeriesInput {
+    /// How many episodes there are in all, when that is known: not while more are coming.
+    pub fn total(&self) -> Option<u32> {
+        self.episodes.filter(|_| !self.is_ongoing)
+    }
+
+    /// The season and the episode of it that `episode`, counted from the first of all, is.
+    pub fn place_of(&self, episode: u32) -> Option<(u32, u32)> {
+        let mut left = episode.checked_sub(1)?;
+        for (season, &episodes) in (1..).zip(&self.seasons) {
+            if left < episodes {
+                return Some((season, left + 1));
+            }
+            left -= episodes;
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Series {
+    pub id: i64,
+    #[serde(flatten)]
+    pub data: SeriesInput,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// One time a series was watched to its end. Recorded only by the user.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SeriesWatchInput {
+    pub series_id: i64,
+    #[serde(default)]
+    pub started_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub finished_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub notes: String,
+    /// 1 to 10, half stars.
+    #[serde(default)]
+    pub rating: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SeriesWatchEntry {
+    pub id: i64,
+    #[serde(flatten)]
+    pub data: SeriesWatchInput,
+}
+
+/// A series as TMDB describes it, to add or to bring up to date. Nothing of it is saved
+/// until the user adds it. A search leaves out what takes more than one question: the episodes, how
+/// long it is, who made it and its genres.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SeriesResult {
+    pub tmdb_id: i64,
+    pub title: String,
+    pub title_original: Option<String>,
+    pub episodes: Option<u32>,
+    #[serde(default)]
+    pub seasons: Vec<u32>,
+    #[serde(default)]
+    pub is_ongoing: bool,
+    pub released_on: Option<NaiveDate>,
+    pub minutes: Option<u32>,
+    pub creators: Option<String>,
+    pub network: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    pub summary: Option<String>,
+    pub cover_url: Option<String>,
+    /// TMDB marks it as for adults.
+    #[serde(default)]
+    pub cover_explicit: bool,
+    pub banner_url: Option<String>,
+}
+
+impl SeriesResult {
+    /// What adding it saves, before the user says where it stands.
+    pub fn input(&self) -> SeriesInput {
+        SeriesInput {
+            title: self.title.clone(),
+            title_original: self.title_original.clone(),
+            episodes: self.episodes,
+            seasons: self.seasons.clone(),
+            is_ongoing: self.is_ongoing,
+            cover_url: self.cover_url.clone(),
+            cover_explicit: self.cover_explicit,
+            banner_url: self.banner_url.clone(),
+            summary: self.summary.clone(),
+            released_on: self.released_on,
+            minutes: self.minutes,
+            creators: self.creators.clone(),
+            network: self.network.clone(),
+            genres: self.genres.clone(),
+            tmdb_id: Some(self.tmdb_id),
+            ..SeriesInput::default()
+        }
+    }
+}
+
 /// Everything the desktop app needs, fetched in one request.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Library {
@@ -1440,7 +1774,7 @@ pub struct Library {
     /// The games the user means to start next, the first first.
     #[serde(default)]
     pub up_next: Vec<i64>,
-    /// The user's own images: those of the games, of the anime, of the manga and of the comics, each
+    /// The user's own images: those of the games, then of each kind of media, each
     /// gallery in the order they were added.
     #[serde(default)]
     pub gallery: Vec<GalleryImage>,
@@ -1459,6 +1793,16 @@ pub struct Library {
     /// Each time a comic was read to its end, the latest first.
     #[serde(default)]
     pub comic_reads: Vec<ComicReadEntry>,
+    #[serde(default)]
+    pub films: Vec<Film>,
+    /// Each time a film was watched to its end, the latest first.
+    #[serde(default)]
+    pub film_watches: Vec<FilmWatchEntry>,
+    #[serde(default)]
+    pub series: Vec<Series>,
+    /// Each time a series was watched to its end, the latest first.
+    #[serde(default)]
+    pub series_watches: Vec<SeriesWatchEntry>,
 }
 
 /// The kinds of file a gallery takes, by the extension its files are saved with.
@@ -1475,6 +1819,10 @@ pub enum GalleryOwner {
     Manga(i64),
     #[serde(rename = "comic_id")]
     Comic(i64),
+    #[serde(rename = "film_id")]
+    Film(i64),
+    #[serde(rename = "series_id")]
+    Series(i64),
 }
 
 impl GalleryOwner {
@@ -1485,6 +1833,8 @@ impl GalleryOwner {
             Self::Anime(id) => ("anime", id),
             Self::Manga(id) => ("manga", id),
             Self::Comic(id) => ("comics", id),
+            Self::Film(id) => ("films", id),
+            Self::Series(id) => ("series", id),
         };
         format!("{kind}/{id}/gallery")
     }
@@ -1516,15 +1866,29 @@ impl GalleryOwner {
             _ => None,
         }
     }
+
+    pub fn film(self) -> Option<i64> {
+        match self {
+            Self::Film(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn series(self) -> Option<i64> {
+        match self {
+            Self::Series(id) => Some(id),
+            _ => None,
+        }
+    }
 }
 
-/// A screenshot or image the user added of a game, an anime, a manga or a comic. The catalogue only names it: the file is kept by
-/// the desktop, named by `hash`, the SHA-256 of its bytes in lower-case hex, and `format`.
+/// A screenshot or image the user added of what is in the catalogue, which only names it: the file is
+/// kept by the desktop, named by `hash`, the SHA-256 of its bytes in lower-case hex, and `format`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GalleryImage {
     pub id: i64,
-    /// Written as `game_id`, `anime_id`, `manga_id` or `comic_id`: before version 7 there was only
-    /// the first.
+    /// Written as `game_id`, `anime_id`, `manga_id`, `comic_id`, `film_id` or `series_id`: before
+    /// version 7 there was only the first.
     #[serde(flatten)]
     pub owner: GalleryOwner,
     pub hash: String,
@@ -1948,6 +2312,24 @@ pub struct RemovedComic {
     pub gallery: Vec<GalleryImage>,
 }
 
+/// A film just removed from the catalogue, with its watches and images.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemovedFilm {
+    pub film: Film,
+    pub watched: Vec<FilmWatchEntry>,
+    #[serde(default)]
+    pub gallery: Vec<GalleryImage>,
+}
+
+/// A series just removed from the catalogue, with its watches and images.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemovedSeries {
+    pub series: Series,
+    pub watched: Vec<SeriesWatchEntry>,
+    #[serde(default)]
+    pub gallery: Vec<GalleryImage>,
+}
+
 /// An account game that stood for a game of the catalogue.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameLink {
@@ -2126,6 +2508,9 @@ pub struct IntegrationStatus {
     /// Where the comics are looked up.
     #[serde(default)]
     pub comicvine: bool,
+    /// Where the films and the series are looked up.
+    #[serde(default)]
+    pub tmdb: bool,
 }
 
 /// A service whose answers are kept apart, to tell whether it works and not only whether it has
@@ -2145,10 +2530,11 @@ pub enum Service {
     Mal,
     Kitsu,
     ComicVine,
+    Tmdb,
 }
 
 impl Service {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Igdb,
         Self::Vndb,
         Self::Steam,
@@ -2161,6 +2547,7 @@ impl Service {
         Self::Mal,
         Self::Kitsu,
         Self::ComicVine,
+        Self::Tmdb,
     ];
 
     /// As it goes in a path of the API.
@@ -2178,6 +2565,7 @@ impl Service {
             Self::Mal => "mal",
             Self::Kitsu => "kitsu",
             Self::ComicVine => "comic_vine",
+            Self::Tmdb => "tmdb",
         }
     }
 }
@@ -2232,8 +2620,8 @@ pub struct MatchReport {
 /// Version of [`Backup`] this build writes. Raise it when a change would make an older
 /// server read a backup wrongly; a server refuses backups newer than it knows. 6 brought the anime
 /// and the manga, which an older one would leave out without a word; 7, the images of both, which an
-/// older one cannot read; 8, the comics.
-pub const BACKUP_VERSION: u32 = 8;
+/// older one cannot read; 8, the comics; 9, the films and the series.
+pub const BACKUP_VERSION: u32 = 9;
 
 /// Everything the database holds, as `GET /api/backup` returns it and `POST /api/restore`
 /// takes it back. Ids are kept, so the links between games, playthroughs and account games
@@ -2276,6 +2664,15 @@ pub struct Backup {
     pub comics: Vec<Comic>,
     #[serde(default)]
     pub comic_reads: Vec<ComicReadEntry>,
+    /// Missing from backups older than version 9.
+    #[serde(default)]
+    pub films: Vec<Film>,
+    #[serde(default)]
+    pub film_watches: Vec<FilmWatchEntry>,
+    #[serde(default)]
+    pub series: Vec<Series>,
+    #[serde(default)]
+    pub series_watches: Vec<SeriesWatchEntry>,
     /// What the desktop keeps beside the catalogue: the profile and the settings, never a key. The
     /// backend neither writes nor reads it, so it is missing from what `GET /api/backup` returns
     /// and from backups older than it, which restore the catalogue alone.
@@ -2335,6 +2732,10 @@ impl Backup {
             && self.read.is_empty()
             && self.comics.is_empty()
             && self.comic_reads.is_empty()
+            && self.films.is_empty()
+            && self.film_watches.is_empty()
+            && self.series.is_empty()
+            && self.series_watches.is_empty()
     }
 }
 
@@ -2355,9 +2756,9 @@ pub struct ErrorBody {
 mod tests {
     use super::*;
 
-    /// A catalogue of anime, manga or comics alone is not empty: the automatic backups skip an empty one.
+    /// A catalogue of one kind of media alone is not empty: the automatic backups skip an empty one.
     #[test]
-    fn a_backup_of_anime_or_manga_alone_is_not_empty() {
+    fn a_backup_of_one_kind_of_media_alone_is_not_empty() {
         let empty = r#"{ "version": 6, "created_at": "2026-12-21T00:00:00Z", "games": [],
             "finished": [], "platform_games": [], "hidden_platform_games": [] }"#;
         let empty: Backup = serde_json::from_str(empty).unwrap();
@@ -2396,6 +2797,28 @@ mod tests {
             updated_at: now,
         });
         assert!(!comics.is_empty());
+        let mut films = empty.clone();
+        films.films.push(Film {
+            id: 1,
+            data: FilmInput {
+                title: "Matrix".into(),
+                ..FilmInput::default()
+            },
+            created_at: now,
+            updated_at: now,
+        });
+        assert!(!films.is_empty());
+        let mut series = empty.clone();
+        series.series.push(Series {
+            id: 1,
+            data: SeriesInput {
+                title: "Breaking Bad".into(),
+                ..SeriesInput::default()
+            },
+            created_at: now,
+            updated_at: now,
+        });
+        assert!(!series.is_empty());
     }
 
     /// The images of games are written as they always were, so that older backups still read.
@@ -2411,6 +2834,8 @@ mod tests {
             ("anime_id", GalleryOwner::Anime(7)),
             ("manga_id", GalleryOwner::Manga(7)),
             ("comic_id", GalleryOwner::Comic(7)),
+            ("film_id", GalleryOwner::Film(7)),
+            ("series_id", GalleryOwner::Series(7)),
         ] {
             let image: GalleryImage = serde_json::from_str(&written(id)).unwrap();
             assert_eq!(image.owner, owner);
@@ -2454,6 +2879,31 @@ mod tests {
             ..ongoing
         };
         assert_eq!(ended.total(), Some(15));
+    }
+
+    #[test]
+    fn a_series_says_which_season_an_episode_is_of() {
+        let series = SeriesInput {
+            episodes: Some(20),
+            seasons: vec![7, 13],
+            ..SeriesInput::default()
+        };
+        assert_eq!(series.total(), Some(20));
+        for (episode, place) in [
+            (0, None),
+            (1, Some((1, 1))),
+            (7, Some((1, 7))),
+            (8, Some((2, 1))),
+            (20, Some((2, 13))),
+            (21, None),
+        ] {
+            assert_eq!(series.place_of(episode), place, "{episode}");
+        }
+        let ongoing = SeriesInput {
+            is_ongoing: true,
+            ..series
+        };
+        assert_eq!(ongoing.total(), None);
     }
 
     #[test]

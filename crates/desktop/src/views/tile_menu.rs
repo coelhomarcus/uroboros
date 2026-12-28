@@ -9,7 +9,8 @@ use crate::{
     menu::{Menu, MenuItem, context_menu},
     state::{AppState, add_to_catalogue, change, change_game, set_hidden},
     views::{
-        collections, game_page::status_icon, link::LinkDialog, manage, media::of_kind, media_menu,
+        collections, finished_form::FinishedForm, game_page::status_icon, link::LinkDialog, manage,
+        media::of_kind, media_menu,
     },
 };
 
@@ -126,7 +127,11 @@ impl TileMenu {
         if let Some(game) = game {
             let current = game.data.status;
             menu = menu.submenu(IconName::Layers, "Situação", {
-                let menu = Menu::new();
+                let id = game.id;
+                let menu = Menu::new().item(
+                    MenuItem::new("Zerado", IconName::Trophy)
+                        .on_click(move |window, cx| FinishedForm::open_new(id, window, cx)),
+                );
                 let item = |status: Option<GameStatus>| {
                     let label = status.map_or("Sem situação", format::status);
                     let id = game.id;
@@ -161,8 +166,15 @@ impl TileMenu {
                     )
                     .on_click(move |window, cx| add_to_catalogue(request.clone(), window, cx))
                 };
+                let source = account.clone();
+                let finished =
+                    MenuItem::new("Zerado", IconName::Trophy).on_click(move |window, cx| {
+                        FinishedForm::open_from_account(&source, window, cx)
+                    });
                 (GameStatus::ALL.into_iter())
-                    .fold(Menu::new(), |menu, status| menu.item(item(Some(status))))
+                    .fold(Menu::new().item(finished), |menu, status| {
+                        menu.item(item(Some(status)))
+                    })
                     .separator()
                     .item(item(None))
             });

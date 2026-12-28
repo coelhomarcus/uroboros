@@ -33,6 +33,8 @@ impl Db {
             MediaKind::Anime => "UPDATE anime SET cover_url = $1, updated_at = $2 WHERE id = $3",
             MediaKind::Manga => "UPDATE manga SET cover_url = $1, updated_at = $2 WHERE id = $3",
             MediaKind::Comic => "UPDATE comics SET cover_url = $1, updated_at = $2 WHERE id = $3",
+            MediaKind::Film => "UPDATE films SET cover_url = $1, updated_at = $2 WHERE id = $3",
+            MediaKind::Series => "UPDATE series SET cover_url = $1, updated_at = $2 WHERE id = $3",
         };
         let result = sqlx::query(query)
             .bind(url)

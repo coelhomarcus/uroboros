@@ -68,8 +68,13 @@ pub fn action(game: &Game, finished: &[FinishedEntry]) -> Div {
                     change_game(id, input, "Situação atualizada", window, cx);
                 })
             };
+            // Not a status but a playthrough, which has a form to save.
+            let finished = MenuItem::new("Zerado", IconName::Trophy)
+                .on_click(move |window, cx| FinishedForm::open_new(id, window, cx));
             (GameStatus::ALL.into_iter())
-                .fold(Menu::new(), |menu, status| menu.item(item(Some(status))))
+                .fold(Menu::new().item(finished), |menu, status| {
+                    menu.item(item(Some(status)))
+                })
                 .separator()
                 .item(item(None))
         },
@@ -77,8 +82,8 @@ pub fn action(game: &Game, finished: &[FinishedEntry]) -> Div {
     let finish = action_button(Button::new("finish").glassy())
         .icon(IconName::Trophy)
         .label(match finished.len() {
-            0 => "Registrar zerado",
-            _ => "Registrar outro zerado",
+            0 => "Marcar como zerado",
+            _ => "Zerou de novo",
         })
         .on_click(move |_, window, cx| FinishedForm::open_new(id, window, cx));
     h_flex().gap_2().child(shelf).child(finish)

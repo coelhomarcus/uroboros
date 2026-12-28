@@ -72,8 +72,8 @@ fn bar(
 /// Between the parts of a bar, so that they are told apart by more than colour.
 const PART_GAP: Pixels = px(2.);
 
-/// What was finished each month of the year, a bar each: the games, the anime over them, the manga
-/// over those and the comics on top.
+/// What was finished each month of the year, a bar each: the games, then each kind of media over
+/// them.
 pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
     let of_month = |month: usize| Group::ALL.map(|group| (group, s.year(group).months[month]));
     let total = |month: usize| -> usize { of_month(month).iter().map(|(_, n)| n).sum() };
@@ -274,11 +274,14 @@ pub(super) fn ratings(s: &Year, width: Pixels) -> Div {
         })
 }
 
-/// The systems of the games, the publishers of the comics, the formats of the rest.
+/// The systems of the games, who published the comics, made the films and showed the series, the
+/// formats of the rest.
 pub(super) fn kinds(group: Group, s: &Year, width: Pixels) -> Div {
     let title = match group {
         Group::Games => "Zerados por sistema",
         Group::Anime | Group::Manga => "Formatos",
+        Group::Films => "Produtoras",
+        Group::Series => "Canais",
         Group::Comics => "Editoras",
     };
     ranking(
@@ -295,6 +298,8 @@ pub(super) fn makers(group: Group, s: &Year, width: Pixels) -> Div {
     let (icon, title) = match group {
         Group::Games => (IconName::Wrench, "Desenvolvedoras"),
         Group::Anime => (IconName::Clapperboard, "Estúdios"),
+        Group::Films => (IconName::Clapperboard, "Direção"),
+        Group::Series => (IconName::Clapperboard, "Criação"),
         Group::Manga | Group::Comics => (IconName::PenTool, "Autores"),
     };
     ranking(group, icon, title, &s.makers, false, width)
@@ -430,7 +435,7 @@ pub(super) fn backlog(s: &Stats, width: Pixels) -> Div {
         }))
 }
 
-/// "312 episódios", "1040 capítulos e 12 volumes": how long some anime, manga or comics
+/// "312 episódios", "1040 capítulos e 12 volumes", "96h 30min": how long some anime, manga or comics
 /// are together.
 fn length(group: Group, length: Length) -> String {
     let parts = usize::try_from(length.parts).unwrap_or(usize::MAX);
@@ -438,6 +443,9 @@ fn length(group: Group, length: Length) -> String {
     let (one, many) = match group {
         Group::Manga => ("capítulo", "capítulos"),
         Group::Comics => ("edição", "edições"),
+        Group::Films | Group::Series => {
+            return format::runtime(u32::try_from(length.parts).unwrap_or(u32::MAX));
+        }
         Group::Games | Group::Anime => ("episódio", "episódios"),
     };
     let volumes = format::count(volumes, "volume", "volumes");
@@ -445,6 +453,14 @@ fn length(group: Group, length: Length) -> String {
         (_, 0) => format::count(parts, one, many),
         (0, _) => volumes,
         _ => format!("{} e {volumes}", format::count(parts, one, many)),
+    }
+}
+
+/// What one that says nothing of its length leaves out.
+fn how_long(group: Group) -> &'static str {
+    match group {
+        Group::Films | Group::Series => "quanto dura",
+        _ => "quantos são ao todo",
     }
 }
 
@@ -460,11 +476,12 @@ fn lead(text: String) -> Div {
 pub(super) fn wanted(group: Group, s: &Counted, width: Pixels) -> Div {
     let title = match group {
         Group::Manga | Group::Comics => "Quero ler",
-        Group::Games | Group::Anime => "Quero assistir",
+        Group::Games | Group::Anime | Group::Films | Group::Series => "Quero assistir",
     };
     let (one, many) = group.names();
     let count = format::count(s.wanted, one, many);
     let known = s.wanted_length.known;
+    let how_long = how_long(group);
     card(width, CARD)
         .child(heading(IconName::Bookmark, title, color(theme::TEXT)))
         .child(lead(match known {
@@ -479,11 +496,8 @@ pub(super) fn wanted(group: Group, s: &Counted, width: Pixels) -> Div {
         })
         .child(detail(match (s.wanted, known) {
             (0, _) => "Nada na fila".to_owned(),
-            (_, 0) => "Nenhum diz quantos são ao todo".to_owned(),
-            (all, known) => format!(
-                "{known} de {} dizem quantos são",
-                format::count(all, one, many)
-            ),
+            (_, 0) => format!("{} diz {how_long}", group.agree("Nenhum", "Nenhuma")),
+            (all, known) => format!("{known} de {} com o total", format::count(all, one, many)),
         }))
 }
 
@@ -493,15 +507,22 @@ pub(super) fn amount(group: Group, s: &Counted, year: &Year, width: Pixels, cx: 
     let (one, many) = group.done();
     let title = match group {
         Group::Manga | Group::Comics => "Quanto foi lido",
-        Group::Games | Group::Anime => "Quanto foi assistido",
+        Group::Games | Group::Anime | Group::Films | Group::Series => "Quanto foi assistido",
     };
     let longest = s.longest.and_then(|(id, total)| {
         let name = match group {
             Group::Manga => &state.manga(id)?.data.title,
             Group::Comics => &state.comic(id)?.data.title,
+            Group::Films => &state.film(id)?.data.title,
+            Group::Series => &state.series(id)?.data.title,
             Group::Games | Group::Anime => &state.anime(id)?.data.title,
         };
-        Some(format!("Mais longo: {name} · {total}"))
+        let total = match group {
+            Group::Films | Group::Series => format::runtime(total),
+            _ => total.to_string(),
+        };
+        let longest = group.agree("Mais longo", "Mais longa");
+        Some(format!("{longest}: {name} · {total}"))
     });
     let unknown = s.year_length.unknown;
     card(width, CARD)
@@ -529,8 +550,9 @@ pub(super) fn amount(group: Group, s: &Counted, year: &Year, width: Pixels, cx: 
             .child(div().flex_1())
             .when(unknown > 0, |el| {
                 el.child(detail(format!(
-                    "{} sem dizer quantos são",
-                    format::count(unknown, one, many)
+                    "{} sem dizer {}",
+                    format::count(unknown, one, many),
+                    how_long(group)
                 )))
             })
         })
@@ -551,6 +573,8 @@ mod tests {
         assert_eq!(length(Group::Manga, of(327, 0)), "327 capítulos");
         assert_eq!(length(Group::Manga, of(0, 12)), "12 volumes");
         assert_eq!(length(Group::Comics, of(12, 0)), "12 edições");
+        assert_eq!(length(Group::Films, of(148, 0)), "2h 28min");
+        assert_eq!(length(Group::Series, of(2790, 0)), "46h 30min");
         assert_eq!(
             length(Group::Manga, of(327, 12)),
             "327 capítulos e 12 volumes"

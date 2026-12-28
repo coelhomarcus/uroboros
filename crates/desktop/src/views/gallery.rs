@@ -75,6 +75,8 @@ impl Source {
             Self::Album(Album::Of(Group::Anime)) => "Capturas de animes",
             Self::Album(Album::Of(Group::Manga)) => "Capturas de mangás",
             Self::Album(Album::Of(Group::Comics)) => "Capturas de quadrinhos",
+            Self::Album(Album::Of(Group::Films)) => "Capturas de filmes",
+            Self::Album(Album::Of(Group::Series)) => "Capturas de séries",
         }
     }
 

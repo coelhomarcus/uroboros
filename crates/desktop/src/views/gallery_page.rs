@@ -57,8 +57,10 @@ pub fn render(group: Option<Group>, w: &mut Window, cx: &mut App) -> AnyElement 
                 IconName::Camera,
                 "Nenhuma captura ainda",
                 format!(
-                    "Elas entram pela engrenagem da página de um {}, ou arrastando imagens até ela.",
-                    group.map_or("jogo, anime, mangá ou quadrinho", |group| group.names().0)
+                    "Elas entram pela engrenagem da página de {}, ou arrastando imagens até ela.",
+                    group.map_or("cada um".to_owned(), |group| {
+                        format!("{} {}", group.agree("um", "uma"), group.names().0)
+                    })
                 ),
             ))
             .into_any_element();
@@ -147,7 +149,13 @@ fn head(
         .filter_map(|owner| Some((*owner, state.title_of(*owner)?.to_owned())))
         .collect();
     named.sort_by_key(|(_, title)| format::fold(title));
-    let every = |group: Group| format!("Todos os {}", group.names().1);
+    let every = |group: Group| {
+        format!(
+            "{} {}",
+            group.agree("Todos os", "Todas as"),
+            group.names().1
+        )
+    };
     let (label, icon) = match shown {
         Album::All => (EVERYTHING.to_owned(), IconName::LayoutGrid),
         Album::Of(_) if within.is_some() => (EVERYTHING.to_owned(), IconName::LayoutGrid),
@@ -334,9 +342,12 @@ mod tests {
                 game(1),
                 anime(1),
                 GalleryOwner::Manga(1),
-                GalleryOwner::Comic(1)
+                GalleryOwner::Comic(1),
+                GalleryOwner::Film(1),
+                GalleryOwner::Series(1),
+                GalleryOwner::Series(2)
             ]),
-            "1 jogo, 1 anime, 1 mangá e 1 quadrinho"
+            "1 jogo, 1 anime, 1 mangá, 1 quadrinho, 1 filme e 2 séries"
         );
     }
 }

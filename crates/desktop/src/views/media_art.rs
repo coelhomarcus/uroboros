@@ -90,6 +90,10 @@ fn about_cover(kind: MediaKind) -> &'static str {
             "Aparece nas estantes, nas listas e na página. Escolha entre as capas de cada edição, \
              do Comic Vine."
         }
+        MediaKind::Film | MediaKind::Series => {
+            "Aparece nas estantes, nas listas e na página. Escolha entre os pôsteres do TMDB, em \
+             português e em inglês."
+        }
     }
 }
 
@@ -99,6 +103,8 @@ fn about_banner(kind: MediaKind) -> Option<&'static str> {
         MediaKind::Anime => Some("Aparece no alto da página do anime, atrás da capa."),
         MediaKind::Manga => Some("Aparece no alto da página do mangá, atrás da capa."),
         MediaKind::Comic => None,
+        MediaKind::Film => Some("Aparece no alto da página do filme, atrás da capa."),
+        MediaKind::Series => Some("Aparece no alto da página da série, atrás da capa."),
     }
 }
 
@@ -266,6 +272,9 @@ impl MediaArtPicker {
     fn sources(&self) -> &'static [MediaArtSource] {
         match self.part {
             _ if self.kind == MediaKind::Comic => &[MediaArtSource::ComicVine],
+            _ if matches!(self.kind, MediaKind::Film | MediaKind::Series) => {
+                &[MediaArtSource::Tmdb]
+            }
             Part::Cover => &[
                 MediaArtSource::Mal,
                 MediaArtSource::Kitsu,
@@ -465,5 +474,6 @@ fn source_name(source: MediaArtSource) -> &'static str {
         MediaArtSource::Kitsu => "Kitsu",
         MediaArtSource::Anilist => "AniList",
         MediaArtSource::ComicVine => "Comic Vine",
+        MediaArtSource::Tmdb => "TMDB",
     }
 }
