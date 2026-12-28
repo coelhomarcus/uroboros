@@ -8,9 +8,7 @@ use gpui_kit::{prelude::*, *};
 use uroboros_backend::config::ProviderSettings;
 use uroboros_shared::{IntegrationStatus, Service, ServiceHealth};
 
-use super::{
-    INSET, PAD, Section, SettingsView, TILE, aired, icon_tile, indicator, section, tile_line,
-};
+use super::{INSET, PAD, Section, SettingsView, TILE, aired, indicator, section, tile_line};
 use crate::{
     api::runtime,
     config::{self},
@@ -177,14 +175,7 @@ impl SettingsView {
         let head = tile_line()
             .id(("integration", index))
             .rounded(theme::RADIUS)
-            .child(match item.logo {
-                Some(logo) => logo.tile(TILE).into_any_element(),
-                None => icon_tile(match item.group {
-                    Group::Media => IconName::Tv,
-                    _ => IconName::Disc,
-                })
-                .into_any_element(),
-            })
+            .child(item.logo.tile(TILE))
             .child(
                 v_flex()
                     .flex_1()
@@ -396,7 +387,7 @@ pub(super) enum Group {
 /// without any, and each adds what it says.
 pub(super) struct Integration {
     name: &'static str,
-    logo: Option<Logo>,
+    logo: Logo,
     group: Group,
     /// Most of the catalogue leans on it, so it is the one to set up first.
     is_recommended: bool,
@@ -455,7 +446,7 @@ impl ProviderField {
 pub(super) const INTEGRATIONS: [Integration; 13] = [
     Integration {
         name: "Steam",
-        logo: Some(Logo::Steam),
+        logo: Logo::Steam,
         group: Group::Accounts,
         is_recommended: false,
         purpose: "Jogos, horas, lista de desejos, conquistas e amigos.",
@@ -474,7 +465,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "PlayStation",
-        logo: Some(Logo::Playstation),
+        logo: Logo::Playstation,
         group: Group::Accounts,
         is_recommended: false,
         purpose: "Seus jogos, horas, troféus, lista de desejos e amigos.",
@@ -490,7 +481,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "VNDB",
-        logo: Some(Logo::Vndb),
+        logo: Logo::Vndb,
         group: Group::Accounts,
         is_recommended: false,
         purpose: "Sua lista de visual novels. A busca funciona sem conta.",
@@ -505,7 +496,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "IGDB",
-        logo: Some(Logo::Igdb),
+        logo: Logo::Igdb,
         group: Group::Metadata,
         is_recommended: true,
         purpose: "Capas, informações e tempo para zerar de quase todo jogo.",
@@ -520,7 +511,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "SteamGridDB",
-        logo: Some(Logo::SteamGridDb),
+        logo: Logo::SteamGridDb,
         group: Group::Metadata,
         is_recommended: false,
         purpose: "Capas, banners e logotipos alternativos.",
@@ -534,7 +525,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "RAWG",
-        logo: Some(Logo::Rawg),
+        logo: Logo::Rawg,
         group: Group::Metadata,
         is_recommended: false,
         purpose: "Mais banners: a arte da página de cada jogo e as capturas de tela.",
@@ -545,7 +536,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "DeepL",
-        logo: Some(Logo::DeepL),
+        logo: Logo::DeepL,
         group: Group::Metadata,
         is_recommended: false,
         purpose: "Descrições em português, só quando você pede.",
@@ -557,7 +548,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "HowLongToBeat",
-        logo: Some(Logo::HowLongToBeat),
+        logo: Logo::HowLongToBeat,
         group: Group::Metadata,
         is_recommended: false,
         purpose: "Tempo para zerar quando o IGDB não tem. Sem chave, mas o site muda sem aviso.",
@@ -568,7 +559,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "AniList",
-        logo: Some(Logo::AniList),
+        logo: Logo::AniList,
         group: Group::Media,
         is_recommended: false,
         purpose: "Capas, banners, episódios, capítulos e sinopses. Não usa chave.",
@@ -579,7 +570,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "MyAnimeList",
-        logo: Some(Logo::MyAnimeList),
+        logo: Logo::MyAnimeList,
         group: Group::Media,
         is_recommended: false,
         purpose: "As capas como foram publicadas, a nota e o ranking, e a busca quando o AniList falha.",
@@ -591,7 +582,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "Kitsu",
-        logo: None,
+        logo: Logo::Kitsu,
         group: Group::Media,
         is_recommended: false,
         purpose: "Mais capas, e os banners que o MyAnimeList não tem. Não usa chave.",
@@ -602,7 +593,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "Comic Vine",
-        logo: None,
+        logo: Logo::ComicVine,
         group: Group::Media,
         is_recommended: false,
         purpose: "Os quadrinhos: capas de cada edição, editoras, autores e resumos.",
@@ -614,7 +605,7 @@ pub(super) const INTEGRATIONS: [Integration; 13] = [
     },
     Integration {
         name: "GameTDB",
-        logo: None,
+        logo: Logo::GameTdb,
         group: Group::Boxes,
         is_recommended: false,
         purpose: "Capas e discos originais de GameCube e Wii. Não usa chave.",
@@ -855,7 +846,7 @@ fn launchbox(window: &mut Window, cx: &mut App) -> Div {
     };
     details = details.child(div().text_color(color(theme::MUTED)).child(last));
     let head = tile_line()
-        .child(icon_tile(IconName::Box))
+        .child(Logo::LaunchBox.tile(TILE))
         .child(
             v_flex()
                 .flex_1()

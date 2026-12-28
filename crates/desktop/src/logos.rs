@@ -1,6 +1,7 @@
 //! The logos of the services Uroboros works with, as each shows itself: the icon of its
 //! own site, or, where the site has none sharp enough, the glyph of Simple Icons (CC0) on its colour.
-//! VNDB has only a favicon of 16 pixels, kept as the squares it is made of.
+//! VNDB has only a favicon of 16 pixels, kept as the squares it is made of; that of Comic Vine, as
+//! small, is two letters, traced so that they stay sharp.
 
 use std::sync::{Arc, LazyLock};
 
@@ -18,6 +19,10 @@ pub enum Logo {
     HowLongToBeat,
     AniList,
     MyAnimeList,
+    Kitsu,
+    ComicVine,
+    LaunchBox,
+    GameTdb,
     GoogleDrive,
 }
 
@@ -44,6 +49,10 @@ impl Logo {
             Self::HowLongToBeat => logo!(Png, "howlongtobeat.png"),
             Self::AniList => logo!(Svg, "anilist.svg"),
             Self::MyAnimeList => logo!(Svg, "myanimelist.svg"),
+            Self::Kitsu => logo!(Svg, "kitsu.svg"),
+            Self::ComicVine => logo!(Svg, "comicvine.svg"),
+            Self::LaunchBox => logo!(Svg, "launchbox.svg"),
+            Self::GameTdb => logo!(Png, "gametdb.png"),
             Self::GoogleDrive => logo!(Svg, "googledrive.svg"),
         }
     }
