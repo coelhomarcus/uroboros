@@ -4,22 +4,23 @@
 > `CLAUDE.md` without asking the owner first and getting a yes, every time, for that very change,
 > even when the change seems to follow from the work at hand.
 
-**Uroboros**: a personal catalogue of games, anime, manga and comics ("my own Backloggd") for
-Windows.
+**Uroboros**: a personal catalogue of games, anime, manga, comics, films and series ("my own
+Backloggd") for Windows.
 **Single user, forever**: no accounts, no multi-tenancy, no social features. Do not add
 abstractions for users that will never exist.
 
 The one exception is the profile (`profile.rs`): a name and a picture over the connected accounts,
 kept in the config. There is one, but the config keeps a list and everything reads it through
 `profile::current`, so more can come without moving what is saved. It never reaches the catalogue.
-The window of friends, opened from the title bar, only shows what Steam and PlayStation say friends
-are doing: nothing is stored or sent.
+The window of friends, opened from the title bar, and the card of the profile only show what Steam and
+PlayStation say friends are doing: nothing is stored or sent.
 
 It is not a launcher: it does not start, install or download games, measure play or read what this
 computer has installed. What the accounts say about play (time, last played) is what it shows.
 
-Anime, manga and comics are added by hand. AniList and MyAnimeList only describe the first two, to
-which Kitsu adds art, and Comic Vine the comics: no account of any is ever read.
+Anime, manga, comics, films and series are added by hand. AniList and MyAnimeList only describe the
+first two, to which Kitsu adds art, Comic Vine the comics and TMDB the films and the series: no account
+of any is ever read.
 
 ## Stack
 
@@ -99,32 +100,35 @@ crates/
                          the only page with one; the diary (`diary.rs`) and the wishes (`wishlist.rs`)
                          share the head of their walls (`page_head.rs`), `platforms.rs` the page of an
                          account, `notices.rs` the menu of the bell and how news are told,
-                         `record_game.rs` the dialog of "Registrar",
+                         `add.rs` the one dialog that adds, written once over `Adds`, for the games
+                         (`add_game.rs`) and the rest (`add_media.rs`),
                          `game_page/` the page of a game (`layout.rs` lays it out, `banner.rs` its
                          banner and logo),
                          `friends.rs` a window of its own, `manage.rs` the menu of a game (its gear
                          and a right click: what is done now and then goes there, not on the page),
                          `personalize.rs` its art and `artwork_picker.rs` the images of one kind,
                          `game_box.rs` its box, to turn around, and `box_picker.rs` the editions of it,
-                         `settings/` the settings, one file per tab (`catalogue.rs` what games miss
-                         and `duplicates.rs` the copies to merge, `drive.rs` the
-                         backup on Google Drive), `activity.rs` what runs now,
+                         `settings/` the settings, one file per tab (`catalogue.rs` what the
+                         catalogue misses and `duplicates.rs` the copies to merge, `drive.rs` the
+                         backup on Google Drive), `complete.rs` how what is missing is looked up,
+                         `activity.rs` what runs now,
                          `insights/` the profile on three columns, laid out as a console's user
                          page, `gallery_page.rs` the galleries, `gallery.rs` their viewer and
-                         `captures.rs` the "Capturas" of the page of a game, an anime, a manga or a comic.
+                         `captures.rs` the "Capturas" of the page of any of them.
                          `search_panel.rs` is the search of all of them, written once over `Finds`.
-                         The anime, the manga and the comics share their screens, written once over the
-                         trait `Media` (`media.rs`) and laid out as those of the games, whose pieces
+                         The anime, the manga, the comics, the films and the series share their screens,
+                         written once over the trait `Media` (`media.rs`) and laid out as those of the games, whose pieces
                          they use: `media_wall.rs` their walls, `media_page/` their pages,
-                         `add_media.rs` the dialog that finds them (`media_search.rs` what its search
-                         needs), `media_form.rs` the form that adds or changes one, `edit_media.rs` the
-                         dialog that changes them, `record_media.rs` that of "Registrar",
+                         `media_search.rs` what the search needs to find them, `media_form.rs` the form
+                         that adds or changes one, `edit_media.rs` the dialog that changes them,
                          `media_menu.rs` the menus of the gear and of a right click,
                          `watch_form.rs` what records one watched or read,
                          `media_count.rs` how far the user got, `media_art.rs` their cover and
                          banner, `related.rs` what is tied to one, `sequels.rs` what is coming of an
-                         anime, and `mal.rs` how MyAnimeList rates one. `anime.rs`, `manga.rs`
-                         and `comics.rs` only say what each has of its own.
+                         anime, and `mal.rs` how MyAnimeList rates one. `anime.rs`, `manga.rs`,
+                         `comics.rs`, `films.rs` and `series.rs` only say what each has of its own.
+                         A text that has to agree with the name of a kind, since "série" is feminine,
+                         takes its word from `Group::agree`.
     assets/              `logo.svg` and `logo_24.svg` (pixel art of 16 and 24 pixels) and the
                          `icon.ico` made from them by `examples/render_icon.rs`; `systems/` the icons
                          we drew for the consoles; `platforms/` the logos of the accounts, one colour
@@ -147,35 +151,33 @@ backend's to use: the desktop only stores them (Credential Manager) and hands th
 ## Screens
 
 The desktop is divided as Steam is: the tab at the top decides what the page shows. The tabs are
-Perfil, Jogos, Animes, Mangás and Quadrinhos; the arrow beside each of the last four opens its sections
-(Biblioteca and Galeria, and Lista de desejos in Jogos), and each section, as each tab, returns to the
-page it was left at. Only the settings have a sidebar; every other page takes the whole window. A new
+Perfil, Jogos, Animes, Mangás, Quadrinhos, Filmes and Séries; the arrow beside each but the first opens
+its sections (Biblioteca and Galeria, and Lista de desejos in Jogos), and each section, as each tab,
+returns to the page it was left at. Only the settings have a sidebar; every other page takes the whole window. A new
 page goes in `nav::Route`, with its section, or its tab when that has none. The title bar has, beside
-the tabs, a "+" that adds to what is in sight (an anime on Animes, a manga on Mangás, a comic on
-Quadrinhos, a wish on Lista de desejos, else the shelf of the diary open, else the backlog), the bell of
-the notices, the friends, and the picture of the user, whose menu opens the accounts and the settings.
+the tabs, a "+" that adds what the tab in sight has to the shelf open (a wish on Lista de desejos), the
+bell of the notices, the friends, and the picture of the user, whose menu opens the accounts and the
+settings.
 
 The bell (`views/notices.rs`) is always there and says how many are not seen yet: what only the user can
 do (install an update, renew the access of PlayStation or of Google Drive), and what is new in the wishes
 and in the anime.
 
 - **Perfil** (`Tab::Profile`): who the user is and what they play, watch and read, on three columns
-  (`views/insights/`), as a console lays out its user page: the header, "Jogando agora", "Assistindo",
-  "Lendo mangás" and "Lendo quadrinhos", "Próximos a jogar", "Mais aguardados" (the wishes that come
-  out next), the screenshots, and "Meu ano", the statistics of one year: what was
-  finished each month, and a tab each for the games, the anime, the manga and the comics. It is the only
-  page of statistics.
+  (`views/insights/`), as a console lays out its user page: the header, "Amigos" (who is
+  online now, those playing first; left out without an account that has friends), "Jogando agora", what is
+  being watched and read, a card for each kind, "Próximos a jogar", "Mais aguardados" (the wishes that
+  come out next), the screenshots, and "Meu ano", the statistics of one year: what was finished each
+  month, and a tab each for the games, the anime, the manga, the comics, the films and the series. It is
+  the only page of statistics.
 - **Biblioteca** (`Section::Diary`): the catalogue, on one page without a sidebar (`views/diary.rs`), as
   Backloggd shows the games of a profile: a tab for each shelf (`Route::Shelf`) beside "Todos", with
-  "Registrar" at their right, the filters and a wall of covers, which all scroll together.
+  "Adicionar" at their right, the filters and a wall of covers, which all scroll together.
   Who the user is, and what it adds up to, is on the profile only. A cover has only the rating
   or where the game stands under it; its name shows under the pointer. "Zerados" is one of the tabs,
   with a cover for each time a game was finished, by year. There is no page for the log. A collection
   shown there keeps the order the user gave it, under its tiers when it is a tier list; both change
-  from the right click on a cover. "Registrar" (`views/record_game.rs`) asks where a game stands, then
-  which one: it starts on the shelf open, and on finished in "Todos", so that recording one takes no
-  more clicks than before. Finished opens the form, which the user still saves; the rest is done at
-  once, with an undo.
+  from the right click on a cover.
 - **Lista de desejos** (`Section::Wishes`): the wishlists of every account and the wishes of the
   catalogue, on one page without a sidebar (`views/wishlist.rs`), laid out as the diary: the tabs
   "Todos", "Em promoção" and "Lançamentos" (`Route::Wishlist`), the filters and a wall of covers. A
@@ -185,7 +187,7 @@ and in the anime.
   A wish that goes on sale or comes out is told once: by a toast while the app is in use, by Windows
   while it is not, and by the bell of the title bar until it is seen. A wish seen for the first time is
   only noted, never told. **Configurações > Geral** turns it off.
-- **Galeria** (`Section::Gallery`): one in each of Jogos, Animes, Mangás and Quadrinhos, with only the
+- **Galeria** (`Section::Gallery`): one in each tab but the profile, with only the
   images the user added to what is of that tab, on one page without a sidebar
   (`views/gallery_page.rs`): the latest first, by month, with a title to narrow them down to. That of everything
   (`Route::Captures`), which narrows down to a kind too, opens from the screenshots of the profile
@@ -194,7 +196,7 @@ and in the anime.
 - **Animes** (`Tab::Anime`, its library `Section::Anime`): the anime, laid out as the diary
   (`views/media_wall.rs`): "Todos" and the shelves Assistindo, Assistidos, Quero assistir, Pausados and
   Abandonados. Each season and each film is an anime of its own, as AniList counts them. Its page
-  (`media_page/`) counts the episodes watched; counting the last opens "Registrar assistido", which
+  (`media_page/`) counts the episodes watched; counting the last opens "Marcar como assistido", which
   the user still saves. AniList says when the next episode airs, and what goes on from an anime, which
   is offered when it is recorded as watched. An episode of one being watched, the first of one the user
   wants to watch and the sequel of one they watched are told once, as the wishes are, and turned off
@@ -206,8 +208,17 @@ and in the anime.
   and shelves, with pages that count issues. Each series, and each book, is a comic of its own, as Comic
   Vine counts its volumes: the year tells apart those of one name. One that still comes out is never
   read to its end by counting, since more issues are coming.
+- **Filmes** (`Tab::Films`, its library `Section::Films`): the same for films, on the same screens and
+  shelves. A film is seen or not: it has nothing to count.
+- **Séries** (`Tab::Series`, its library `Section::Series`): the same for series, apart from the films.
+  Each is one with all its seasons, as TMDB counts it: its page counts episodes and says the season they
+  are in. One that still comes out is never watched to its end by counting, as with the comics.
 - **Contas** (`Tab::Accounts`, `views/platforms.rs`): a page for each account, opened from the menu of the
   user, with who they are there and what it adds up to, its lists as tabs and its games, ready to add.
+- **Configurações > Catálogo** (`views/settings/catalogue.rs`): what is missing of each kind, one tab
+  each, and the search that completes it all at once. A game is without information only when neither
+  Steam, IGDB nor VNDB knows it, by its own ids or by those of the account games linked to it. A click on
+  one opens the tab of "Editar" that settles it.
 
 The page of an anime or a manga shows "Obras relacionadas" (`views/related.rs`), as MyAnimeList does: a
 wall of posters with what it was made from, the prequel, the sequel and the rest, each with what it is to
@@ -220,24 +231,28 @@ tints its own, which stay only where MyAnimeList has none or has no Client ID. T
 MyAnimeList, Kitsu and AniList, and its banner among those of AniList and Kitsu, or none;
 "Atualizar" keeps what was chosen. **Configurações >
 Catálogo** puts MyAnimeList's cover on every one that still has AniList's. A comic chooses among the
-covers of its issues, from Comic Vine, which has no banners.
+covers of its issues, from Comic Vine, which has no banners, and a film or a series among the images of
+TMDB.
 
 A game opens in the tab it was clicked in. Its page has no button back: the arrows of the title bar
 are the way back.
 
 The page of a game is one and the same in every tab (`game_page/layout.rs`), laid out as that of the
-library of Steam: the banner with the logo over it, the shelf of the game and "Registrar zerado"
+library of Steam: the banner with the logo over it, the shelf of the game and "Marcar como zerado"
 (`game_page/diary.rs`) where Steam has "Jogar", with what matters most beside them, and two columns,
 what is read on the left and the cards on the right, which become one in a narrow window. Scrolled
 past, that line stays at the top. Only a game of the catalogue has a page: `mod.rs` fills in a
 `Page`, and `layout.rs` lays it out. "Novidades" is what the developer announced on Steam, opened in
 the browser; nothing of it is stored.
 
-Adding a game says where it goes (the diary or the wishes), and recording a finished game
-stays one click away from the diary and from the page of the game. Each has a dialog of its own that
-asks only what matters there (`game_form::Purpose`): the diary where the user stands with the game,
-"Zerados" how it went, a wish neither. Editing a game changes what it is, not where it stands: its
-shelf changes on its page, its art in "Personalizar". What a dialog shows takes its whole width.
+Everything is added in one dialog, "Adicionar" (`views/add.rs`): never make another beside it. Where it
+goes is asked at the top, always in sight, in the search and in the form alike. It starts on the shelf
+open, and on finished where every shelf is, so that recording one stays a click away. The search finds
+what is in the catalogue, which moves there at once with an undo, and what the sites know. Finished opens
+the form, which the user still saves, and which asks only what matters there (`game_form::Purpose`): the
+diary where the user stands with the game, "Zerados" how it went, a wish neither. Editing a game changes
+what it is, not where it stands: its shelf changes on its page, its art in the tab "Arte" of "Editar".
+What a dialog shows takes its whole width.
 
 Images:
 
@@ -252,9 +267,9 @@ Images:
   (`LogoPlace`). It is saved with the art of the game, and the usual place is kept as none.
 - The banners of Steam are only for the dialog of an account game (`Shape::in_store`); every wall
   shows the cover.
-- The covers of anime, manga and comics are `Shape::Poster`, the proportion of those of MyAnimeList
+- The covers of all but the games are `Shape::Poster`, the proportion of those of MyAnimeList
   (424×600), never that of a game. One of another proportion is shown whole over a blurred copy of itself, not
-  cut, and the page of the anime, the manga or the comic gives it a frame of its own height
+  cut, and its page gives it a frame of its own height
   (`whole_poster`).
 
 The box of a game (the cube beside the gear of its page) shows only scans of real ones, from LaunchBox,
@@ -294,13 +309,16 @@ Text over glass of the primary colour is `theme::STRONG`: how much of that colou
    unless another account wishes for it. It stays in the catalogue, and an empty wishlist only
    counts when the user asked for the sync.
 4. Automatic metadata matching accepts a single unambiguous title match. When in doubt it does
-   nothing and lets the user choose.
+   nothing and lets the user choose. What has an id at a provider is asked for by it, before any title
+   (`matching::describe`), and only what is missing is filled in: what the user chose is never replaced.
 5. **"Assistidos" and "Lidos" are curated by hand**, as "Zerados": rows in `anime_watches`,
-   `manga_reads` and `comic_reads` are written only by an explicit user action, and `AnimeStatus`,
-   `MangaStatus` and `ComicStatus` have no variant for having finished one. Recording one takes the
-   anime, the manga or the comic off its shelf and starts its count over. No account of AniList,
-   MyAnimeList or Comic Vine is ever synced. An anime or a manga is in the catalogue once, by its id
-   on either site, and a comic by its id on Comic Vine.
+   `manga_reads`, `comic_reads`, `film_watches` and `series_watches` are written only by an explicit user
+   action, and `AnimeStatus`, `MangaStatus`, `ComicStatus`, `FilmStatus` and `SeriesStatus` have no variant
+   for having finished one.
+   Recording one takes it off its shelf and starts its count over. No account of AniList, MyAnimeList,
+   Comic Vine or TMDB is ever synced. An anime or a manga is in the catalogue once, by its id on either
+   site, a comic by its id on Comic Vine, and a film or a series by its id on TMDB, which numbers the two
+   apart.
 
 ## Database
 
@@ -319,8 +337,8 @@ Text over glass of the primary colour is `theme::STRONG`: how much of that colou
   The desktop adds its `desktop` section, the config (profile and settings), which the backend
   neither writes nor reads; a zip carries the images of the gallery
   and the picture of the profile. Version 6 brought the anime and the manga, version 7
-  their images, and version 8 the comics with theirs; an older app refuses such a
-  backup rather than leave them out.
+  their images, version 8 the comics with theirs, and version 9 the films and the series with theirs; an
+  older app refuses such a backup rather than leave them out.
 - **Google Drive** (`drive/`), optional, gets the same JSON as the automatic copies, and the images of
   the gallery and the pictures of the profiles beside it, in a folder "Uroboros" the user sees. It goes
   when the app opens and every hour, only when something changed, and never an empty catalogue. It is a
@@ -352,6 +370,7 @@ Text over glass of the primary colour is `theme::STRONG`: how much of that colou
 | MyAnimeList   | A second source of anime and manga, their covers as published, the search when AniList fails, score and rank | `MAL_CLIENT_ID` (optional) |
 | Kitsu         | More covers of anime and manga, and banners, found by their id on MyAnimeList or AniList | None |
 | Comic Vine    | Comics: search, covers of the series and of each issue, publisher, authors, issues | `COMICVINE_API_KEY` (free, non-commercial, 200 requests an hour of each kind) |
+| TMDB          | Films and series: search, covers, banners, seasons and episodes, who made them, in Portuguese when somebody translated it | `TMDB_API_KEY` (free, non-commercial; the key or its access token) |
 
 Google Drive is not among them: it brings nothing to the catalogue, so the desktop talks to it, not the
 backend, and it is set up in **Configurações > Backup**. Whoever uses the app types an OAuth client of

@@ -5,8 +5,7 @@
 <h1 align="center">Uroboros</h1>
 
 <p align="center">
-  A personal catalogue of games, anime and manga for Windows, written in Rust.<br>
-  Everything runs and stays on your computer.
+  A personal catalogue of games, anime, manga, comics, films and series for Windows.
 </p>
 
 <p align="center">
@@ -16,149 +15,55 @@
 
 ---
 
-Uroboros keeps the games you own, play, want and finished, the anime you watch and the manga you
-read in one place. It is a native app built with [GPUI](https://www.gpui.rs), with its catalogue in a
-SQLite file on this computer: no account to make and no server. The only thing that ever leaves it is
-a backup, if you connect your own Google Drive.
+A native app written in Rust with [GPUI](https://www.gpui.rs). Your catalogue is a file on your
+computer: no account to make and no server.
 
-## What it does
+## Features
 
-Each tab at the top is a part of the app:
+- **Library**: what you are on, want, paused, dropped and finished, with dates, ratings and notes.
+- **Accounts**: games, playtime, achievements and friends from Steam, PlayStation and VNDB.
+- **Wishlist**: the wishes of every account on one page, with prices and a notice of sales and launches.
+- **Progress**: episodes, chapters and issues counted one by one, and when the next episode airs.
+- **Profile**: what you are on now, who is online and the statistics of each year.
+- **Galleries**, collections, tier lists and 3D boxes.
+- **Backup**: a copy every day, and on your Google Drive if you connect it.
 
-- **Perfil**: who you are and what you are on: what you are playing, watching and reading now, what
-  comes next, the wishes that come out soon, your screenshots, and the statistics of each year.
-- **Jogos**
-  - **Biblioteca**: your catalogue on one wall of covers, by shelf (playing, in rotation, backlog,
-    paused, dropped), with every finished game by year, its dates, platform, rating and notes.
-    Finished games are only ever edited by hand; no sync writes to them. Collections keep the order
-    you give them, or become tier lists.
-  - **Lista de desejos**: your wishlists of Steam, PlayStation and VNDB on one page, with prices, what
-    is on sale and what comes out soon. While it is open, the app tells you when a wish goes on sale
-    or comes out.
-  - **Galeria**: the images you added to your games.
-- **Animes** and **Mangás**: the same for what you watch and read, light novels included. You add each
-  by hand, found on AniList or MyAnimeList, count the episodes, chapters or volumes on its page, and
-  record each time you got to the end. The page of each says when the next episode airs and what is
-  tied to it: what it was made from, the prequel, the sequel and the rest, one click away from your
-  list. Each tab has a gallery of its own.
-
-The page of a game is laid out as in the library of Steam: its banner and logo, which you can change
-and place, its shelf in your diary and the button to record it finished where Steam has "Jogar",
-your achievements, its news and the play time your accounts report. Uroboros is not a launcher: it
-does not start, install or download games.
-
-The title bar has, beside the tabs, a button that adds to the tab in sight, a bell with what is new (a
-wish on sale or out, an episode, a sequel), **Amigos**, a small window with who is online on Steam and
-PlayStation and what they are playing, and your picture, whose menu opens each of your accounts, with
-its games ready to add, and the settings.
-
-## What it supports
-
-Support grows one piece at a time: a service joins the table when it works as it
-should, not before. Every integration is optional and is set up in **Configurações > Integrações**.
-
-### Accounts
-
-| Service     | What it brings                                             | How it signs in                         |
-| ----------- | ---------------------------------------------------------- | --------------------------------------- |
-| Steam       | Games, Steam Family, playtime, wishlist, friends, achievements | Steam API key and SteamID64; profile, game details and friends list visibility apply |
-| PlayStation | Games, playtime, trophies, wishlist, friends               | The `npsso` of playstation.com (expires in about two months) |
-| VNDB        | Your visual novel list, progress and wishlist              | User name, and a token for a private list |
-
-### Information and images
-
-| Service       | What it brings                                       | Needs      |
-| ------------- | ---------------------------------------------------- | ---------- |
-| IGDB          | Covers, details and time to beat of most games       | A free Twitch app (recommended) |
-| SteamGridDB   | Other covers, banners and logos                      | A free key |
-| RAWG          | Other banners: page art and screenshots              | A free key |
-| HowLongToBeat | Time to beat when IGDB has none                      | Nothing    |
-| AniList       | Anime and manga: search, details, covers, banners, next episodes and related works | Nothing    |
-| MyAnimeList   | The same, with its covers as published, scores and ranks | A free Client ID (optional) |
-| Kitsu         | More covers and banners of anime and manga           | Nothing    |
-| DeepL         | Descriptions in Portuguese, on request               | A key (the free plan is enough) |
-| Steam, VNDB   | Screenshots, descriptions and covers of their games; from Steam, banners, logos and news too | Nothing |
-
-No account of AniList, MyAnimeList or Kitsu is ever read: they only describe what you add.
-
-### Optional 3D boxes
-
-Turn on **Visualização 3D** in **Configurações** to download the LaunchBox index.
-Uroboros also checks VNDB for visual novels and [GameTDB](https://www.gametdb.com/)
-for GameCube and Wii front covers and disc images. These lookups need no account.
-The 3D image cache can be cleared independently.
-
-Choose **Personalizar** in the viewer to switch editions. Press **Esc** to dismiss the
-picker and **Esc** again to close the viewer.
+It is not a launcher: it does not start or install games. The interface is in Portuguese.
 
 ## Install
 
 Download `Uroboros.App-win-Setup.exe` from the
-[latest release](https://github.com/coelhomarcus/uroboros/releases/latest) and open it. It needs no
-administrator. The installer is not signed, so Windows may ask to confirm it the first time.
+[latest release](https://github.com/coelhomarcus/uroboros/releases/latest) and open it. The installer
+is not signed, so Windows may ask you to confirm. The app updates itself.
 
-From then on the app updates itself: it downloads a new release while it is open and installs it
-when it closes. **Configurações > Geral** shows the version and turns this off. Uninstalling keeps
-your catalogue and settings.
+## Integrations
+
+All optional, set up in **Configurações > Integrações**, which says how to get each key.
+
+| For                | Services                                                                        |
+| ------------------ | ------------------------------------------------------------------------------- |
+| Accounts           | Steam, PlayStation, VNDB                                                        |
+| Games              | IGDB, Steam, VNDB, SteamGridDB, RAWG, HowLongToBeat, LaunchBox, GameTDB          |
+| Anime and manga    | AniList, MyAnimeList, Kitsu                                                     |
+| Comics             | Comic Vine                                                                      |
+| Films and series   | TMDB                                                                            |
+| Translation        | DeepL                                                                           |
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Your data
 
-| What                     | Where                                          |
-| ------------------------ | ---------------------------------------------- |
-| The catalogue            | `%LOCALAPPDATA%\Uroboros\uroboros.db` (SQLite) |
-| Daily copies of it       | `%LOCALAPPDATA%\Uroboros\backups` (the last 14) |
-| Theme, profile and place of the windows | `%LOCALAPPDATA%\Uroboros\config.json` |
-| Covers                   | `%LOCALAPPDATA%\Uroboros\images`                |
-| The images you add       | `%LOCALAPPDATA%\Uroboros\gallery`               |
-| Keys of the integrations and of Google Drive | Windows Credential Manager |
+Everything is in `%LOCALAPPDATA%\Uroboros`, and uninstalling keeps it. The keys are in the Windows
+Credential Manager and never go in a backup.
 
-Everything the app keeps is in that one folder; the app itself is installed beside it, in
-`%LOCALAPPDATA%\Uroboros.App`. Older versions kept the catalogue in `%APPDATA%\Uroboros`: it moves
-over by itself the first time a newer one opens.
-
-- **Configurações > Integrações** has one card per service, with where to get each key. Every
-  integration is optional: one without its key is simply off.
-- **Configurações > Backup** saves the whole catalogue as JSON and restores it. The app also saves a
-  copy by itself once a day, and before and after every restore.
-- The same tab connects your **Google Drive**, optional too. Every hour, when something changed, the app
-  sends the catalogue, the profile, the settings and the images of the gallery to a folder `Uroboros`
-  there, and any copy can be restored from the app. It is a backup, not a sync between computers. You
-  sign in with an OAuth client of your own, free to create on Google Cloud; the tab says how. The app
-  sees only the files it made, and the keys of the integrations never go.
-
-### Coming from GameLog
-
-Uroboros was called GameLog. Its local settings move over by themselves the first time Uroboros
-opens. The catalogue comes over as a backup:
-
-1. In GameLog, open **Configurações > Backup** and click **Salvar backup**.
-2. In Uroboros, open **Configurações > Backup**, click **Escolher arquivo** and pick that file.
-3. In **Configurações > Integrações**, type the keys in again: they never travel in a backup.
-
-## Build from source
+## Build
 
 Needs Rust and the Visual Studio Build Tools (C++ tools and Windows SDK).
 
 ```powershell
-cargo run -p uroboros-desktop                # run the app
-cargo test --workspace                       # no setup: the tests use SQLite in memory
-cargo build --release -p uroboros-desktop    # target\release\uroboros-desktop.exe
+cargo run -p uroboros-desktop
+cargo test --workspace
+cargo build --release -p uroboros-desktop
 ```
 
-The release build is a single file that can be copied anywhere. Run like this, it does not update
-itself. `.\packaging\package.ps1 -Installer` makes the installer, with
-`dotnet tool install -g vpk --version 1.2.161`.
-
-## Release a version
-
-Set `version` in `Cargo.toml`, commit it with `Cargo.lock` and push an annotated tag with the same
-number. GitHub Actions lints and tests on one runner while another builds and packs the installer,
-then publishes the release with the message of the tag, in English, as its notes:
-
-```powershell
-git tag -a v0.5.0 --cleanup=verbatim -F notes.md   # keeps the Markdown headings
-git push origin main v0.5.0
-```
-
-A release has the installer and the update packages the installed apps read: `Setup.exe`, the
-`.nupkg` files and `releases.win.json`.
+How the project is laid out, and how a version is released, is in [CLAUDE.md](CLAUDE.md).
