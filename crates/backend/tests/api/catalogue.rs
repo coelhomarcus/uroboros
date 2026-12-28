@@ -189,7 +189,10 @@ async fn a_match_keeps_what_was_edited_while_it_was_looked_for() {
         )
         .await;
     let db = &app.state.db;
-    let matched = db.apply_match(game.id, "Celeste", &found).await.unwrap();
+    let matched = db
+        .apply_match(game.id, "Celeste", std::slice::from_ref(&found))
+        .await
+        .unwrap();
     let matched = matched.unwrap().data;
     assert_eq!(matched.notes, "Capítulo 7");
     assert!(matched.status.is_some());
@@ -199,7 +202,10 @@ async fn a_match_keeps_what_was_edited_while_it_was_looked_for() {
     let _: Game = app
         .ok(Method::PUT, &uri, json!({ "title": "Towerfall" }))
         .await;
-    let matched = db.apply_match(game.id, "Celeste", &found).await.unwrap();
+    let matched = db
+        .apply_match(game.id, "Celeste", std::slice::from_ref(&found))
+        .await
+        .unwrap();
     assert!(matched.is_none());
     assert_eq!(app.library().await.games[0].data.igdb_id, None);
 }
@@ -651,4 +657,107 @@ async fn clears_only_what_was_written() {
     let (status, _) = app.send(Method::POST, "/api/restore", body).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(app.library().await.finished[0].data, expected);
+}
+
+/// Steam is a source as any other: the id of the store, the game's own or that of the account game
+/// linked to it, says which game it is without looking for its title.
+#[tokio::test]
+async fn a_match_fills_what_is_missing_from_the_steam_app_it_knows() {
+    let app = TestApp::new().await;
+    app.mock_steam(json!([{ "appid": 10, "name": "Control" }]), json!({}))
+        .await;
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [{
+            "appid": 10, "name": "Control Ultimate Edition",
+            "basic_info": { "short_description": "A federal bureau.",
+                            "developers": [{ "name": "Remedy" }] },
+            "assets": { "asset_url_format": "steam/apps/10/${FILENAME}?t=1",
+                        "library_capsule": "library_600x900.jpg" },
+            // Action is not a genre of IGDB, and two tags are the same one.
+            "tags": [{ "tagid": 19 }, { "tagid": 21 }, { "tagid": 3814 }, { "tagid": 1774 }],
+            "release": { "steam_release_date": 1598486400 }
+        }]}}),
+    )
+    .await;
+    let own: Game = app
+        .ok(
+            Method::POST,
+            "/api/games",
+            json!({ "title": "Controle", "steam_app_id": 10,
+                    "cover_url": "https://mine/cover.png", "developer": "Eu" }),
+        )
+        .await;
+    let by_hand: Game = app
+        .ok(Method::POST, "/api/games", json!({ "title": "O da conta" }))
+        .await;
+    let sync = "/api/platform-games/sync/steam";
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    let _: Value = app
+        .ok(
+            Method::PUT,
+            "/api/platform-games/link",
+            json!({ "platform": "steam", "external_id": "10", "game_id": by_hand.id }),
+        )
+        .await;
+
+    let look_up = async |id: i64| -> Option<Game> {
+        let uri = format!("/api/games/{id}/match");
+        let report: MatchReport = app.ok(Method::POST, &uri, Value::Null).await;
+        report.game
+    };
+    let filled = look_up(own.id).await.unwrap().data;
+    assert_eq!(filled.title, "Controle");
+    assert_eq!(filled.summary.as_deref(), Some("A federal bureau."));
+    assert_eq!(filled.genres, ["Adventure", "Shooter"]);
+    assert_eq!(filled.release_date.unwrap().to_string(), "2020-08-27");
+    // What the user chose stays.
+    assert_eq!(filled.cover_url.as_deref(), Some("https://mine/cover.png"));
+    assert_eq!(filled.developer.as_deref(), Some("Eu"));
+
+    let filled = look_up(by_hand.id).await.unwrap().data;
+    assert_eq!(filled.steam_app_id, Some(10));
+    assert_eq!(filled.developer.as_deref(), Some("Remedy"));
+    assert!(filled.cover_url.is_some());
+    // There is nothing else to fill in, so nothing is said to have been found.
+    assert!(look_up(by_hand.id).await.is_none());
+}
+
+/// IGDB knows which of its games a Steam app is, and says more of it than the store.
+#[tokio::test]
+async fn a_match_reaches_igdb_through_the_steam_app() {
+    let app = TestApp::new().await;
+    app.mock(
+        "POST",
+        "/twitch/token",
+        json!({ "access_token": "t", "expires_in": 3600 }),
+    )
+    .await;
+    app.mock(
+        "POST",
+        "/igdb/external_games",
+        json!([{ "game": 7, "uid": "10" }]),
+    )
+    .await;
+    app.mock(
+        "POST",
+        "/igdb/games",
+        json!([{ "id": 7, "name": "Another Title", "summary": "About",
+                 "genres": [{ "name": "Shooter" }] }]),
+    )
+    .await;
+    let game: Game = app
+        .ok(
+            Method::POST,
+            "/api/games",
+            json!({ "title": "Controle", "steam_app_id": 10 }),
+        )
+        .await;
+    let uri = format!("/api/games/{}/match", game.id);
+    let report: MatchReport = app.ok(Method::POST, &uri, Value::Null).await;
+    let filled = report.game.unwrap().data;
+    assert_eq!(filled.igdb_id, Some(7));
+    assert_eq!(filled.steam_app_id, Some(10));
+    assert_eq!(filled.genres, ["Shooter"]);
 }

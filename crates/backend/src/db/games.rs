@@ -32,21 +32,24 @@ impl Db {
         Ok(game)
     }
 
-    /// Gives a game the metadata found for `title`. Finding it takes seconds, in which the user may
-    /// have edited the game: it goes over the game as it is now, and nowhere when it has another
-    /// title by then.
+    /// Fills in what a game is missing with the metadata found for `title`, the first that has each
+    /// thing. Finding it takes seconds, in which the user may have edited the game: it goes into the
+    /// game as it is now, and nowhere when it has another title by then. `None` when nothing changed.
     pub async fn apply_match(
         &self,
         id: i64,
         title: &str,
-        found: &SearchResult,
+        found: &[SearchResult],
     ) -> Result<Option<Game>> {
         let mut transaction = self.write().await?;
-        let mut input = fetch_game(&mut transaction, id).await?.data;
-        if input.title != title {
+        let before = fetch_game(&mut transaction, id).await?.data;
+        let mut input = before.clone();
+        for result in found {
+            result.fill(&mut input);
+        }
+        if before.title != title || input == before {
             return Ok(None);
         }
-        found.apply_to(&mut input);
         write_game(&mut transaction, id, &input).await?;
         let game = fetch_game(&mut transaction, id).await?;
         transaction.commit().await?;

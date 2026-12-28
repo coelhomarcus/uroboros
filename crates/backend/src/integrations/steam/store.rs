@@ -25,6 +25,45 @@ use crate::{
 /// What the user reads is in Portuguese, as Steam calls it.
 pub(super) const STORE_LANGUAGE: &str = "brazilian";
 const SHOWN_TAGS: usize = 8;
+/// Of the tags of a game, those players gave it the most, where its genres are.
+const GENRE_TAGS: usize = 12;
+/// The genres among the tags of the store, by their ids, as IGDB calls them: the catalogue has one
+/// name for each, whoever said it. The rest of the tags are themes, moods and features.
+const GENRES: &[(i64, &str)] = &[
+    (9, "Strategy"),
+    (21, "Adventure"),
+    (122, "Role-playing (RPG)"),
+    (4231, "Role-playing (RPG)"),
+    (4434, "Role-playing (RPG)"),
+    (492, "Indie"),
+    (599, "Simulator"),
+    (699, "Racing"),
+    (701, "Sport"),
+    (1621, "Music"),
+    (1752, "Music"),
+    (1625, "Platform"),
+    (5379, "Platform"),
+    (5395, "Platform"),
+    (1646, "Hack and slash/Beat 'em up"),
+    (4158, "Hack and slash/Beat 'em up"),
+    (1663, "Shooter"),
+    (1774, "Shooter"),
+    (3814, "Shooter"),
+    (1664, "Puzzle"),
+    (1666, "Card & Board Game"),
+    (1770, "Card & Board Game"),
+    (1676, "Real Time Strategy (RTS)"),
+    (1698, "Point-and-click"),
+    (1708, "Tactical"),
+    (1718, "MOBA"),
+    (1741, "Turn-based strategy (TBS)"),
+    (14139, "Turn-based strategy (TBS)"),
+    (1743, "Fighting"),
+    (1773, "Arcade"),
+    (3799, "Visual Novel"),
+    (6621, "Pinball"),
+    (10437, "Quiz/Trivia"),
+];
 /// Ids per price request. The store answers for this many at once.
 const PRICE_CHUNK: usize = 100;
 /// Prices change with sales, which start and end on the hour at the earliest.
@@ -199,6 +238,19 @@ impl PriceOverview {
     }
 }
 
+/// What of `tags` is a genre, in their order and each once.
+fn genres(tags: &[TagWeight]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for tag in tags {
+        if let Some((_, name)) = GENRES.iter().find(|(id, _)| *id == tag.tagid)
+            && !found.iter().any(|known| known == name)
+        {
+            found.push((*name).to_owned());
+        }
+    }
+    found
+}
+
 impl Steam {
     pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>> {
         let found: StoreSearch = fetch_json(
@@ -214,7 +266,21 @@ impl Steam {
 
     /// Details in the order of `app_ids`. Apps the store no longer lists are left out.
     pub async fn details(&self, app_ids: &[i64]) -> Result<Vec<SearchResult>> {
-        let items = self.store_items(app_ids).await?;
+        if app_ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let items = self
+            .browse(json!({
+                "ids": app_ids.iter().map(|id| json!({ "appid": id })).collect::<Vec<_>>(),
+                "context": { "language": "english", "country_code": "US" },
+                "data_request": {
+                    "include_assets": true,
+                    "include_release": true,
+                    "include_basic_info": true,
+                    "include_tag_count": GENRE_TAGS,
+                },
+            }))
+            .await?;
         let mut by_id: HashMap<i64, SearchResult> = items
             .into_iter()
             .filter_map(|item| Some((item.appid?, item.into_result()?)))
@@ -583,6 +649,7 @@ impl StoreItem {
         )
     }
 
+    /// What the search of the catalogue needs of it.
     fn into_result(self) -> Option<SearchResult> {
         let hero = self.assets.as_ref().and_then(|a| a.library_hero.as_ref());
         let release_date = self.release_date();
@@ -604,7 +671,7 @@ impl StoreItem {
                 .as_ref()
                 .and_then(|info| info.developers.first())
                 .map(|company| company.name.clone()),
-            genres: vec![],
+            genres: genres(&self.tags),
             platforms: vec!["PC".into()],
         })
     }

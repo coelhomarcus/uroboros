@@ -1693,6 +1693,34 @@ impl SearchResult {
             Provider::Vndb => input.vndb_id = Some(self.external_id.clone()),
         }
     }
+
+    /// [`Self::apply_to`] for only what `input` is missing: what it already has, which the user may
+    /// have chosen, stays.
+    pub fn fill(&self, input: &mut GameInput) {
+        if input.cover_url.is_none() && self.cover_url.is_some() {
+            input.cover_url = self.cover_url.clone();
+            input.cover_explicit = self.cover_explicit;
+        }
+        fill_if_none(&mut input.hero_url, &self.hero_url);
+        fill_if_none(&mut input.summary, &self.summary);
+        fill_if_none(&mut input.release_date, &self.release_date);
+        fill_if_none(&mut input.developer, &self.developer);
+        if input.genres.is_empty() {
+            input.genres = self.genres.clone();
+        }
+        let id = &self.external_id;
+        match self.provider {
+            Provider::Igdb => input.igdb_id = input.igdb_id.or(id.parse().ok()),
+            Provider::Steam => input.steam_app_id = input.steam_app_id.or(id.parse().ok()),
+            Provider::Vndb => fill_if_none(&mut input.vndb_id, &Some(id.clone())),
+        }
+    }
+}
+
+fn fill_if_none<T: Clone>(target: &mut Option<T>, source: &Option<T>) {
+    if target.is_none() {
+        target.clone_from(source);
+    }
 }
 
 fn replace_if_some<T: Clone>(target: &mut Option<T>, source: &Option<T>) {

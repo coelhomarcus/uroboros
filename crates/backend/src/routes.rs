@@ -418,10 +418,9 @@ async fn match_game(
     Path(id): Path<i64>,
 ) -> Result<Json<MatchReport>> {
     let game = state.db.game(id).await?;
-    let game = match matching::auto_match(&state.integrations(), &game.data).await? {
-        Some(found) => state.db.apply_match(id, &game.data.title, &found).await?,
-        None => None,
-    };
+    let linked = state.db.platform_games_of(id).await?;
+    let found = matching::describe(&state.integrations(), &game.data, &linked).await?;
+    let game = state.db.apply_match(id, &game.data.title, &found).await?;
     Ok(Json(MatchReport { game }))
 }
 

@@ -17,6 +17,92 @@ use crate::{
 /// usually a different game: a remake or a reboot with the same name.
 const STEAM_ERA_SYSTEMS: &[&str] = &["PC", "PS4", "PS5"];
 
+/// What the providers say of a game, the one that says the most first, to fill in what it is
+/// missing. The ids it has, or that an account game linked to it has, leave no doubt and are asked
+/// first; its title is only looked for when they do not say everything.
+///
+/// A provider that fails is skipped, unless nothing at all was found.
+pub async fn describe(
+    integrations: &Integrations,
+    game: &GameInput,
+    linked: &[PlatformGame],
+) -> Result<Vec<SearchResult>> {
+    let of_account = |platform: Platform| {
+        (linked.iter())
+            .find(|item| item.platform == platform)
+            .map(|item| item.external_id.clone())
+    };
+    let vndb = game.vndb_id.clone().or_else(|| of_account(Platform::Vndb));
+    let steam = (game.steam_app_id).or_else(|| of_account(Platform::Steam)?.parse().ok());
+
+    let mut filled = game.clone();
+    let (mut found, mut last_error) = (Vec::new(), None);
+    // Whether what was answered leaves nothing to ask the next one.
+    let mut take = |answer: Result<Option<SearchResult>>| match answer {
+        Ok(Some(result)) => {
+            result.fill(&mut filled);
+            found.push(result);
+            is_described(&filled)
+        }
+        Ok(None) => false,
+        Err(error) => {
+            last_error = Some(error);
+            false
+        }
+    };
+    let is_whole = 'asked: {
+        if let Some(id) = &vndb
+            && take(integrations.visual_novel(id).await)
+        {
+            break 'asked true;
+        }
+        // IGDB says more than the store, and knows which of its games each Steam app is.
+        if integrations.status().igdb && take(igdb_game(integrations, game.igdb_id, steam).await) {
+            break 'asked true;
+        }
+        match steam {
+            Some(id) => take(integrations.steam_app(id).await),
+            None => false,
+        }
+    };
+    if !is_whole {
+        take(auto_match(integrations, game).await);
+    }
+    match last_error {
+        Some(error) if found.is_empty() => Err(error),
+        _ => Ok(found),
+    }
+}
+
+/// The game of IGDB with this id, or else the one it says this Steam app is.
+async fn igdb_game(
+    integrations: &Integrations,
+    id: Option<i64>,
+    steam: Option<i64>,
+) -> Result<Option<SearchResult>> {
+    let id = match (id, steam) {
+        (Some(id), _) => id,
+        (None, Some(app)) => {
+            let known = integrations.igdb_games_of_steam_apps(&[app]).await?;
+            match known.get(&app) {
+                Some(id) => *id,
+                None => return Ok(None),
+            }
+        }
+        (None, None) => return Ok(None),
+    };
+    Ok(integrations.igdb_games(&[id]).await?.into_iter().next())
+}
+
+/// Whether a game has all the providers can give it but a banner, which its page finds by itself.
+fn is_described(game: &GameInput) -> bool {
+    game.cover_url.is_some()
+        && game.summary.is_some()
+        && game.release_date.is_some()
+        && game.developer.is_some()
+        && !game.genres.is_empty()
+}
+
 /// Finds metadata for a game, or `None` when no provider has one unambiguous match.
 ///
 /// A provider that fails is skipped, unless all of them fail.
