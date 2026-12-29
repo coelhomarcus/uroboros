@@ -7,6 +7,8 @@ use std::sync::{Arc, LazyLock};
 
 use gpui_kit::{prelude::*, *};
 
+use crate::theme;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Logo {
     Igdb,
@@ -65,6 +67,14 @@ impl Logo {
             .flex_none()
             .size(size)
             .rounded(size * 0.22)
+            .object_fit(ObjectFit::Cover)
+    }
+
+    /// The same, filling a square frame.
+    pub fn filling(self) -> Img {
+        img(self.image())
+            .size_full()
+            .rounded(theme::RADIUS_SM)
             .object_fit(ObjectFit::Cover)
     }
 }

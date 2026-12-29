@@ -9,6 +9,7 @@ use super::glass::{hollow, sheen};
 use crate::{
     format,
     hint::Hint as _,
+    logos::Logo,
     systems,
     theme::{self, TypeScale as _, color},
 };
@@ -235,6 +236,10 @@ pub fn meter(share: f32, tint: Hsla) -> Div {
 /// An account as the app shows it: the logo of its platform on a rounded square, filling what it is
 /// put in. Not the picture of the user there, since the profile is who the user is in the app.
 pub fn account_logo(platform: Platform) -> Div {
+    if platform == Platform::Vndb {
+        // It has no logo of one colour, only the icon of its site.
+        return div().size_full().child(Logo::Vndb.filling());
+    }
     h_flex()
         .size_full()
         .justify_center()

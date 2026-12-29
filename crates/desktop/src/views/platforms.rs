@@ -16,6 +16,7 @@ use uroboros_shared::{AccountList, AddPlatformGame, GameStatus, Library, Platfor
 
 use crate::{
     format,
+    logos::Logo,
     menu::{Dropdown, Menu, MenuItem},
     nav::Route,
     state::{AppState, SettingsTab, add_to_catalogue, sync_account, sync_accounts},
@@ -77,12 +78,12 @@ pub fn standing(platform: Platform, state: &AppState) -> String {
     }
 }
 
-/// The picture the user has in an account, or its logo. It fills its frame.
+/// The picture the user has in an account, or its logo: VNDB has no pictures. It fills its frame.
 pub fn picture(platform: Platform, cx: &mut App) -> AnyElement {
-    let profile = (AppState::get(cx).profiles.iter())
-        .find(|profile| profile.platform == platform)
+    let pictured = (AppState::get(cx).profiles.iter())
+        .find(|profile| profile.platform == platform && profile.avatar_url.is_some())
         .cloned();
-    match profile {
+    match pictured {
         Some(profile) => avatar(profile.avatar_url.as_deref(), &profile.name, cx),
         None => account_logo(platform).into_any_element(),
     }
@@ -356,13 +357,15 @@ impl PlatformView {
         };
         let figures = figures(platform, &state.library);
         let has_figures = is_roomy && !figures.is_empty();
+        let has_picture = (profile.as_ref()).is_some_and(|profile| profile.avatar_url.is_some());
         let picture = div()
             .relative()
             .flex_none()
             .size(PICTURE)
-            .child(match &profile {
-                Some(_) => picture(platform, cx),
-                None => h_flex()
+            .child(match platform {
+                _ if has_picture => picture(platform, cx),
+                Platform::Vndb => Logo::Vndb.tile(PICTURE).into_any_element(),
+                _ => h_flex()
                     .size_full()
                     .justify_center()
                     .rounded_full()
@@ -372,7 +375,7 @@ impl PlatformView {
                     .into_any_element(),
             })
             // Over the picture, which says who and not where.
-            .when(profile.is_some(), |this| {
+            .when(has_picture, |this| {
                 this.child(
                     h_flex()
                         .absolute()
